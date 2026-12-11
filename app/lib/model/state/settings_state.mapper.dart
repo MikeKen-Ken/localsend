@@ -60,10 +60,8 @@ class SettingsStateMapper extends ClassMapperBase<SettingsState> {
   );
   static bool _$networkExcludeVpnInterfaces(SettingsState v) =>
       v.networkExcludeVpnInterfaces;
-  static const Field<SettingsState, bool> _f$networkExcludeVpnInterfaces = Field(
-    'networkExcludeVpnInterfaces',
-    _$networkExcludeVpnInterfaces,
-  );
+  static const Field<SettingsState, bool> _f$networkExcludeVpnInterfaces =
+      Field('networkExcludeVpnInterfaces', _$networkExcludeVpnInterfaces);
   static String _$multicastGroup(SettingsState v) => v.multicastGroup;
   static const Field<SettingsState, String> _f$multicastGroup = Field(
     'multicastGroup',
