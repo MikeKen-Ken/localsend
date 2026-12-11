@@ -35,10 +35,7 @@ class SettingsTabVmMapper extends ClassMapperBase<SettingsTabVm> {
   static TextEditingController _$avatarUrlController(SettingsTabVm v) =>
       v.avatarUrlController;
   static const Field<SettingsTabVm, TextEditingController>
-  _f$avatarUrlController = Field(
-    'avatarUrlController',
-    _$avatarUrlController,
-  );
+  _f$avatarUrlController = Field('avatarUrlController', _$avatarUrlController);
   static TextEditingController _$deviceModelController(SettingsTabVm v) =>
       v.deviceModelController;
   static const Field<SettingsTabVm, TextEditingController>
@@ -390,7 +387,8 @@ class _SettingsTabVmCopyWithImpl<$R, $Out>
     FieldCopyWithData({
       if (advanced != null) #advanced: advanced,
       if (aliasController != null) #aliasController: aliasController,
-      if (avatarUrlController != null) #avatarUrlController: avatarUrlController,
+      if (avatarUrlController != null)
+        #avatarUrlController: avatarUrlController,
       if (deviceModelController != null)
         #deviceModelController: deviceModelController,
       if (portController != null) #portController: portController,
@@ -423,7 +421,10 @@ class _SettingsTabVmCopyWithImpl<$R, $Out>
   SettingsTabVm $make(CopyWithData data) => SettingsTabVm(
     advanced: data.get(#advanced, or: $value.advanced),
     aliasController: data.get(#aliasController, or: $value.aliasController),
-    avatarUrlController: data.get(#avatarUrlController, or: $value.avatarUrlController),
+    avatarUrlController: data.get(
+      #avatarUrlController,
+      or: $value.avatarUrlController,
+    ),
     deviceModelController: data.get(
       #deviceModelController,
       or: $value.deviceModelController,

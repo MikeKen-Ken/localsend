@@ -44,6 +44,12 @@ class ServerStateMapper extends ClassMapperBase<ServerState> {
     'webSendState',
     _$webSendState,
   );
+  static WebReceiveState? _$webReceiveState(ServerState v) => v.webReceiveState;
+  static const Field<ServerState, WebReceiveState> _f$webReceiveState = Field(
+    'webReceiveState',
+    _$webReceiveState,
+    opt: true,
+  );
   static Map<String, int> _$pinAttempts(ServerState v) => v.pinAttempts;
   static const Field<ServerState, Map<String, int>> _f$pinAttempts = Field(
     'pinAttempts',
@@ -58,6 +64,7 @@ class ServerStateMapper extends ClassMapperBase<ServerState> {
     #https: _f$https,
     #session: _f$session,
     #webSendState: _f$webSendState,
+    #webReceiveState: _f$webReceiveState,
     #pinAttempts: _f$pinAttempts,
   };
 
@@ -69,6 +76,7 @@ class ServerStateMapper extends ClassMapperBase<ServerState> {
       https: data.dec(_f$https),
       session: data.dec(_f$session),
       webSendState: data.dec(_f$webSendState),
+      webReceiveState: data.dec(_f$webReceiveState),
       pinAttempts: data.dec(_f$pinAttempts),
     );
   }
@@ -144,6 +152,7 @@ abstract class ServerStateCopyWith<$R, $In extends ServerState, $Out>
     bool? https,
     ReceiveSessionState? session,
     WebSendState? webSendState,
+    WebReceiveState? webReceiveState,
     Map<String, int>? pinAttempts,
   });
   ServerStateCopyWith<$R2, $In, $Out2> $chain<$R2, $Out2>(Then<$Out2, $R2> t);
@@ -178,6 +187,7 @@ class _ServerStateCopyWithImpl<$R, $Out>
     bool? https,
     Object? session = $none,
     Object? webSendState = $none,
+    Object? webReceiveState = $none,
     Map<String, int>? pinAttempts,
   }) => $apply(
     FieldCopyWithData({
@@ -187,6 +197,7 @@ class _ServerStateCopyWithImpl<$R, $Out>
       if (https != null) #https: https,
       if (session != $none) #session: session,
       if (webSendState != $none) #webSendState: webSendState,
+      if (webReceiveState != $none) #webReceiveState: webReceiveState,
       if (pinAttempts != null) #pinAttempts: pinAttempts,
     }),
   );
@@ -198,6 +209,7 @@ class _ServerStateCopyWithImpl<$R, $Out>
     https: data.get(#https, or: $value.https),
     session: data.get(#session, or: $value.session),
     webSendState: data.get(#webSendState, or: $value.webSendState),
+    webReceiveState: data.get(#webReceiveState, or: $value.webReceiveState),
     pinAttempts: data.get(#pinAttempts, or: $value.pinAttempts),
   );
 

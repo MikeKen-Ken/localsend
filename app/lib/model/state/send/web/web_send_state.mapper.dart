@@ -68,6 +68,30 @@ class WebSendStateMapper extends ClassMapperBase<WebSendState> {
     opt: true,
     def: 0,
   );
+  static bool _$isExpired(WebSendState v) => v.isExpired;
+  static const Field<WebSendState, bool> _f$isExpired = Field(
+    'isExpired',
+    _$isExpired,
+    mode: FieldMode.member,
+  );
+  static bool _$isUsesExhausted(WebSendState v) => v.isUsesExhausted;
+  static const Field<WebSendState, bool> _f$isUsesExhausted = Field(
+    'isUsesExhausted',
+    _$isUsesExhausted,
+    mode: FieldMode.member,
+  );
+  static bool _$isInvalid(WebSendState v) => v.isInvalid;
+  static const Field<WebSendState, bool> _f$isInvalid = Field(
+    'isInvalid',
+    _$isInvalid,
+    mode: FieldMode.member,
+  );
+  static int? _$remainingUses(WebSendState v) => v.remainingUses;
+  static const Field<WebSendState, int> _f$remainingUses = Field(
+    'remainingUses',
+    _$remainingUses,
+    mode: FieldMode.member,
+  );
 
   @override
   final MappableFields<WebSendState> fields = const {
@@ -80,6 +104,10 @@ class WebSendStateMapper extends ClassMapperBase<WebSendState> {
     #shareToken: _f$shareToken,
     #expiresAt: _f$expiresAt,
     #useCount: _f$useCount,
+    #isExpired: _f$isExpired,
+    #isUsesExhausted: _f$isUsesExhausted,
+    #isInvalid: _f$isInvalid,
+    #remainingUses: _f$remainingUses,
   };
 
   static WebSendState _instantiate(DecodingData data) {
@@ -268,3 +296,4 @@ class _WebSendStateCopyWithImpl<$R, $Out>
     Then<$Out2, $R2> t,
   ) => _WebSendStateCopyWithImpl<$R2, $Out2>($value, $cast, t);
 }
+

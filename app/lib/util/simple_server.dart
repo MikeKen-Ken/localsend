@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:collection/collection.dart';
 import 'package:flutter/services.dart';
 import 'package:localsend_app/util/user_agent_analyzer.dart';
 
@@ -13,11 +14,16 @@ class SimpleServer {
     required SimpleServerRouteBuilder routes,
   }) : _server = server {
     _server.listen((request) async {
-      final handler =
-          routes._routes[Route(
-            HttpMethod.values.firstWhere((e) => e.methodName == request.method),
-            request.uri.path,
-          )];
+      final method = HttpMethod.values.firstWhereOrNull((e) => e.methodName == request.method);
+      if (method == null) {
+        request.response.statusCode = HttpStatus.methodNotAllowed;
+        request.response.write('Method not allowed');
+        await request.response.flush();
+        await request.response.close();
+        return;
+      }
+
+      final handler = routes._routes[Route(method, request.uri.path)];
 
       if (handler != null) {
         handler.call(request);

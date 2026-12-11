@@ -77,18 +77,14 @@ class ReceiveHistoryEntryMapper extends ClassMapperBase<ReceiveHistoryEntry> {
   static DeviceType? _$senderDeviceType(ReceiveHistoryEntry v) =>
       v.senderDeviceType;
   static const Field<ReceiveHistoryEntry, DeviceType> _f$senderDeviceType =
-      Field(
-    'senderDeviceType',
-    _$senderDeviceType,
-    opt: true,
-  );
+      Field('senderDeviceType', _$senderDeviceType, opt: true);
   static bool _$isOutgoing(ReceiveHistoryEntry v) => v.isOutgoing;
   static const Field<ReceiveHistoryEntry, bool> _f$isOutgoing = Field(
     'isOutgoing',
     _$isOutgoing,
-    hook: IsOutgoingHook(),
     opt: true,
     def: false,
+    hook: IsOutgoingHook(),
   );
   static DateTime _$timestamp(ReceiveHistoryEntry v) => v.timestamp;
   static const Field<ReceiveHistoryEntry, DateTime> _f$timestamp = Field(
@@ -278,7 +274,10 @@ class _ReceiveHistoryEntryCopyWithImpl<$R, $Out>
     isMessage: data.get(#isMessage, or: $value.isMessage),
     fileSize: data.get(#fileSize, or: $value.fileSize),
     senderAlias: data.get(#senderAlias, or: $value.senderAlias),
-    senderFingerprint: data.get(#senderFingerprint, or: $value.senderFingerprint),
+    senderFingerprint: data.get(
+      #senderFingerprint,
+      or: $value.senderFingerprint,
+    ),
     senderAvatarUrl: data.get(#senderAvatarUrl, or: $value.senderAvatarUrl),
     senderDeviceType: data.get(#senderDeviceType, or: $value.senderDeviceType),
     isOutgoing: data.get(#isOutgoing, or: $value.isOutgoing),

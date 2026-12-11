@@ -5,13 +5,14 @@ import 'package:collection/collection.dart';
 import 'package:common/constants.dart';
 import 'package:common/isolate.dart';
 import 'package:common/model/dto/multicast_dto.dart';
-import 'package:localsend_app/model/cross_file.dart';
-import 'package:localsend_app/model/state/server/server_state.dart';
-import 'package:localsend_app/provider/network/server/controller/receive_controller.dart';
-import 'package:localsend_app/provider/network/server/controller/send_controller.dart';
 import 'package:localsend_app/features/avatar/avatar_provider.dart';
 import 'package:localsend_app/features/avatar/avatar_service.dart';
+import 'package:localsend_app/model/cross_file.dart';
+import 'package:localsend_app/model/state/server/server_state.dart';
 import 'package:localsend_app/provider/local_ip_provider.dart';
+import 'package:localsend_app/provider/network/server/controller/receive_controller.dart';
+import 'package:localsend_app/provider/network/server/controller/send_controller.dart';
+import 'package:localsend_app/provider/network/server/controller/web_receive_controller.dart';
 import 'package:localsend_app/provider/network/server/server_utils.dart';
 import 'package:localsend_app/provider/security_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
@@ -80,6 +81,7 @@ class ServerService extends Notifier<ServerState?> {
 
   late final _receiveController = ReceiveController(_serverUtils);
   late final _sendController = SendController(_serverUtils);
+  late final _webReceiveController = WebReceiveController(_serverUtils);
 
   ServerService();
 
@@ -133,6 +135,10 @@ class ServerService extends Notifier<ServerState?> {
       alias: alias,
       fingerprint: fingerprint,
     );
+    _webReceiveController.installRoutes(
+      router: router,
+      alias: alias,
+    );
 
     _logger.info('Starting server...');
 
@@ -173,6 +179,8 @@ class ServerService extends Notifier<ServerState?> {
 
   Future<void> stopServer() async {
     _logger.info('Stopping server...');
+    await _webReceiveController.clearWebReceive();
+    _sendController.clearWebSend();
     await state?.httpServer.close();
     state = null;
     _logger.info('Server stopped.');
@@ -265,6 +273,62 @@ class ServerService extends Notifier<ServerState?> {
   /// Declines the web send request.
   void declineWebSendRequest(String sessionId) {
     _sendController.declineRequest(sessionId);
+  }
+
+  /// Plain-HTTP port for browser uploads when the main server uses HTTPS.
+  int? get httpReceivePort => _webReceiveController.httpReceivePort;
+
+  /// Initializes a temporary token-protected web receive session.
+  Future<void> initializeWebReceive({
+    int? maxUses = defaultWebReceiveMaxUses,
+    Duration? expiry = defaultWebReceiveExpiry,
+    bool autoAccept = false,
+    String? pin,
+  }) async {
+    await _webReceiveController.initializeWebReceive(
+      maxUses: maxUses,
+      expiry: expiry,
+      autoAccept: autoAccept,
+      pin: pin,
+    );
+  }
+
+  /// Closes the web receive session and its companion HTTP server if any.
+  Future<void> clearWebReceive() async {
+    await _webReceiveController.clearWebReceive();
+  }
+
+  /// Rotates the share token, immediately invalidating previously shared links.
+  void regenerateWebReceiveToken({Duration? expiry}) {
+    _webReceiveController.regenerateWebReceiveToken(expiry: expiry);
+  }
+
+  void setWebReceivePin(String? pin) {
+    _webReceiveController.setWebReceivePin(pin);
+  }
+
+  void setWebReceiveAutoAccept(bool autoAccept) {
+    _webReceiveController.setWebReceiveAutoAccept(autoAccept);
+  }
+
+  void setWebReceiveMaxUses(int? maxUses) {
+    _webReceiveController.setWebReceiveMaxUses(maxUses);
+  }
+
+  void setWebReceiveExpiry(Duration? expiry) {
+    _webReceiveController.setWebReceiveExpiry(expiry);
+  }
+
+  void acceptWebReceiveRequest(String sessionId) {
+    _webReceiveController.acceptWebReceiveRequest(sessionId);
+  }
+
+  void declineWebReceiveRequest(String sessionId) {
+    _webReceiveController.declineWebReceiveRequest(sessionId);
+  }
+
+  void cancelWebReceiveSession(String sessionId) {
+    _webReceiveController.cancelWebReceiveSession(sessionId);
   }
 }
 
