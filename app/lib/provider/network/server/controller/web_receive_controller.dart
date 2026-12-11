@@ -16,6 +16,7 @@ import 'package:localsend_app/model/state/server/web_receive_session.dart';
 import 'package:localsend_app/model/state/server/web_receive_state.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/network/server/controller/common.dart';
+import 'package:localsend_app/provider/network/server/controller/short_code_controller.dart';
 import 'package:localsend_app/provider/network/server/server_utils.dart';
 import 'package:localsend_app/provider/receive_history_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
@@ -24,6 +25,7 @@ import 'package:localsend_app/util/native/directories.dart';
 import 'package:localsend_app/util/native/file_saver.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/native/tray_helper.dart';
+import 'package:localsend_app/util/short_code_guard.dart';
 import 'package:localsend_app/util/simple_server.dart';
 import 'package:logging/logging.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -138,6 +140,15 @@ class WebReceiveController {
           alias: _routeAlias,
         );
         _installAvatarRoute(router);
+        ShortCodeController(
+          server,
+          loadAsset: _loadAsset,
+          getHttpReceivePort: () => httpReceivePort,
+        ).installRoutes(
+          router: router,
+          alias: _routeAlias,
+          scope: ShortCodeScope.receiveOnly,
+        );
 
         final httpServer = await HttpServer.bind('0.0.0.0', port);
         _httpReceiveServer = SimpleServer.start(server: httpServer, routes: router);
@@ -722,6 +733,8 @@ class WebReceiveController {
 
     final webReceiveState = WebReceiveState(
       shareToken: _uuid.v4(),
+      shortCode: generateShortCode(),
+      shortCodeGuard: const ShortCodeGuardState(),
       sessions: {},
       autoAccept: autoAccept,
       pin: pin,
@@ -789,10 +802,30 @@ class WebReceiveController {
       (oldState) => oldState?.copyWith(
         webReceiveState: current.copyWith(
           shareToken: _uuid.v4(),
+          shortCode: generateShortCode(),
+          shortCodeGuard: const ShortCodeGuardState(),
           sessions: updatedSessions,
           useCount: 0,
           pinAttempts: {},
           expiresAt: nextExpiresAt,
+        ),
+      ),
+    );
+  }
+
+  /// Rotates only the 6-digit short code and clears per-IP lockouts while
+  /// keeping [shareToken] and ongoing upload sessions intact.
+  void regenerateWebReceiveShortCode() {
+    final current = _webReceiveState;
+    if (current == null) {
+      return;
+    }
+
+    server.setState(
+      (oldState) => oldState?.copyWith(
+        webReceiveState: current.copyWith(
+          shortCode: generateShortCode(),
+          shortCodeGuard: const ShortCodeGuardState(),
         ),
       ),
     );

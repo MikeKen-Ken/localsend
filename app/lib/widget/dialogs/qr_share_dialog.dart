@@ -11,6 +11,7 @@ import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
+import 'package:localsend_app/widget/short_code_entry_card.dart';
 import 'package:pretty_qr_code/pretty_qr_code.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
@@ -244,12 +245,15 @@ class _QrShareDialogState extends State<QrShareDialog> with Refena {
 
         final httpSharePort = ref.notifier(serverProvider).httpSharePort;
         final useBrowserHttp = httpSharePort != null;
+        final effectivePort = useBrowserHttp ? httpSharePort : serverState.port;
+        final effectiveHttps = useBrowserHttp ? false : serverState.https;
         final shareUrl = _buildShareUrl(
           ip: ip,
-          port: useBrowserHttp ? httpSharePort! : serverState.port,
-          https: useBrowserHttp ? false : serverState.https,
+          port: effectivePort,
+          https: effectiveHttps,
           webSendState: webSendState,
         );
+        final shortAddress = effectiveHttps ? 'https://$ip:$effectivePort' : '$ip:$effectivePort';
         final remaining = webSendState.expiresAt!.difference(DateTime.now());
         final qrSize = (MediaQuery.sizeOf(context).height * 0.28).clamp(140.0, 220.0);
 
@@ -298,7 +302,25 @@ class _QrShareDialogState extends State<QrShareDialog> with Refena {
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodySmall,
             ),
-            const SizedBox(height: 12),
+            if (webSendState.shortCode != null && webSendState.shortCode!.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              ShortCodeEntryCard(
+                cardKey: const ValueKey('qr-short-code-card'),
+                shortAddress: shortAddress,
+                shortCode: webSendState.shortCode!,
+                guardState: webSendState.shortCodeGuard,
+                isSingleUse: webSendState.maxUses == 1,
+                compact: true,
+                copyCodeButtonKey: const ValueKey('qr-copy-short-code-btn'),
+                rotateCodeButtonKey: const ValueKey('qr-rotate-short-code-btn'),
+                anomalyRotateButtonKey: const ValueKey('qr-anomaly-rotate-code-btn'),
+                onRotateShortCode: () {
+                  ref.notifier(serverProvider).regenerateWebSendShortCode();
+                  context.showSnackBar(t.dialogs.shortCodeConnect.codeRotatedToast);
+                },
+              ),
+            ],
+            const SizedBox(height: 10),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),

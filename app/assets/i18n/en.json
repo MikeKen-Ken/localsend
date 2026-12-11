@@ -378,6 +378,23 @@
       "failed": "Failed"
     }
   },
+  "webCodePage": {
+    "title": "PulseDrop",
+    "sendModeSubtitle": "Download shared files",
+    "receiveModeSubtitle": "Upload files or text",
+    "bothModeSubtitle": "Enter code to connect",
+    "inputLabel": "Enter 6-digit access code",
+    "inputHint": "Enter the 6-digit code shown on the host device.",
+    "submitButton": "Continue",
+    "incompleteCode": "Please enter all 6 digits.",
+    "invalidCode": "Incorrect code. {n} attempts remaining.",
+    "invalidCodeFinalWarning": "Incorrect code. {n} attempt left before this device is blocked.",
+    "cooldown": "Too many wrong attempts. Please wait {seconds}s.",
+    "ipBlocked": "This device has been blocked for this session. Scan the QR code or ask the host to rotate the code.",
+    "expiredError": "This share session has expired.",
+    "consumedError": "This share session has reached its usage limit.",
+    "inactiveError": "No active short-code session on this device."
+  },
   "aboutPage": {
     "title": "About PulseDrop",
     "description": [
@@ -651,6 +668,29 @@
       "aliasHint": "Enter device name",
       "randomAlias": "Random name",
       "avatarTitle": "Avatar"
+    },
+    "shortCodeConnect": {
+      "title": "Connect with Code",
+      "description": "Enter the 6-digit access code shown on the other PulseDrop device. No camera or long link needed.",
+      "codeLabel": "Access code",
+      "connectAction": "Connect",
+      "manualTargetToggle": "Specify device address / paste link",
+      "manualTargetLabel": "Address or link (optional)",
+      "manualTargetHint": "e.g. #105, 192.168.1.105, or full link",
+      "incompleteCode": "Please enter all 6 digits.",
+      "invalidCode": "Incorrect code. {n} attempts remaining.",
+      "invalidCodeFinalWarning": "Incorrect code. {n} attempt left before this device is blocked.",
+      "cooldown": "Too many wrong attempts. Please wait {seconds}s.",
+      "ipBlocked": "This device has been blocked for this session. Scan the QR code or ask the host to rotate the code.",
+      "expiredError": "This share session has expired.",
+      "consumedError": "This share session has reached its usage limit.",
+      "notFoundHint": "No nearby session matched. Enter the host #ID or IP address above and try again.",
+      "networkError": "Could not reach the target device.",
+      "rotateCode": "Rotate short code",
+      "rotateCodeAction": "Rotate code",
+      "codeRotatedToast": "New access code generated. Active links remain valid.",
+      "anomalyGlobalWarning": "Detected {count} failed code attempts across the network. Rotate the code if unexpected.",
+      "anomalySingleUseWarning": "A device hit the code retry limit. You can rotate the code anytime."
     }
   },
   "sanitization": {

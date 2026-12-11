@@ -21,9 +21,11 @@ import 'package:localsend_app/features/avatar/avatar_server_helper.dart';
 import 'package:localsend_app/features/avatar/avatar_service.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/network/server/controller/common.dart';
+import 'package:localsend_app/provider/network/server/controller/short_code_controller.dart';
 import 'package:localsend_app/provider/network/server/server_utils.dart';
 import 'package:localsend_app/provider/receive_history_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
+import 'package:localsend_app/util/short_code_guard.dart';
 import 'package:localsend_app/util/simple_server.dart';
 import 'package:uri_content/uri_content.dart';
 import 'package:uuid/uuid.dart';
@@ -136,8 +138,17 @@ class SendController {
           router: router,
           alias: _routeAlias,
           fingerprint: _routeFingerprint,
+          installRootRoute: false,
         );
         _installAvatarRoute(router);
+        ShortCodeController(
+          server,
+          getHttpSharePort: () => httpSharePort,
+        ).installRoutes(
+          router: router,
+          alias: _routeAlias,
+          scope: ShortCodeScope.sendOnly,
+        );
 
         final httpServer = await HttpServer.bind('0.0.0.0', port);
         _httpShareServer = SimpleServer.start(server: httpServer, routes: router);
@@ -171,21 +182,24 @@ class SendController {
     required SimpleServerRouteBuilder router,
     required String alias,
     required String fingerprint,
+    bool installRootRoute = true,
   }) {
     _routeAlias = alias;
     _routeFingerprint = fingerprint;
 
-    router.get('/', (HttpRequest request) async {
-      if (_webSendState == null) {
-        return await request.respondAsset(403, Assets.web.error403);
-      }
+    if (installRootRoute) {
+      router.get('/', (HttpRequest request) async {
+        if (_webSendState == null) {
+          return await request.respondAsset(403, Assets.web.error403);
+        }
 
-      if (!_isWebShareActive()) {
-        return await request.respondAsset(403, Assets.web.error403);
-      }
+        if (!_isWebShareActive()) {
+          return await request.respondAsset(403, Assets.web.error403);
+        }
 
-      return await request.respondAsset(200, Assets.web.index);
-    });
+        return await request.respondAsset(200, Assets.web.index);
+      });
+    }
 
     router.get('/main.js', (HttpRequest request) async {
       if (_webSendState == null) {
@@ -420,6 +434,7 @@ class SendController {
     Duration? expiry,
   }) async {
     final shareToken = quickShare ? _uuid.v4() : null;
+    final shortCode = quickShare ? generateShortCode() : null;
     final expiresAt = quickShare ? DateTime.now().add(expiry ?? quickShareExpiry) : null;
 
     final webSendState = WebSendState(
@@ -460,6 +475,8 @@ class SendController {
       pinAttempts: {},
       maxUses: quickShare ? maxUses : null,
       shareToken: shareToken,
+      shortCode: shortCode,
+      shortCodeGuard: const ShortCodeGuardState(),
       expiresAt: expiresAt,
       useCount: 0,
     );
@@ -473,6 +490,24 @@ class SendController {
     if (quickShare) {
       await _startHttpShareServer();
     }
+  }
+
+  /// Rotates only the 6-digit short code and clears per-IP lockouts while
+  /// keeping [shareToken] and ongoing download sessions intact.
+  void regenerateWebSendShortCode() {
+    final current = _webSendState;
+    if (current == null || current.shareToken == null) {
+      return;
+    }
+
+    server.setState(
+      (oldState) => oldState?.copyWith(
+        webSendState: current.copyWith(
+          shortCode: generateShortCode(),
+          shortCodeGuard: const ShortCodeGuardState(),
+        ),
+      ),
+    );
   }
 
   void acceptRequest(String sessionId) {

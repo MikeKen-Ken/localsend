@@ -45,6 +45,9 @@ class $AssetsImgGen {
 class $AssetsWebGen {
   const $AssetsWebGen();
 
+  /// File path: assets/web/code.html
+  String get code => 'assets/web/code.html';
+
   /// File path: assets/web/error-403.html
   String get error403 => 'assets/web/error-403.html';
 
@@ -61,7 +64,7 @@ class $AssetsWebGen {
   String get receive => 'assets/web/receive.html';
 
   /// List of all assets
-  List<String> get values => [error403, index, main, receiveApp, receive];
+  List<String> get values => [code, error403, index, main, receiveApp, receive];
 }
 
 class Assets {

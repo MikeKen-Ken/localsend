@@ -54,6 +54,9 @@ ThemeData getTheme(ColorMode colorMode, Brightness brightness, DynamicColors? dy
     fontFamily = null;
   }
 
+  final buttonPadding = EdgeInsets.symmetric(horizontal: 16, vertical: 8 + desktopPaddingFix);
+  final buttonMinSize = Size(64, 42 + desktopPaddingFix);
+
   return ThemeData(
     colorScheme: colorScheme,
     useMaterial3: true,
@@ -100,24 +103,29 @@ ThemeData getTheme(ColorMode colorMode, Brightness brightness, DynamicColors? dy
       style: ElevatedButton.styleFrom(
         foregroundColor: colorScheme.brightness == Brightness.dark ? Colors.white : null,
         shape: RoundedRectangleBorder(borderRadius: _borderRadius),
-        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8 + desktopPaddingFix),
+        padding: buttonPadding,
+        minimumSize: buttonMinSize,
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         shape: RoundedRectangleBorder(borderRadius: _borderRadius),
-        padding: EdgeInsets.symmetric(horizontal: 18, vertical: 10 + desktopPaddingFix),
+        padding: buttonPadding,
+        minimumSize: buttonMinSize,
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         shape: RoundedRectangleBorder(borderRadius: _borderRadius),
+        padding: buttonPadding,
+        minimumSize: buttonMinSize,
       ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         shape: RoundedRectangleBorder(borderRadius: _borderRadius),
-        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8 + desktopPaddingFix),
+        padding: buttonPadding,
+        minimumSize: buttonMinSize,
       ),
     ),
     segmentedButtonTheme: SegmentedButtonThemeData(

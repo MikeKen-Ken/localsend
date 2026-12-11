@@ -64,6 +64,7 @@ class Translations implements BaseTranslations<AppLocale, Translations> {
   late final TranslationsProgressPageEn progressPage = TranslationsProgressPageEn.internal(_root);
   late final TranslationsWebSharePageEn webSharePage = TranslationsWebSharePageEn.internal(_root);
   late final TranslationsWebReceivePageEn webReceivePage = TranslationsWebReceivePageEn.internal(_root);
+  late final TranslationsWebCodePageEn webCodePage = TranslationsWebCodePageEn.internal(_root);
   late final TranslationsAboutPageEn aboutPage = TranslationsAboutPageEn.internal(_root);
   late final TranslationsDonationPageEn donationPage = TranslationsDonationPageEn.internal(_root);
   late final TranslationsChangelogPageEn changelogPage = TranslationsChangelogPageEn.internal(_root);
@@ -422,11 +423,8 @@ class TranslationsReceivePageEn {
   // Translations
 
   /// en: '(one) {wants to send you a file} (other) {wants to send you {n} files}'
-  String subTitle({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('en'))(
-    n,
-    one: 'wants to send you a file',
-    other: 'wants to send you ${n} files',
-  );
+  String subTitle({required num n}) =>
+      (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('en'))(n, one: 'wants to send you a file', other: 'wants to send you ${n} files');
 
   /// en: 'sent you a message:'
   String get subTitleMessage => 'sent you a message:';
@@ -687,6 +685,60 @@ class TranslationsWebReceivePageEn {
   late final TranslationsWebReceivePageWebUploadEn webUpload = TranslationsWebReceivePageWebUploadEn.internal(_root);
 }
 
+// Path: webCodePage
+class TranslationsWebCodePageEn {
+  TranslationsWebCodePageEn.internal(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'PulseDrop'
+  String get title => 'PulseDrop';
+
+  /// en: 'Download shared files'
+  String get sendModeSubtitle => 'Download shared files';
+
+  /// en: 'Upload files or text'
+  String get receiveModeSubtitle => 'Upload files or text';
+
+  /// en: 'Enter code to connect'
+  String get bothModeSubtitle => 'Enter code to connect';
+
+  /// en: 'Enter 6-digit access code'
+  String get inputLabel => 'Enter 6-digit access code';
+
+  /// en: 'Enter the 6-digit code shown on the host device.'
+  String get inputHint => 'Enter the 6-digit code shown on the host device.';
+
+  /// en: 'Continue'
+  String get submitButton => 'Continue';
+
+  /// en: 'Please enter all 6 digits.'
+  String get incompleteCode => 'Please enter all 6 digits.';
+
+  /// en: 'Incorrect code. {n} attempts remaining.'
+  String invalidCode({required Object n}) => 'Incorrect code. ${n} attempts remaining.';
+
+  /// en: 'Incorrect code. {n} attempt left before this device is blocked.'
+  String invalidCodeFinalWarning({required Object n}) => 'Incorrect code. ${n} attempt left before this device is blocked.';
+
+  /// en: 'Too many wrong attempts. Please wait {seconds}s.'
+  String cooldown({required Object seconds}) => 'Too many wrong attempts. Please wait ${seconds}s.';
+
+  /// en: 'This device has been blocked for this session. Scan the QR code or ask the host to rotate the code.'
+  String get ipBlocked => 'This device has been blocked for this session. Scan the QR code or ask the host to rotate the code.';
+
+  /// en: 'This share session has expired.'
+  String get expiredError => 'This share session has expired.';
+
+  /// en: 'This share session has reached its usage limit.'
+  String get consumedError => 'This share session has reached its usage limit.';
+
+  /// en: 'No active short-code session on this device.'
+  String get inactiveError => 'No active short-code session on this device.';
+}
+
 // Path: aboutPage
 class TranslationsAboutPageEn {
   TranslationsAboutPageEn.internal(this._root);
@@ -940,6 +992,7 @@ class TranslationsDialogsEn {
   late final TranslationsDialogsSendModeHelpEn sendModeHelp = TranslationsDialogsSendModeHelpEn.internal(_root);
   late final TranslationsDialogsZoomEn zoom = TranslationsDialogsZoomEn.internal(_root);
   late final TranslationsDialogsDeviceProfileEn deviceProfile = TranslationsDialogsDeviceProfileEn.internal(_root);
+  late final TranslationsDialogsShortCodeConnectEn shortCodeConnect = TranslationsDialogsShortCodeConnectEn.internal(_root);
 }
 
 // Path: sanitization
@@ -2193,6 +2246,78 @@ class TranslationsDialogsDeviceProfileEn {
 
   /// en: 'Avatar'
   String get avatarTitle => 'Avatar';
+}
+
+// Path: dialogs.shortCodeConnect
+class TranslationsDialogsShortCodeConnectEn {
+  TranslationsDialogsShortCodeConnectEn.internal(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Connect with Code'
+  String get title => 'Connect with Code';
+
+  /// en: 'Enter the 6-digit access code shown on the other PulseDrop device. No camera or long link needed.'
+  String get description => 'Enter the 6-digit access code shown on the other PulseDrop device. No camera or long link needed.';
+
+  /// en: 'Access code'
+  String get codeLabel => 'Access code';
+
+  /// en: 'Connect'
+  String get connectAction => 'Connect';
+
+  /// en: 'Specify device address / paste link'
+  String get manualTargetToggle => 'Specify device address / paste link';
+
+  /// en: 'Address or link (optional)'
+  String get manualTargetLabel => 'Address or link (optional)';
+
+  /// en: 'e.g. #105, 192.168.1.105, or full link'
+  String get manualTargetHint => 'e.g. #105, 192.168.1.105, or full link';
+
+  /// en: 'Please enter all 6 digits.'
+  String get incompleteCode => 'Please enter all 6 digits.';
+
+  /// en: 'Incorrect code. {n} attempts remaining.'
+  String invalidCode({required Object n}) => 'Incorrect code. ${n} attempts remaining.';
+
+  /// en: 'Incorrect code. {n} attempt left before this device is blocked.'
+  String invalidCodeFinalWarning({required Object n}) => 'Incorrect code. ${n} attempt left before this device is blocked.';
+
+  /// en: 'Too many wrong attempts. Please wait {seconds}s.'
+  String cooldown({required Object seconds}) => 'Too many wrong attempts. Please wait ${seconds}s.';
+
+  /// en: 'This device has been blocked for this session. Scan the QR code or ask the host to rotate the code.'
+  String get ipBlocked => 'This device has been blocked for this session. Scan the QR code or ask the host to rotate the code.';
+
+  /// en: 'This share session has expired.'
+  String get expiredError => 'This share session has expired.';
+
+  /// en: 'This share session has reached its usage limit.'
+  String get consumedError => 'This share session has reached its usage limit.';
+
+  /// en: 'No nearby session matched. Enter the host #ID or IP address above and try again.'
+  String get notFoundHint => 'No nearby session matched. Enter the host #ID or IP address above and try again.';
+
+  /// en: 'Could not reach the target device.'
+  String get networkError => 'Could not reach the target device.';
+
+  /// en: 'Rotate short code'
+  String get rotateCode => 'Rotate short code';
+
+  /// en: 'Rotate code'
+  String get rotateCodeAction => 'Rotate code';
+
+  /// en: 'New access code generated. Active links remain valid.'
+  String get codeRotatedToast => 'New access code generated. Active links remain valid.';
+
+  /// en: 'Detected {count} failed code attempts across the network. Rotate the code if unexpected.'
+  String anomalyGlobalWarning({required Object count}) => 'Detected ${count} failed code attempts across the network. Rotate the code if unexpected.';
+
+  /// en: 'A device hit the code retry limit. You can rotate the code anytime.'
+  String get anomalySingleUseWarning => 'A device hit the code retry limit. You can rotate the code anytime.';
 }
 
 // Path: settingsTab.general.brightnessOptions
