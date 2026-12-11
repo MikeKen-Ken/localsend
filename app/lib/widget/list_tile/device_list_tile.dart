@@ -34,7 +34,10 @@ class DeviceListTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final badgeColor = Color.lerp(Theme.of(context).colorScheme.secondaryContainer, Colors.white, 0.3)!;
+    final colorScheme = Theme.of(context).colorScheme;
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    final badgeBg = isLight ? colorScheme.primaryContainer.withValues(alpha: 0.65) : colorScheme.surfaceContainerHighest;
+    final badgeFg = isLight ? colorScheme.onPrimaryContainer : colorScheme.onSurfaceVariant;
     return CustomListTile(
       icon: DeviceAvatar(
         key: ValueKey('avatar-${device.fingerprint}'),
@@ -42,19 +45,22 @@ class DeviceListTile extends StatelessWidget {
         useLocalAvatarFile: useLocalAvatarFile,
         localAvatarRevision: localAvatarRevision,
       ),
-      title: Text(nameOverride ?? device.alias, style: const TextStyle(fontSize: 20)),
+      title: Text(nameOverride ?? device.alias, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
       trailing: onFavoriteTap != null
           ? IconButton(
-              icon: Icon(isFavorite ? Icons.favorite : Icons.favorite_border),
+              icon: Icon(
+                isFavorite ? Icons.favorite : Icons.favorite_border,
+                color: isFavorite ? colorScheme.primary : colorScheme.onSurfaceVariant,
+              ),
               onPressed: onFavoriteTap,
             )
           : null,
       subTitle: Wrap(
-        runSpacing: 10,
-        spacing: 10,
+        runSpacing: 8,
+        spacing: 8,
         children: [
           if (info != null)
-            Text(info!, style: const TextStyle(color: Colors.grey))
+            Text(info!, style: TextStyle(color: colorScheme.onSurfaceVariant))
           else if (progress != null)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 5),
@@ -63,20 +69,20 @@ class DeviceListTile extends StatelessWidget {
           else ...[
             if (device.ip != null)
               DeviceBadge(
-                backgroundColor: badgeColor,
-                foregroundColor: Theme.of(context).colorScheme.onSecondaryContainer,
+                backgroundColor: badgeBg,
+                foregroundColor: badgeFg,
                 label: 'LAN • HTTP',
               )
             else
               DeviceBadge(
-                backgroundColor: badgeColor,
-                foregroundColor: Theme.of(context).colorScheme.onSecondaryContainer,
+                backgroundColor: badgeBg,
+                foregroundColor: badgeFg,
                 label: 'WebRTC',
               ),
             if (device.deviceModel != null)
               DeviceBadge(
-                backgroundColor: badgeColor,
-                foregroundColor: Theme.of(context).colorScheme.onSecondaryContainer,
+                backgroundColor: badgeBg,
+                foregroundColor: badgeFg,
                 label: device.deviceModel!,
               ),
           ],

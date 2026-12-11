@@ -28,10 +28,14 @@ class BigButton extends StatelessWidget {
       height: 65.0,
       child: ElevatedButton(
         style: ElevatedButton.styleFrom(
-          backgroundColor: filled ? colorScheme.primary : colorScheme.secondaryContainerIfDark,
-          foregroundColor: filled ? colorScheme.onPrimary : colorScheme.onSecondaryContainerIfDark,
+          elevation: 0,
+          backgroundColor: filled ? colorScheme.primary : colorScheme.surfaceContainerHigh,
+          foregroundColor: filled ? colorScheme.onPrimary : colorScheme.onSurface,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(14),
+            side: filled
+                ? BorderSide.none
+                : BorderSide(color: colorScheme.outlineVariant.withValues(alpha: 0.45)),
           ),
           padding: EdgeInsets.only(left: 2, right: 2, top: 10 + desktopPaddingFix, bottom: 8 + desktopPaddingFix),
         ),

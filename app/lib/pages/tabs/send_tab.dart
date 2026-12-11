@@ -4,33 +4,35 @@ import 'package:common/model/device.dart';
 import 'package:common/model/session_status.dart';
 import 'package:flutter/material.dart';
 import 'package:localsend_app/config/theme.dart';
+import 'package:localsend_app/features/avatar/avatar_provider.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/send_mode.dart';
+import 'package:localsend_app/pages/qr_scan_page.dart';
 import 'package:localsend_app/pages/selected_files_page.dart';
 import 'package:localsend_app/pages/tabs/send_tab_vm.dart';
 import 'package:localsend_app/pages/troubleshoot_page.dart';
 import 'package:localsend_app/provider/animation_provider.dart';
-import 'package:localsend_app/features/avatar/avatar_provider.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/provider/network/scan_facade.dart';
 import 'package:localsend_app/provider/network/send_provider.dart';
+import 'package:localsend_app/provider/persistence_provider.dart';
 import 'package:localsend_app/provider/progress_provider.dart';
 import 'package:localsend_app/provider/selection/selected_sending_files_provider.dart';
-import 'package:localsend_app/provider/persistence_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/provider/tv_provider.dart';
 import 'package:localsend_app/util/favorites.dart';
 import 'package:localsend_app/util/file_size_helper.dart';
+import 'package:localsend_app/util/ip_helper.dart';
 import 'package:localsend_app/util/native/file_picker.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/widget/big_button.dart';
 import 'package:localsend_app/widget/custom_icon_button.dart';
+import 'package:localsend_app/widget/device_avatar.dart';
 import 'package:localsend_app/widget/dialogs/add_file_dialog.dart';
-import 'package:localsend_app/pages/qr_scan_page.dart';
+import 'package:localsend_app/widget/dialogs/device_profile_sheet.dart';
 import 'package:localsend_app/widget/dialogs/qr_share_dialog.dart';
 import 'package:localsend_app/widget/dialogs/send_mode_help_dialog.dart';
-import 'package:localsend_app/widget/selected_files_preview.dart';
 import 'package:localsend_app/widget/list_tile/device_list_tile.dart';
 import 'package:localsend_app/widget/list_tile/device_placeholder_list_tile.dart';
 import 'package:localsend_app/widget/opacity_slideshow.dart';
@@ -38,6 +40,7 @@ import 'package:localsend_app/widget/responsive_builder.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
 import 'package:localsend_app/widget/responsive_wrap_view.dart';
 import 'package:localsend_app/widget/rotating_widget.dart';
+import 'package:localsend_app/widget/selected_files_preview.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
 
@@ -65,22 +68,18 @@ class SendTab extends StatelessWidget {
             ResponsiveListView(
               padding: EdgeInsets.zero,
               children: [
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: _horizontalPadding),
-                  child: Text(
-                    t.sendTab.thisDevice,
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(top: 10, bottom: 10, left: _horizontalPadding, right: _horizontalPadding),
-                  child: DeviceListTile(
+                  child: _ThisDevicePill(
                     device: myDevice,
+                    visualIds: vm.localIps.map((ip) => '#${ip.visualId}').toSet().join(' '),
                     useLocalAvatarFile: hasLocalAvatar,
                     localAvatarRevision: avatarRevision,
+                    onTap: () => DeviceProfileSheet.open(context),
                   ),
                 ),
+                const SizedBox(height: 14),
                 if (vm.selectedFiles.isEmpty) ...[
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: _horizontalPadding),
@@ -89,6 +88,18 @@ class SendTab extends StatelessWidget {
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
+                  if (checkPlatformIsDesktop())
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(_horizontalPadding, 10, _horizontalPadding, 2),
+                      child: _DesktopDropHintCard(
+                        onTap: () async => ref.global.dispatchAsync(
+                          PickFileAction(
+                            option: _options.first,
+                            context: context,
+                          ),
+                        ),
+                      ),
+                    ),
                   ResponsiveWrapView(
                     outerHorizontalPadding: 15,
                     outerVerticalPadding: 10,
@@ -191,52 +202,101 @@ class SendTab extends StatelessWidget {
                     ),
                   ),
                 ],
-                Row(
-                  children: [
-                    const SizedBox(width: _horizontalPadding),
-                    Flexible(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        child: Text(t.sendTab.nearbyDevices, style: Theme.of(context).textTheme.titleMedium),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: _horizontalPadding, vertical: 6),
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      Text(
+                        t.sendTab.nearbyDevices,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium,
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    _ScanButton(
-                      ips: vm.localIps,
-                    ),
-                    if (checkPlatformWithCamera() && !ref.watch(tvProvider))
-                      Tooltip(
-                        message: t.dialogs.qr.scanTitle,
-                        child: CustomIconButton(
-                          onPressed: () async => QrScanPage.open(context),
-                          child: const Icon(Icons.qr_code_scanner),
-                        ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _ScanButton(
+                            ips: vm.localIps,
+                          ),
+                          if (checkPlatformWithCamera() && !ref.watch(tvProvider))
+                            Tooltip(
+                              message: t.dialogs.qr.scanTitle,
+                              child: CustomIconButton(
+                                onPressed: () async => QrScanPage.open(context),
+                                child: const Icon(Icons.qr_code_scanner),
+                              ),
+                            ),
+                          Tooltip(
+                            message: t.sendTab.manualSending,
+                            child: CustomIconButton(
+                              onPressed: () async => vm.onTapAddress(context),
+                              child: const Icon(Icons.ads_click),
+                            ),
+                          ),
+                          Tooltip(
+                            message: t.dialogs.favoriteDialog.title,
+                            child: CustomIconButton(
+                              onPressed: () async => await vm.onTapFavorite(context),
+                              child: const Icon(Icons.favorite),
+                            ),
+                          ),
+                          _SendModeButton(
+                            onSelect: (mode) async => vm.onTapSendMode(context, mode),
+                          ),
+                        ],
                       ),
-                    Tooltip(
-                      message: t.sendTab.manualSending,
-                      child: CustomIconButton(
-                        onPressed: () async => vm.onTapAddress(context),
-                        child: const Icon(Icons.ads_click),
-                      ),
-                    ),
-                    Tooltip(
-                      message: t.dialogs.favoriteDialog.title,
-                      child: CustomIconButton(
-                        onPressed: () async => await vm.onTapFavorite(context),
-                        child: const Icon(Icons.favorite),
-                      ),
-                    ),
-                    _SendModeButton(
-                      onSelect: (mode) async => vm.onTapSendMode(context, mode),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
                 if (vm.nearbyDevices.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.only(bottom: 10, left: _horizontalPadding, right: _horizontalPadding),
-                    child: Opacity(
-                      opacity: 0.3,
-                      child: DevicePlaceholderListTile(),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10, left: _horizontalPadding, right: _horizontalPadding),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Opacity(
+                          opacity: 0.35,
+                          child: DevicePlaceholderListTile(),
+                        ),
+                        const SizedBox(height: 8),
+                        Consumer(
+                          builder: (context, ref) {
+                            final isScanning = ref.watch(
+                              nearbyDevicesProvider.select((s) => s.runningFavoriteScan || s.runningIps.isNotEmpty),
+                            );
+                            final colorScheme = Theme.of(context).colorScheme;
+                            return Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                if (isScanning) ...[
+                                  SizedBox(
+                                    width: 12,
+                                    height: 12,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: colorScheme.primary,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                ],
+                                Flexible(
+                                  child: Text(
+                                    t.sendTab.scanningHint,
+                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      color: colorScheme.onSurfaceVariant,
+                                    ),
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ],
                     ),
                   ),
                 ...vm.nearbyDevices.map((device) {
@@ -431,7 +491,7 @@ class _CircularPopupButton<T> extends StatelessWidget {
         type: MaterialType.transparency,
         child: DividerTheme(
           data: DividerThemeData(
-            color: Theme.of(context).brightness == Brightness.light ? Colors.teal.shade100 : Colors.grey.shade700,
+            color: Theme.of(context).colorScheme.outlineVariant,
           ),
           child: PopupMenuButton(
             offset: const Offset(0, 40),
@@ -638,9 +698,176 @@ class _SendModeButton extends StatelessWidget {
           ),
         ),
       ],
-      child: const Padding(
-        padding: EdgeInsets.all(8),
-        child: Icon(Icons.settings),
+      child: Consumer(
+        builder: (context, ref) {
+          final sendMode = ref.watch(settingsProvider.select((s) => s.sendMode));
+          final colorScheme = Theme.of(context).colorScheme;
+          final modeLabel = switch (sendMode) {
+            SendMode.single => t.sendTab.sendModes.single,
+            SendMode.multiple => t.sendTab.sendModes.multiple,
+            SendMode.link => t.sendTab.sendModes.link,
+          };
+          return Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: colorScheme.secondaryContainer.withValues(alpha: 0.65),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.tune_rounded, size: 16, color: colorScheme.onSecondaryContainer),
+                const SizedBox(width: 5),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 96),
+                  child: Text(
+                    modeLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: colorScheme.onSecondaryContainer,
+                    ),
+                  ),
+                ),
+                Icon(Icons.arrow_drop_down_rounded, size: 18, color: colorScheme.onSecondaryContainer),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _ThisDevicePill extends StatelessWidget {
+  final Device device;
+  final String visualIds;
+  final bool useLocalAvatarFile;
+  final int localAvatarRevision;
+  final VoidCallback onTap;
+
+  const _ThisDevicePill({
+    required this.device,
+    required this.visualIds,
+    required this.useLocalAvatarFile,
+    required this.localAvatarRevision,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Material(
+      color: colorScheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(999),
+        side: BorderSide(
+          color: colorScheme.outlineVariant.withValues(alpha: 0.5),
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              DeviceAvatar(
+                device: device,
+                size: 30,
+                useLocalAvatarFile: useLocalAvatarFile,
+                localAvatarRevision: localAvatarRevision,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  device.alias,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+              if (visualIds.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: colorScheme.primaryContainer.withValues(alpha: 0.7),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    visualIds,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: colorScheme.onPrimaryContainer,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(width: 8),
+              Icon(Icons.edit_outlined, size: 16, color: colorScheme.onSurfaceVariant),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DesktopDropHintCard extends StatelessWidget {
+  final VoidCallback onTap;
+
+  const _DesktopDropHintCard({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Material(
+      color: colorScheme.primaryContainer.withValues(alpha: 0.22),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: colorScheme.primary.withValues(alpha: 0.35),
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: colorScheme.primary.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(Icons.upload_file_rounded, color: colorScheme.primary),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      t.sendTab.dropZoneTitle,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      t.sendTab.dropZoneHint,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

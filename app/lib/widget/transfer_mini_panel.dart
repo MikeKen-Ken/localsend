@@ -31,43 +31,68 @@ class TransferMiniPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      elevation: 6,
-      color: Theme.of(context).colorScheme.surface,
-      child: SafeArea(
-        top: false,
-        bottom: padBottomSafeArea,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-          child: Row(
-            children: [
-              Expanded(
-                child: InkWell(
-                  onTap: onRestore,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      peerDevice != null && peerName != null
-                          ? SessionPeerHeader(
-                              device: peerDevice!,
-                              displayName: peerName!,
-                              avatarSize: 32,
-                            )
-                          : Text(title, style: Theme.of(context).textTheme.titleMedium),
-                      Text(statusLabel, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      const SizedBox(height: 6),
-                      CustomProgressBar(progress: progress, borderRadius: 5),
-                    ],
+    final colorScheme = Theme.of(context).colorScheme;
+    return SafeArea(
+      top: false,
+      bottom: padBottomSafeArea,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+        child: Material(
+          elevation: 2,
+          color: colorScheme.surfaceContainerHigh,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(
+              color: colorScheme.outlineVariant.withValues(alpha: 0.6),
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: onRestore,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        peerDevice != null && peerName != null
+                            ? SessionPeerHeader(
+                                device: peerDevice!,
+                                displayName: peerName!,
+                                avatarSize: 32,
+                              )
+                            : Text(title, style: Theme.of(context).textTheme.titleMedium),
+                        const SizedBox(height: 4),
+                        Text(
+                          statusLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        CustomProgressBar(progress: progress, borderRadius: 999, minHeight: 7),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              IconButton(
-                tooltip: sending ? t.general.cancel : t.general.done,
-                onPressed: onCancelOrDone,
-                icon: Icon(sending ? Icons.close : Icons.check_circle),
-              ),
-            ],
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: sending ? t.general.cancel : t.general.done,
+                  onPressed: onCancelOrDone,
+                  icon: Icon(
+                    sending ? Icons.close_rounded : Icons.check_circle_rounded,
+                    color: sending ? colorScheme.onSurfaceVariant : colorScheme.primary,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

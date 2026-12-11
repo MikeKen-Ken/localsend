@@ -4,8 +4,8 @@ import 'package:bitsdojo_window/bitsdojo_window.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 import 'package:localsend_app/config/init.dart';
-import 'package:localsend_app/features/avatar/avatar_provider.dart';
 import 'package:localsend_app/config/theme.dart';
+import 'package:localsend_app/features/avatar/avatar_provider.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/pages/home_page_controller.dart';
 import 'package:localsend_app/pages/tabs/receive_tab.dart';
@@ -15,17 +15,19 @@ import 'package:localsend_app/provider/selection/selected_sending_files_provider
 import 'package:localsend_app/util/native/cross_file_converters.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/widget/active_transfer_mini_bar.dart';
+import 'package:localsend_app/widget/local_send_logo.dart';
 import 'package:localsend_app/widget/responsive_builder.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
 enum HomeTab {
-  receive(Icons.wifi),
-  send(Icons.send),
-  settings(Icons.settings);
+  receive(Icons.wifi_rounded, Icons.wifi_rounded),
+  send(Icons.send_outlined, Icons.send_rounded),
+  settings(Icons.settings_outlined, Icons.settings_rounded);
 
-  const HomeTab(this.icon);
+  const HomeTab(this.icon, this.selectedIcon);
 
   final IconData icon;
+  final IconData selectedIcon;
 
   String get label {
     switch (this) {
@@ -120,25 +122,34 @@ class _HomePageState extends State<HomePage> with Refena {
                             ? Column(
                                 children: [
                                   checkPlatform([TargetPlatform.macOS])
-                                      ? // considered adding some extra space so it looks more natural
-                                        SizedBox(height: 40)
-                                      : SizedBox(height: 20),
-                                  const Text(
-                                    'LocalSend',
-                                    style: TextStyle(fontSize: 32, fontWeight: FontWeight.bold),
-                                    textAlign: TextAlign.center,
+                                      ? const SizedBox(height: 40)
+                                      : const SizedBox(height: 20),
+                                  const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      LocalSendLogo(withText: false, size: 32),
+                                      SizedBox(width: 10),
+                                      Text(
+                                        'PulseDrop',
+                                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.4),
+                                      ),
+                                    ],
                                   ),
-                                  SizedBox(height: 20),
+                                  const SizedBox(height: 20),
                                 ],
                               )
                             : checkPlatform([TargetPlatform.macOS])
-                            ? SizedBox(
+                            ? const SizedBox(
                                 height: 20,
                               )
-                            : null,
+                            : const Padding(
+                                padding: EdgeInsets.only(top: 16, bottom: 8),
+                                child: LocalSendLogo(withText: false, size: 32),
+                              ),
                         destinations: HomeTab.values.map((tab) {
                           return NavigationRailDestination(
                             icon: Icon(tab.icon),
+                            selectedIcon: Icon(tab.selectedIcon),
                             label: Text(tab.label),
                           );
                         }).toList(),
@@ -171,16 +182,39 @@ class _HomePageState extends State<HomePage> with Refena {
                             if (_dragAndDropIndicator)
                               Container(
                                 width: double.infinity,
-                                decoration: BoxDecoration(
-                                  color: Theme.of(context).scaffoldBackgroundColor,
-                                ),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    const Icon(Icons.file_download, size: 128),
-                                    const SizedBox(height: 30),
-                                    Text(t.sendTab.placeItems, style: Theme.of(context).textTheme.titleLarge),
-                                  ],
+                                height: double.infinity,
+                                color: Theme.of(context).colorScheme.scrim.withValues(alpha: 0.45),
+                                child: Center(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 32),
+                                    decoration: BoxDecoration(
+                                      color: Theme.of(context).colorScheme.surface,
+                                      borderRadius: BorderRadius.circular(24),
+                                      border: Border.all(
+                                        color: Theme.of(context).colorScheme.primary,
+                                        width: 2,
+                                      ),
+                                    ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.file_download_outlined,
+                                          size: 72,
+                                          color: Theme.of(context).colorScheme.primary,
+                                        ),
+                                        const SizedBox(height: 16),
+                                        Text(t.sendTab.dropZoneTitle, style: Theme.of(context).textTheme.titleLarge),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          t.sendTab.dropZoneHint,
+                                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 ),
                               ),
                           ],
@@ -197,7 +231,11 @@ class _HomePageState extends State<HomePage> with Refena {
                     selectedIndex: vm.currentTab.index,
                     onDestinationSelected: (index) => vm.changeTab(HomeTab.values[index]),
                     destinations: HomeTab.values.map((tab) {
-                      return NavigationDestination(icon: Icon(tab.icon), label: tab.label);
+                      return NavigationDestination(
+                        icon: Icon(tab.icon),
+                        selectedIcon: Icon(tab.selectedIcon),
+                        label: tab.label,
+                      );
                     }).toList(),
                   )
                 : null,
