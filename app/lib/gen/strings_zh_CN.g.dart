@@ -42,7 +42,7 @@ class TranslationsZhCn extends Translations {
   @override
   String get locale => '简体中文';
   @override
-  String get appName => 'LocalSend';
+  String get appName => 'PulseDrop';
   @override
   late final _TranslationsGeneralZhCn general = _TranslationsGeneralZhCn._(_root);
   @override
@@ -69,6 +69,8 @@ class TranslationsZhCn extends Translations {
   late final _TranslationsProgressPageZhCn progressPage = _TranslationsProgressPageZhCn._(_root);
   @override
   late final _TranslationsWebSharePageZhCn webSharePage = _TranslationsWebSharePageZhCn._(_root);
+  @override
+  late final _TranslationsWebReceivePageZhCn webReceivePage = _TranslationsWebReceivePageZhCn._(_root);
   @override
   late final _TranslationsAboutPageZhCn aboutPage = _TranslationsAboutPageZhCn._(_root);
   @override
@@ -190,9 +192,13 @@ class _TranslationsReceiveTabZhCn extends TranslationsReceiveTabEn {
   @override
   String get title => '接收';
   @override
+  String get receiveViaLink => '通过链接接收';
+  @override
   late final _TranslationsReceiveTabInfoBoxZhCn infoBox = _TranslationsReceiveTabInfoBoxZhCn._(_root);
   @override
   late final _TranslationsReceiveTabQuickSaveZhCn quickSave = _TranslationsReceiveTabQuickSaveZhCn._(_root);
+  @override
+  String get editProfile => '编辑资料';
 }
 
 // Path: sendTab
@@ -228,6 +234,12 @@ class _TranslationsSendTabZhCn extends TranslationsSendTabEn {
   String get help => '请确保目标连接到同一个 Wi‑Fi 网络。';
   @override
   String get placeItems => '列出要分享的项目。';
+  @override
+  String get dropZoneTitle => '拖入文件或文件夹到这里';
+  @override
+  String get dropZoneHint => '支持多文件与文件夹 · 松手立即加入发送列表';
+  @override
+  String get scanningHint => '正在局域网内搜索可用设备…';
 }
 
 // Path: settingsTab
@@ -358,7 +370,7 @@ class _TranslationsReceiveOptionsPageZhCn extends TranslationsReceiveOptionsPage
   @override
   String get destination => _root.settingsTab.receive.destination;
   @override
-  String get appDirectory => '(LocalSend 文件夹)';
+  String get appDirectory => '(PulseDrop 文件夹)';
   @override
   String get saveToGallery => _root.settingsTab.receive.saveToGallery;
   @override
@@ -441,9 +453,94 @@ class _TranslationsWebSharePageZhCn extends TranslationsWebSharePageEn {
   @override
   String pinHint({required Object pin}) => 'PIN 为 “${pin}”';
   @override
-  String get encryptionHint => 'LocalSend 使用自签名证书。您需要在浏览器中允许它。';
+  String get encryptionHint => 'PulseDrop 使用自签名证书。您需要在浏览器中允许它。';
   @override
   String pendingRequests({required Object n}) => '待处理请求：${n}';
+}
+
+// Path: webReceivePage
+class _TranslationsWebReceivePageZhCn extends TranslationsWebReceivePageEn {
+  _TranslationsWebReceivePageZhCn._(TranslationsZhCn root) : this._root = root, super.internal(root);
+
+  final TranslationsZhCn _root; // ignore: unused_field
+
+  // Translations
+  @override
+  String get title => '通过链接接收';
+  @override
+  String get loading => '正在生成接收链接……';
+  @override
+  String get error => '无法启动链接接收服务。';
+  @override
+  String get hint => '同一局域网内持有此链接的设备可在浏览器中直接向您上传文件或发送文字。关闭此页面后链接将立即失效。';
+  @override
+  String get httpsWarning => '已启用 HTTPS 且未能开启伴生 HTTP 端口，浏览器打开时可能提示证书不受信任。';
+  @override
+  String get statusActive => '接收中';
+  @override
+  String get statusExpired => '已过期';
+  @override
+  String get statusConsumed => '次数已用尽';
+  @override
+  String expiresIn({required Object time}) => '${time} 后过期';
+  @override
+  String get noExpiry => '关闭前有效';
+  @override
+  String usesStatusLimited({required Object remaining, required Object total}) => '剩余 ${remaining}/${total} 次';
+  @override
+  String get usesStatusUnlimited => '次数不限';
+  @override
+  String get resetLink => '重置链接';
+  @override
+  String get linkResetToast => '旧链接已作废，已生成新链接。';
+  @override
+  String get stopReceiving => '停止接收';
+  @override
+  String get securitySettings => '安全限制';
+  @override
+  String get maxUsesLabel => '允许接收次数';
+  @override
+  String get maxUsesUnlimited => '不限';
+  @override
+  String maxUsesCount({required Object n}) => '${n} 次';
+  @override
+  String get expiryLabel => '链接有效期';
+  @override
+  String expiryMinutes({required Object n}) => '${n} 分钟';
+  @override
+  String get expiryUnlimited => '不限时';
+  @override
+  String get autoAccept => '自动接收传入文件';
+  @override
+  String get autoAcceptHint => '关闭时，每次网页上传都需要您在本机点击接受确认。';
+  @override
+  String get requirePin => '启用 PIN 密码保护';
+  @override
+  String pinHint({required Object pin}) => 'PIN 为 “${pin}”（不会附带在链接中，请单独告知对方）';
+  @override
+  String get requests => '传入传输记录';
+  @override
+  String get noRequests => '暂无网页上传请求。';
+  @override
+  String get closeConfirmTitle => '当前有文件正在接收';
+  @override
+  String get closeConfirmContent => '关闭此页面会立即中断正在进行的传输并作废接收链接，确定要退出吗？';
+  @override
+  String get textMessage => '文本消息';
+  @override
+  String get statusWaiting => '等待确认';
+  @override
+  String get statusSending => '接收中…';
+  @override
+  String get statusFinished => '已完成';
+  @override
+  String get statusFinishedWithErrors => '部分失败';
+  @override
+  String get statusDeclined => '已拒绝';
+  @override
+  String get statusCanceled => '已取消';
+  @override
+  late final _TranslationsWebReceivePageWebUploadZhCn webUpload = _TranslationsWebReceivePageWebUploadZhCn._(_root);
 }
 
 // Path: aboutPage
@@ -454,10 +551,10 @@ class _TranslationsAboutPageZhCn extends TranslationsAboutPageEn {
 
   // Translations
   @override
-  String get title => '关于 LocalSend';
+  String get title => '关于 PulseDrop';
   @override
   List<String> get description => [
-    'LocalSend 是一款免费的开源应用程序，可让您通过本地网络与附近的设备安全地分享文件和信息，而无需互联网连接。',
+    'PulseDrop 是一款免费的开源应用程序，可让您通过本地网络与附近的设备安全地分享文件和信息，而无需互联网连接。',
     '本程序可在 Android、iOS、macOS、Windows 和 Linux 上使用。您可以在官方主页找到所有下载选项。',
   ];
   @override
@@ -480,7 +577,7 @@ class _TranslationsDonationPageZhCn extends TranslationsDonationPageEn {
   @override
   String get title => '捐赠';
   @override
-  String get info => 'LocalSend 免费、开源、无广告。如果您喜欢这款应用程序，可以捐款支持开发。';
+  String get info => 'PulseDrop 免费、开源、无广告。如果您喜欢这款应用程序，可以捐款支持开发。';
   @override
   String donate({required Object amount}) => '捐款 ${amount}';
   @override
@@ -690,6 +787,8 @@ class _TranslationsDialogsZhCn extends TranslationsDialogsEn {
   late final _TranslationsDialogsSendModeHelpZhCn sendModeHelp = _TranslationsDialogsSendModeHelpZhCn._(_root);
   @override
   late final _TranslationsDialogsZoomZhCn zoom = _TranslationsDialogsZoomZhCn._(_root);
+  @override
+  late final _TranslationsDialogsDeviceProfileZhCn deviceProfile = _TranslationsDialogsDeviceProfileZhCn._(_root);
 }
 
 // Path: sanitization
@@ -715,7 +814,7 @@ class _TranslationsTrayZhCn extends TranslationsTrayEn {
   @override
   String get open => _root.general.open;
   @override
-  String get close => '退出 LocalSend';
+  String get close => '退出 PulseDrop';
   @override
   String get closeWindows => '退出';
 }
@@ -826,7 +925,7 @@ class _TranslationsNetworkInterfacesPageZhCn extends TranslationsNetworkInterfac
   @override
   String get title => '网络接口';
   @override
-  String get info => '默认情况下，LocalSend 使用所有可用的网络接口。您可以在此处排除不需要的网络接口。您需要重新启动服务器以应用更改。';
+  String get info => '默认情况下，PulseDrop 使用所有可用的网络接口。您可以在此处排除不需要的网络接口。您需要重新启动服务器以应用更改。';
   @override
   String get preview => '预览';
   @override
@@ -952,7 +1051,7 @@ class _TranslationsSettingsTabGeneralZhCn extends TranslationsSettingsTabGeneral
   @override
   String get launchMinimized => '启动时最小化到任务栏';
   @override
-  String get showInContextMenu => '在“发送到...”文件菜单中显示 LocalSend';
+  String get showInContextMenu => '在“发送到...”文件菜单中显示 PulseDrop';
   @override
   String get animations => '动画效果';
 }
@@ -980,6 +1079,8 @@ class _TranslationsSettingsTabReceiveZhCn extends TranslationsSettingsTabReceive
   String get saveToGallery => '保存到相册';
   @override
   String get saveToHistory => '保存到历史记录';
+  @override
+  String get resetDestination => '恢复默认目录';
 }
 
 // Path: settingsTab.send
@@ -1050,7 +1151,7 @@ class _TranslationsSettingsTabOtherZhCn extends TranslationsSettingsTabOtherEn {
   @override
   String get title => '其他';
   @override
-  String get support => '支持 LocalSend';
+  String get support => '支持 PulseDrop';
   @override
   String get donate => '捐赠';
   @override
@@ -1173,6 +1274,89 @@ class _TranslationsProgressPageRemainingTimeZhCn extends TranslationsProgressPag
   String seconds({required Object n, required Object ss}) => '${n}:${ss}';
   @override
   String minutes({required Object n, required Object ss}) => '${n}:${ss}';
+}
+
+// Path: webReceivePage.webUpload
+class _TranslationsWebReceivePageWebUploadZhCn extends TranslationsWebReceivePageWebUploadEn {
+  _TranslationsWebReceivePageWebUploadZhCn._(TranslationsZhCn root) : this._root = root, super.internal(root);
+
+  final TranslationsZhCn _root; // ignore: unused_field
+
+  // Translations
+  @override
+  String get title => 'PulseDrop';
+  @override
+  String sendTo({required Object alias}) => '发送文件给 ${alias}';
+  @override
+  String usesStatusLimited({required Object remaining, required Object total}) => '剩余 ${remaining}/${total} 次';
+  @override
+  String get usesStatusUnlimited => '次数不限';
+  @override
+  String expiresIn({required Object time}) => '${time} 后过期';
+  @override
+  String get noExpiry => '关闭前有效';
+  @override
+  String get senderNameLabel => '你的设备/称呼（可选）';
+  @override
+  String get senderNamePlaceholder => '浏览器 / 设备';
+  @override
+  String get pinLabel => 'PIN 密码';
+  @override
+  String get pinPlaceholder => '请输入 PIN 密码';
+  @override
+  String get dropHint => '将软件安装包或文件拖拽到此处，或点击下方按钮选择';
+  @override
+  String get selectFiles => '选择文件';
+  @override
+  String get selectedFiles => '已选文件';
+  @override
+  String get clearAll => '清空';
+  @override
+  String get sendFiles => '发送文件';
+  @override
+  String get sendMessageTitle => '发送文本消息';
+  @override
+  String get messagePlaceholder => '输入要发送的文字…';
+  @override
+  String get sendMessage => '发送文字';
+  @override
+  String get waitingConfirmation => '正在等待接收方确认…';
+  @override
+  String get uploading => '正在上传文件…';
+  @override
+  String get cancel => '取消发送';
+  @override
+  String get uploadSuccess => '全部文件已发送完成。';
+  @override
+  String get messageSuccess => '文字消息已发送。';
+  @override
+  String get rejected => '接收方已拒绝此次传输请求。';
+  @override
+  String get invalidPin => 'PIN 密码错误，请重新输入。';
+  @override
+  String get tooManyAttempts => 'PIN 密码连续错误次数过多，已被锁定。';
+  @override
+  String get expiredError => '该接收链接已过期。';
+  @override
+  String get consumedError => '该接收链接的使用次数已用完。';
+  @override
+  String get invalidLinkError => '该接收链接无效或已被接收方关闭。';
+  @override
+  String get canceled => '已取消发送。';
+  @override
+  String get uploadFailed => '上传失败';
+  @override
+  String get noFilesSelected => '请先选择至少一个文件。';
+  @override
+  String get emptyMessage => '请先输入要发送的文字。';
+  @override
+  String get queue => '等待中';
+  @override
+  String get sending => '上传中';
+  @override
+  String get finished => '已发送';
+  @override
+  String get failed => '失败';
 }
 
 // Path: dialogs.addFile
@@ -1376,7 +1560,7 @@ class _TranslationsDialogsLocalNetworkUnauthorizedZhCn extends TranslationsDialo
   @override
   String get title => _root.dialogs.noPermission.title;
   @override
-  String get description => 'LocalSend 在没有扫描本地网络的权限的情况下无法找到其他设备。请在设置中授予此权限。';
+  String get description => 'PulseDrop 在没有扫描本地网络的权限的情况下无法找到其他设备。请在设置中授予此权限。';
   @override
   String get gotoSettings => '设置';
 }
@@ -1471,15 +1655,15 @@ class _TranslationsDialogsQrZhCn extends TranslationsDialogsQrEn {
   @override
   String get hint => '扫描二维码或复制下方链接即可下载，仅限同一局域网内使用。';
   @override
-  String get httpsBrowserWarning => '已启用 HTTPS，浏览器打开链接时可能提示证书不受信任。请在设置中关闭 HTTPS，或改用 LocalSend 应用扫码下载。';
+  String get httpsBrowserWarning => '已启用 HTTPS，浏览器打开链接时可能提示证书不受信任。请在设置中关闭 HTTPS，或改用 PulseDrop 应用扫码下载。';
   @override
   String get error => '无法开始分享，请检查网络连接。';
   @override
   String get scanTitle => '扫描二维码';
   @override
-  String get scanHint => '将相机对准 LocalSend 二维码即可下载文件。';
+  String get scanHint => '将相机对准 PulseDrop 二维码即可下载文件。';
   @override
-  String get invalidCode => '这不是有效的 LocalSend 分享二维码。';
+  String get invalidCode => '这不是有效的 PulseDrop 分享二维码。';
   @override
   String get downloadTitle => '链接下载';
   @override
@@ -1580,7 +1764,7 @@ class _TranslationsDialogsSendModeHelpZhCn extends TranslationsDialogsSendModeHe
   @override
   String get multiple => '发送文件给多个接收者。已选择的文件在发送后不会取消选择。';
   @override
-  String get link => '未安装 LocalSend 的接收者可以在浏览器中打开链接以下载选中的文件。';
+  String get link => '未安装 PulseDrop 的接收者可以在浏览器中打开链接以下载选中的文件。';
 }
 
 // Path: dialogs.zoom
@@ -1592,6 +1776,25 @@ class _TranslationsDialogsZoomZhCn extends TranslationsDialogsZoomEn {
   // Translations
   @override
   String get title => 'URL';
+}
+
+// Path: dialogs.deviceProfile
+class _TranslationsDialogsDeviceProfileZhCn extends TranslationsDialogsDeviceProfileEn {
+  _TranslationsDialogsDeviceProfileZhCn._(TranslationsZhCn root) : this._root = root, super.internal(root);
+
+  final TranslationsZhCn _root; // ignore: unused_field
+
+  // Translations
+  @override
+  String get title => '本机身份';
+  @override
+  String get aliasLabel => '设备名称';
+  @override
+  String get aliasHint => '输入设备名称';
+  @override
+  String get randomAlias => '随机名称';
+  @override
+  String get avatarTitle => '头像';
 }
 
 // Path: settingsTab.general.brightnessOptions

@@ -110,6 +110,25 @@ void main() {
     test('windows picks zip', () {
       expect(pickAssetForPlatform(assets, android: false, windows: true)?.name, contains('windows'));
     });
+
+    test('picks PulseDrop branded assets too', () {
+      final pulseAssets = [
+        const GithubReleaseAsset(
+          name: 'PulseDrop-1.18.0-android-arm64v8.apk',
+          browserDownloadUrl: 'https://example.com/pd.apk',
+          size: 1,
+          updatedAt: null,
+        ),
+        const GithubReleaseAsset(
+          name: 'PulseDrop-1.18.0-windows-x86-64.zip',
+          browserDownloadUrl: 'https://example.com/pd.zip',
+          size: 2,
+          updatedAt: null,
+        ),
+      ];
+      expect(pickAssetForPlatform(pulseAssets, android: true, windows: false)?.name, 'PulseDrop-1.18.0-android-arm64v8.apk');
+      expect(pickAssetForPlatform(pulseAssets, android: false, windows: true)?.name, 'PulseDrop-1.18.0-windows-x86-64.zip');
+    });
   });
 
   test('releaseNotesToPlainText strips html', () {

@@ -46,8 +46,8 @@ class Translations implements BaseTranslations<AppLocale, Translations> {
   /// en: 'English'
   String get locale => 'English';
 
-  /// en: 'LocalSend'
-  String get appName => 'LocalSend';
+  /// en: 'PulseDrop'
+  String get appName => 'PulseDrop';
 
   late final TranslationsGeneralEn general = TranslationsGeneralEn.internal(_root);
   late final TranslationsReceiveTabEn receiveTab = TranslationsReceiveTabEn.internal(_root);
@@ -63,6 +63,7 @@ class Translations implements BaseTranslations<AppLocale, Translations> {
   late final TranslationsSendPageEn sendPage = TranslationsSendPageEn.internal(_root);
   late final TranslationsProgressPageEn progressPage = TranslationsProgressPageEn.internal(_root);
   late final TranslationsWebSharePageEn webSharePage = TranslationsWebSharePageEn.internal(_root);
+  late final TranslationsWebReceivePageEn webReceivePage = TranslationsWebReceivePageEn.internal(_root);
   late final TranslationsAboutPageEn aboutPage = TranslationsAboutPageEn.internal(_root);
   late final TranslationsDonationPageEn donationPage = TranslationsDonationPageEn.internal(_root);
   late final TranslationsChangelogPageEn changelogPage = TranslationsChangelogPageEn.internal(_root);
@@ -212,8 +213,14 @@ class TranslationsReceiveTabEn {
   /// en: 'Receive'
   String get title => 'Receive';
 
+  /// en: 'Receive via link'
+  String get receiveViaLink => 'Receive via link';
+
   late final TranslationsReceiveTabInfoBoxEn infoBox = TranslationsReceiveTabInfoBoxEn.internal(_root);
   late final TranslationsReceiveTabQuickSaveEn quickSave = TranslationsReceiveTabQuickSaveEn.internal(_root);
+
+  /// en: 'Edit profile'
+  String get editProfile => 'Edit profile';
 }
 
 // Path: sendTab
@@ -258,6 +265,15 @@ class TranslationsSendTabEn {
 
   /// en: 'Place items to share.'
   String get placeItems => 'Place items to share.';
+
+  /// en: 'Drop files or folders here'
+  String get dropZoneTitle => 'Drop files or folders here';
+
+  /// en: 'Multi-file & folder supported · Release to queue'
+  String get dropZoneHint => 'Multi-file & folder supported · Release to queue';
+
+  /// en: 'Scanning your local network…'
+  String get scanningHint => 'Scanning your local network…';
 }
 
 // Path: settingsTab
@@ -317,9 +333,9 @@ class TranslationsNetworkInterfacesPageEn {
   /// en: 'Network Interfaces'
   String get title => 'Network Interfaces';
 
-  /// en: 'By default, LocalSend uses all available network interfaces. You can exclude unwanted networks here. You need to restart the server to apply the changes.'
+  /// en: 'By default, PulseDrop uses all available network interfaces. You can exclude unwanted networks here. You need to restart the server to apply the changes.'
   String get info =>
-      'By default, LocalSend uses all available network interfaces. You can exclude unwanted networks here. You need to restart the server to apply the changes.';
+      'By default, PulseDrop uses all available network interfaces. You can exclude unwanted networks here. You need to restart the server to apply the changes.';
 
   /// en: 'Preview'
   String get preview => 'Preview';
@@ -436,8 +452,8 @@ class TranslationsReceiveOptionsPageEn {
   /// en: 'Save to folder'
   String get destination => _root.settingsTab.receive.destination;
 
-  /// en: '(LocalSend folder)'
-  String get appDirectory => '(LocalSend folder)';
+  /// en: '(PulseDrop folder)'
+  String get appDirectory => '(PulseDrop folder)';
 
   /// en: 'Save media to gallery'
   String get saveToGallery => _root.settingsTab.receive.saveToGallery;
@@ -541,11 +557,134 @@ class TranslationsWebSharePageEn {
   /// en: 'The PIN is "{pin}"'
   String pinHint({required Object pin}) => 'The PIN is "${pin}"';
 
-  /// en: 'LocalSend uses a self-signed certificate. You need to accept it in your browser.'
-  String get encryptionHint => 'LocalSend uses a self-signed certificate. You need to accept it in your browser.';
+  /// en: 'PulseDrop uses a self-signed certificate. You need to accept it in your browser.'
+  String get encryptionHint => 'PulseDrop uses a self-signed certificate. You need to accept it in your browser.';
 
   /// en: 'Pending requests: {n}'
   String pendingRequests({required Object n}) => 'Pending requests: ${n}';
+}
+
+// Path: webReceivePage
+class TranslationsWebReceivePageEn {
+  TranslationsWebReceivePageEn.internal(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Receive via link'
+  String get title => 'Receive via link';
+
+  /// en: 'Preparing receive link…'
+  String get loading => 'Preparing receive link…';
+
+  /// en: 'Could not start link receiving.'
+  String get error => 'Could not start link receiving.';
+
+  /// en: 'Anyone on the same local network with this link can send files or text to you in their browser. Closing this page immediately invalidates the link.'
+  String get hint =>
+      'Anyone on the same local network with this link can send files or text to you in their browser. Closing this page immediately invalidates the link.';
+
+  /// en: 'HTTPS is enabled and the companion HTTP port could not be opened. Browsers may warn about an untrusted certificate.'
+  String get httpsWarning => 'HTTPS is enabled and the companion HTTP port could not be opened. Browsers may warn about an untrusted certificate.';
+
+  /// en: 'Active'
+  String get statusActive => 'Active';
+
+  /// en: 'Expired'
+  String get statusExpired => 'Expired';
+
+  /// en: 'Limit reached'
+  String get statusConsumed => 'Limit reached';
+
+  /// en: 'Expires in {time}'
+  String expiresIn({required Object time}) => 'Expires in ${time}';
+
+  /// en: 'No expiry'
+  String get noExpiry => 'No expiry';
+
+  /// en: '{remaining}/{total} uploads left'
+  String usesStatusLimited({required Object remaining, required Object total}) => '${remaining}/${total} uploads left';
+
+  /// en: 'Uploads: unlimited'
+  String get usesStatusUnlimited => 'Uploads: unlimited';
+
+  /// en: 'Reset link'
+  String get resetLink => 'Reset link';
+
+  /// en: 'Previous link invalidated. New link generated.'
+  String get linkResetToast => 'Previous link invalidated. New link generated.';
+
+  /// en: 'Stop receiving'
+  String get stopReceiving => 'Stop receiving';
+
+  /// en: 'Security & Limits'
+  String get securitySettings => 'Security & Limits';
+
+  /// en: 'Allowed uploads'
+  String get maxUsesLabel => 'Allowed uploads';
+
+  /// en: 'Unlimited'
+  String get maxUsesUnlimited => 'Unlimited';
+
+  /// en: '{n}x'
+  String maxUsesCount({required Object n}) => '${n}x';
+
+  /// en: 'Link validity'
+  String get expiryLabel => 'Link validity';
+
+  /// en: '{n} min'
+  String expiryMinutes({required Object n}) => '${n} min';
+
+  /// en: 'Until closed'
+  String get expiryUnlimited => 'Until closed';
+
+  /// en: 'Automatically accept uploads'
+  String get autoAccept => 'Automatically accept uploads';
+
+  /// en: 'When disabled, every upload request requires manual confirmation on this device.'
+  String get autoAcceptHint => 'When disabled, every upload request requires manual confirmation on this device.';
+
+  /// en: 'Require PIN'
+  String get requirePin => 'Require PIN';
+
+  /// en: 'PIN: "{pin}" (not included in the link, share separately)'
+  String pinHint({required Object pin}) => 'PIN: "${pin}" (not included in the link, share separately)';
+
+  /// en: 'Incoming uploads'
+  String get requests => 'Incoming uploads';
+
+  /// en: 'No upload requests yet.'
+  String get noRequests => 'No upload requests yet.';
+
+  /// en: 'Active upload in progress'
+  String get closeConfirmTitle => 'Active upload in progress';
+
+  /// en: 'Closing this page will immediately abort ongoing transfers and invalidate the link. Continue?'
+  String get closeConfirmContent => 'Closing this page will immediately abort ongoing transfers and invalidate the link. Continue?';
+
+  /// en: 'Text message'
+  String get textMessage => 'Text message';
+
+  /// en: 'Waiting for confirmation'
+  String get statusWaiting => 'Waiting for confirmation';
+
+  /// en: 'Receiving…'
+  String get statusSending => 'Receiving…';
+
+  /// en: 'Completed'
+  String get statusFinished => 'Completed';
+
+  /// en: 'Completed with errors'
+  String get statusFinishedWithErrors => 'Completed with errors';
+
+  /// en: 'Declined'
+  String get statusDeclined => 'Declined';
+
+  /// en: 'Canceled'
+  String get statusCanceled => 'Canceled';
+
+  late final TranslationsWebReceivePageWebUploadEn webUpload = TranslationsWebReceivePageWebUploadEn.internal(_root);
 }
 
 // Path: aboutPage
@@ -556,11 +695,11 @@ class TranslationsAboutPageEn {
 
   // Translations
 
-  /// en: 'About LocalSend'
-  String get title => 'About LocalSend';
+  /// en: 'About PulseDrop'
+  String get title => 'About PulseDrop';
 
   List<String> get description => [
-    'LocalSend is a free, open-source app that allows you to securely share files and messages with nearby devices over your local network without needing an internet connection.',
+    'PulseDrop is a free, open-source app that allows you to securely share files and messages with nearby devices over your local network without needing an internet connection.',
     'This app is available on Android, iOS, macOS, Windows and Linux. You can find all download options on the official homepage.',
   ];
 
@@ -588,8 +727,8 @@ class TranslationsDonationPageEn {
   /// en: 'Donate'
   String get title => 'Donate';
 
-  /// en: 'LocalSend is free, open-source and without any ads. If you like the app, you can support the development with a donation.'
-  String get info => 'LocalSend is free, open-source and without any ads. If you like the app, you can support the development with a donation.';
+  /// en: 'PulseDrop is free, open-source and without any ads. If you like the app, you can support the development with a donation.'
+  String get info => 'PulseDrop is free, open-source and without any ads. If you like the app, you can support the development with a donation.';
 
   /// en: 'Donate {amount}'
   String donate({required Object amount}) => 'Donate ${amount}';
@@ -800,6 +939,7 @@ class TranslationsDialogsEn {
   late final TranslationsDialogsPinEn pin = TranslationsDialogsPinEn.internal(_root);
   late final TranslationsDialogsSendModeHelpEn sendModeHelp = TranslationsDialogsSendModeHelpEn.internal(_root);
   late final TranslationsDialogsZoomEn zoom = TranslationsDialogsZoomEn.internal(_root);
+  late final TranslationsDialogsDeviceProfileEn deviceProfile = TranslationsDialogsDeviceProfileEn.internal(_root);
 }
 
 // Path: sanitization
@@ -828,8 +968,8 @@ class TranslationsTrayEn {
   /// en: 'Open'
   String get open => _root.general.open;
 
-  /// en: 'Quit LocalSend'
-  String get close => 'Quit LocalSend';
+  /// en: 'Quit PulseDrop'
+  String get close => 'Quit PulseDrop';
 
   /// en: 'Exit'
   String get closeWindows => 'Exit';
@@ -1111,8 +1251,8 @@ class TranslationsSettingsTabGeneralEn {
   /// en: 'Autostart: Start hidden'
   String get launchMinimized => 'Autostart: Start hidden';
 
-  /// en: 'Show LocalSend in context menu'
-  String get showInContextMenu => 'Show LocalSend in context menu';
+  /// en: 'Show PulseDrop in context menu'
+  String get showInContextMenu => 'Show PulseDrop in context menu';
 
   /// en: 'Animations'
   String get animations => 'Animations';
@@ -1149,6 +1289,9 @@ class TranslationsSettingsTabReceiveEn {
 
   /// en: 'Save to history'
   String get saveToHistory => 'Save to history';
+
+  /// en: 'Reset to default'
+  String get resetDestination => 'Reset to default';
 }
 
 // Path: settingsTab.send
@@ -1240,8 +1383,8 @@ class TranslationsSettingsTabOtherEn {
   /// en: 'Other'
   String get title => 'Other';
 
-  /// en: 'Support LocalSend'
-  String get support => 'Support LocalSend';
+  /// en: 'Support PulseDrop'
+  String get support => 'Support PulseDrop';
 
   /// en: 'Donate'
   String get donate => 'Donate';
@@ -1391,6 +1534,126 @@ class TranslationsProgressPageRemainingTimeEn {
   ///
   /// en: '{d}d {h}h {m}m'
   String days({required Object d, required Object h, required Object m}) => '${d}d ${h}h ${m}m';
+}
+
+// Path: webReceivePage.webUpload
+class TranslationsWebReceivePageWebUploadEn {
+  TranslationsWebReceivePageWebUploadEn.internal(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'PulseDrop'
+  String get title => 'PulseDrop';
+
+  /// en: 'Send files to {alias}'
+  String sendTo({required Object alias}) => 'Send files to ${alias}';
+
+  /// en: '{remaining}/{total} uploads left'
+  String usesStatusLimited({required Object remaining, required Object total}) => '${remaining}/${total} uploads left';
+
+  /// en: 'Uploads: unlimited'
+  String get usesStatusUnlimited => 'Uploads: unlimited';
+
+  /// en: 'Expires in {time}'
+  String expiresIn({required Object time}) => 'Expires in ${time}';
+
+  /// en: 'No expiry'
+  String get noExpiry => 'No expiry';
+
+  /// en: 'Your name (optional)'
+  String get senderNameLabel => 'Your name (optional)';
+
+  /// en: 'Browser / Device'
+  String get senderNamePlaceholder => 'Browser / Device';
+
+  /// en: 'PIN'
+  String get pinLabel => 'PIN';
+
+  /// en: 'Enter PIN'
+  String get pinPlaceholder => 'Enter PIN';
+
+  /// en: 'Drag and drop files here, or click to select'
+  String get dropHint => 'Drag and drop files here, or click to select';
+
+  /// en: 'Select files'
+  String get selectFiles => 'Select files';
+
+  /// en: 'Selected files'
+  String get selectedFiles => 'Selected files';
+
+  /// en: 'Clear'
+  String get clearAll => 'Clear';
+
+  /// en: 'Send files'
+  String get sendFiles => 'Send files';
+
+  /// en: 'Send text message'
+  String get sendMessageTitle => 'Send text message';
+
+  /// en: 'Type text to send…'
+  String get messagePlaceholder => 'Type text to send…';
+
+  /// en: 'Send text'
+  String get sendMessage => 'Send text';
+
+  /// en: 'Waiting for receiver confirmation…'
+  String get waitingConfirmation => 'Waiting for receiver confirmation…';
+
+  /// en: 'Sending files…'
+  String get uploading => 'Sending files…';
+
+  /// en: 'Cancel'
+  String get cancel => 'Cancel';
+
+  /// en: 'All files sent successfully.'
+  String get uploadSuccess => 'All files sent successfully.';
+
+  /// en: 'Text message sent.'
+  String get messageSuccess => 'Text message sent.';
+
+  /// en: 'The receiver declined your request.'
+  String get rejected => 'The receiver declined your request.';
+
+  /// en: 'Invalid PIN. Please check and try again.'
+  String get invalidPin => 'Invalid PIN. Please check and try again.';
+
+  /// en: 'Too many failed PIN attempts. Access locked.'
+  String get tooManyAttempts => 'Too many failed PIN attempts. Access locked.';
+
+  /// en: 'This receive link has expired.'
+  String get expiredError => 'This receive link has expired.';
+
+  /// en: 'This receive link has reached its usage limit.'
+  String get consumedError => 'This receive link has reached its usage limit.';
+
+  /// en: 'This receive link is invalid or has been closed.'
+  String get invalidLinkError => 'This receive link is invalid or has been closed.';
+
+  /// en: 'Upload canceled.'
+  String get canceled => 'Upload canceled.';
+
+  /// en: 'Upload failed'
+  String get uploadFailed => 'Upload failed';
+
+  /// en: 'Please select at least one file.'
+  String get noFilesSelected => 'Please select at least one file.';
+
+  /// en: 'Please enter a message first.'
+  String get emptyMessage => 'Please enter a message first.';
+
+  /// en: 'Queued'
+  String get queue => 'Queued';
+
+  /// en: 'Sending'
+  String get sending => 'Sending';
+
+  /// en: 'Sent'
+  String get finished => 'Sent';
+
+  /// en: 'Failed'
+  String get failed => 'Failed';
 }
 
 // Path: dialogs.addFile
@@ -1632,9 +1895,9 @@ class TranslationsDialogsLocalNetworkUnauthorizedEn {
   /// en: 'No permission'
   String get title => _root.dialogs.noPermission.title;
 
-  /// en: 'LocalSend can't find other devices without having the permission to scan the local network. Please grant this permission in the settings.'
+  /// en: 'PulseDrop can't find other devices without having the permission to scan the local network. Please grant this permission in the settings.'
   String get description =>
-      'LocalSend can\'t find other devices without having the permission to scan the local network. Please grant this permission in the settings.';
+      'PulseDrop can\'t find other devices without having the permission to scan the local network. Please grant this permission in the settings.';
 
   /// en: 'Settings'
   String get gotoSettings => 'Settings';
@@ -1753,9 +2016,9 @@ class TranslationsDialogsQrEn {
   /// en: 'Scan the QR code or copy the link below. Only works on the same local network.'
   String get hint => 'Scan the QR code or copy the link below. Only works on the same local network.';
 
-  /// en: 'HTTPS is enabled. Browsers may warn about an untrusted certificate. Disable HTTPS in settings, or scan with the LocalSend app instead.'
+  /// en: 'HTTPS is enabled. Browsers may warn about an untrusted certificate. Disable HTTPS in settings, or scan with the PulseDrop app instead.'
   String get httpsBrowserWarning =>
-      'HTTPS is enabled. Browsers may warn about an untrusted certificate. Disable HTTPS in settings, or scan with the LocalSend app instead.';
+      'HTTPS is enabled. Browsers may warn about an untrusted certificate. Disable HTTPS in settings, or scan with the PulseDrop app instead.';
 
   /// en: 'Could not start sharing. Check your network connection.'
   String get error => 'Could not start sharing. Check your network connection.';
@@ -1763,11 +2026,11 @@ class TranslationsDialogsQrEn {
   /// en: 'Scan QR Code'
   String get scanTitle => 'Scan QR Code';
 
-  /// en: 'Point the camera at a LocalSend QR code to download files.'
-  String get scanHint => 'Point the camera at a LocalSend QR code to download files.';
+  /// en: 'Point the camera at a PulseDrop QR code to download files.'
+  String get scanHint => 'Point the camera at a PulseDrop QR code to download files.';
 
-  /// en: 'This QR code is not a valid LocalSend share link.'
-  String get invalidCode => 'This QR code is not a valid LocalSend share link.';
+  /// en: 'This QR code is not a valid PulseDrop share link.'
+  String get invalidCode => 'This QR code is not a valid PulseDrop share link.';
 
   /// en: 'Download via Link'
   String get downloadTitle => 'Download via Link';
@@ -1892,8 +2155,8 @@ class TranslationsDialogsSendModeHelpEn {
   /// en: 'Sends files to multiple recipients. Selection will not be cleared after finished files transfer.'
   String get multiple => 'Sends files to multiple recipients. Selection will not be cleared after finished files transfer.';
 
-  /// en: 'Recipients who do not have LocalSend installed can download the selected files by opening the link in their browser.'
-  String get link => 'Recipients who do not have LocalSend installed can download the selected files by opening the link in their browser.';
+  /// en: 'Recipients who do not have PulseDrop installed can download the selected files by opening the link in their browser.'
+  String get link => 'Recipients who do not have PulseDrop installed can download the selected files by opening the link in their browser.';
 }
 
 // Path: dialogs.zoom
@@ -1906,6 +2169,30 @@ class TranslationsDialogsZoomEn {
 
   /// en: 'URL'
   String get title => 'URL';
+}
+
+// Path: dialogs.deviceProfile
+class TranslationsDialogsDeviceProfileEn {
+  TranslationsDialogsDeviceProfileEn.internal(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Device Identity'
+  String get title => 'Device Identity';
+
+  /// en: 'Device name'
+  String get aliasLabel => 'Device name';
+
+  /// en: 'Enter device name'
+  String get aliasHint => 'Enter device name';
+
+  /// en: 'Random name'
+  String get randomAlias => 'Random name';
+
+  /// en: 'Avatar'
+  String get avatarTitle => 'Avatar';
 }
 
 // Path: settingsTab.general.brightnessOptions

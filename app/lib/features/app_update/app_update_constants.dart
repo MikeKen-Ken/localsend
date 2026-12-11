@@ -4,7 +4,7 @@ class AppUpdateConstants {
 
   static const owner = 'MikeKen-Ken';
   static const repo = 'localsend';
-  static const userAgent = 'LocalSend-Updater';
+  static const userAgent = 'PulseDrop-Updater';
 
   static const prefsLastAssetUpdatedAt = 'app_update_last_asset_updated_at';
   static const prefsLastReleasePublishedAt = 'app_update_last_release_published_at';

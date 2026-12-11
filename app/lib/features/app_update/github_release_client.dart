@@ -130,12 +130,16 @@ class GithubReleaseClient {
     final candidates = <String>[];
     if (android) {
       candidates.addAll([
+        'PulseDrop-$version-android-arm64v8.apk',
         'LocalSend-$version-android-arm64v8.apk',
         'app-release.apk',
       ]);
     }
     if (windows) {
-      candidates.add('LocalSend-$version-windows-x86-64.zip');
+      candidates.addAll([
+        'PulseDrop-$version-windows-x86-64.zip',
+        'LocalSend-$version-windows-x86-64.zip',
+      ]);
     }
 
     for (final name in candidates) {
