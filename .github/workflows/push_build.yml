@@ -14,7 +14,7 @@ permissions:
 
 env:
   FLUTTER_VERSION: "3.38.10"
-  RUST_VERSION: "1.84.1"
+  RUST_VERSION: "1.91.0"
   APK_BUILD_DIR: "/tmp/build"
 
 jobs:

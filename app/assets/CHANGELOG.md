@@ -1,3 +1,11 @@
+## 1.18.0
+
+- feat: rebrand app to PulseDrop with a new cross-platform gradient icon set
+- feat(ui): refresh theme tokens (#2563EB), dark-mode device badges, sidebar branding, and smooth progress bars
+- feat(ui): add quick device profile editor (avatar + alias), online pulse ring, IP copy button, desktop drop zone, and live-rate mini transfer bar
+- feat: add browser-based "Receive via link" workflow with token and PIN protection
+- chore(ci): align CI Flutter (3.38.10) and Rust (1.91.0) toolchains
+
 ## unreleased
 
 - feat(windows): add LocalSend to Windows Share Sheet (@chenxdust, https://github.com/localsend/localsend/pull/2555)
