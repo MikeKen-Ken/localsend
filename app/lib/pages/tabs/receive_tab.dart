@@ -19,6 +19,7 @@ import 'package:localsend_app/widget/column_list_view.dart';
 import 'package:localsend_app/widget/custom_icon_button.dart';
 import 'package:localsend_app/widget/device_avatar.dart';
 import 'package:localsend_app/widget/dialogs/device_profile_sheet.dart';
+import 'package:localsend_app/widget/dialogs/short_code_connect_dialog.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
@@ -276,6 +277,14 @@ class _CornerButtons extends StatelessWidget {
               child: const Icon(Icons.qr_code_scanner),
             );
           },
+        ),
+        Tooltip(
+          message: t.dialogs.shortCodeConnect.title,
+          child: CustomIconButton(
+            key: const ValueKey('receive-tab-short-code-btn'),
+            onPressed: () async => ShortCodeConnectDialog.open(context),
+            child: const Icon(Icons.dialpad_rounded),
+          ),
         ),
         CustomIconButton(
           onPressed: () async {

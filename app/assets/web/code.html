@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PulseDrop</title>
+    <style>
+        :root {
+            --bg: #f4f7fb;
+            --card: #ffffff;
+            --card-soft: #eff6ff;
+            --text: #0f172a;
+            --muted: #52637a;
+            --border: #dbe6f5;
+            --primary: #2563eb;
+            --primary-hover: #1d4ed8;
+            --primary-text: #ffffff;
+            --danger: #dc2626;
+            --danger-bg: #fef2f2;
+            --warn: #b45309;
+            --warn-bg: #fffbeb;
+            --shadow: 0 8px 28px rgba(15, 23, 42, 0.08);
+        }
+
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #0b1120;
+                --card: #111c33;
+                --card-soft: #162646;
+                --text: #f1f5f9;
+                --muted: #94a3b8;
+                --border: #233354;
+                --primary: #3b82f6;
+                --primary-hover: #60a5fa;
+                --primary-text: #ffffff;
+                --danger: #f87171;
+                --danger-bg: #3b1419;
+                --warn: #fbbf24;
+                --warn-bg: #36270e;
+                --shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+            }
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            margin: 0;
+            padding: 32px 16px 48px;
+            background: var(--bg);
+            color: var(--text);
+            line-height: 1.5;
+        }
+
+        .container {
+            max-width: 440px;
+            margin: 0 auto;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .header {
+            text-align: center;
+        }
+
+        .header h1 {
+            margin: 0;
+            font-size: 1.8rem;
+            font-weight: 700;
+            color: var(--primary);
+            letter-spacing: -0.02em;
+        }
+
+        .card {
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 20px;
+            box-shadow: var(--shadow);
+        }
+
+        .host-card {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            background: var(--card-soft);
+            border-color: transparent;
+        }
+
+        .avatar-wrap img,
+        .avatar-placeholder {
+            width: 52px;
+            height: 52px;
+            border-radius: 50%;
+            object-fit: cover;
+            flex-shrink: 0;
+        }
+
+        .avatar-placeholder {
+            background: var(--primary);
+            color: var(--primary-text);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.35rem;
+            font-weight: 700;
+        }
+
+        .host-meta h2 {
+            margin: 0;
+            font-size: 1.08rem;
+        }
+
+        .host-meta p {
+            margin: 2px 0 0;
+            font-size: 0.88rem;
+            color: var(--muted);
+        }
+
+        .banner {
+            display: none;
+            padding: 12px 14px;
+            border-radius: 10px;
+            font-size: 0.92rem;
+            font-weight: 500;
+        }
+
+        .banner.show {
+            display: block;
+        }
+
+        .banner.error {
+            background: var(--danger-bg);
+            color: var(--danger);
+        }
+
+        .banner.warn {
+            background: var(--warn-bg);
+            color: var(--warn);
+        }
+
+        .code-label {
+            display: block;
+            text-align: center;
+            font-size: 0.95rem;
+            font-weight: 600;
+            color: var(--muted);
+            margin-bottom: 12px;
+        }
+
+        .code-input {
+            width: 100%;
+            padding: 14px 16px;
+            border-radius: 12px;
+            border: 2px solid var(--border);
+            background: var(--bg);
+            color: var(--text);
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 2rem;
+            font-weight: 700;
+            letter-spacing: 0.22em;
+            text-align: center;
+            font-variant-numeric: tabular-nums;
+            transition: border-color 0.15s ease;
+        }
+
+        .code-input:focus {
+            outline: none;
+            border-color: var(--primary);
+        }
+
+        .code-input:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .code-hint {
+            margin: 10px 0 16px;
+            text-align: center;
+            font-size: 0.84rem;
+            color: var(--muted);
+        }
+
+        .btn-primary {
+            width: 100%;
+            padding: 13px 16px;
+            border-radius: 10px;
+            border: none;
+            background: var(--primary);
+            color: var(--primary-text);
+            font: inherit;
+            font-size: 1rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color 0.15s ease, opacity 0.15s ease;
+        }
+
+        .btn-primary:hover:not(:disabled) {
+            background: var(--primary-hover);
+        }
+
+        .btn-primary:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+        }
+    </style>
+</head>
+
+<body>
+    <noscript>
+        PulseDrop requires JavaScript, which is currently disabled. Please enable it and try again.
+    </noscript>
+
+    <div class="container">
+        <div class="header">
+            <h1 id="page-title">PulseDrop</h1>
+        </div>
+
+        <div id="host-card" class="card host-card" style="display: none;">
+            <div id="avatar-wrap" class="avatar-wrap"></div>
+            <div class="host-meta">
+                <h2 id="host-alias"></h2>
+                <p id="mode-subtitle"></p>
+            </div>
+        </div>
+
+        <div id="status-banner" class="banner"></div>
+
+        <form id="code-form" class="card" style="display: none;" novalidate>
+            <label id="code-label" class="code-label" for="code-input">Enter 6-digit access code</label>
+            <input
+                id="code-input"
+                class="code-input"
+                type="text"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                placeholder="000 000"
+                maxlength="11"
+                autofocus
+            />
+            <p id="code-hint" class="code-hint">Enter the 6-digit code shown on the host device.</p>
+            <button id="submit-btn" type="submit" class="btn-primary">Continue</button>
+        </form>
+    </div>
+
+    <script>
+        (function () {
+            var INFO_API = '/api/localsend/v2/short-code/info';
+            var RESOLVE_API = '/api/localsend/v2/short-code/resolve';
+
+            var state = {
+                i18n: {},
+                locked: false,
+                busy: false,
+                cooldownTimer: null
+            };
+
+            var el = {
+                pageTitle: document.getElementById('page-title'),
+                hostCard: document.getElementById('host-card'),
+                avatarWrap: document.getElementById('avatar-wrap'),
+                hostAlias: document.getElementById('host-alias'),
+                modeSubtitle: document.getElementById('mode-subtitle'),
+                statusBanner: document.getElementById('status-banner'),
+                codeForm: document.getElementById('code-form'),
+                codeLabel: document.getElementById('code-label'),
+                codeInput: document.getElementById('code-input'),
+                codeHint: document.getElementById('code-hint'),
+                submitBtn: document.getElementById('submit-btn')
+            };
+
+            function t(key, fallback) {
+                return (state.i18n && state.i18n[key]) ? state.i18n[key] : (fallback || key);
+            }
+
+            function getQueryParam(name) {
+                var search = location.search ? location.search.slice(1).split('&') : [];
+                for (var i = 0; i < search.length; i++) {
+                    var parts = search[i].split('=');
+                    if (parts[0] === name && parts.length > 1) {
+                        return decodeURIComponent(parts.slice(1).join('='));
+                    }
+                }
+                return '';
+            }
+
+            function extractDigits(raw) {
+                return String(raw || '').replace(/\D/g, '').slice(0, 6);
+            }
+
+            function formatCode(digits) {
+                if (digits.length <= 3) return digits;
+                return digits.slice(0, 3) + ' ' + digits.slice(3);
+            }
+
+            function showBanner(type, text) {
+                if (!text) {
+                    el.statusBanner.className = 'banner';
+                    el.statusBanner.textContent = '';
+                    return;
+                }
+                el.statusBanner.className = 'banner show ' + type;
+                el.statusBanner.textContent = text;
+            }
+
+            function setFormDisabled(disabled) {
+                el.codeInput.disabled = disabled;
+                el.submitBtn.disabled = disabled;
+            }
+
+            function lockInterface(message) {
+                state.locked = true;
+                clearCooldownTimer();
+                el.codeForm.style.display = 'none';
+                showBanner('error', message);
+            }
+
+            function clearCooldownTimer() {
+                if (state.cooldownTimer) {
+                    clearInterval(state.cooldownTimer);
+                    state.cooldownTimer = null;
+                }
+            }
+
+            function startCooldown(seconds) {
+                clearCooldownTimer();
+                var remaining = Math.max(1, parseInt(seconds, 10) || 30);
+                setFormDisabled(true);
+
+                function render() {
+                    showBanner(
+                        'warn',
+                        t('cooldown', 'Too many wrong attempts. Please wait {seconds}s.')
+                            .replace('{seconds}', String(remaining))
+                    );
+                }
+
+                render();
+                state.cooldownTimer = setInterval(function () {
+                    remaining -= 1;
+                    if (remaining <= 0) {
+                        clearCooldownTimer();
+                        if (!state.locked) {
+                            setFormDisabled(false);
+                            showBanner('', '');
+                            el.codeInput.focus();
+                        }
+                        return;
+                    }
+                    render();
+                }, 1000);
+            }
+
+            function renderAvatar(info) {
+                el.avatarWrap.innerHTML = '';
+                var alias = info.alias || 'P';
+                if (info.avatarUrl) {
+                    var img = document.createElement('img');
+                    img.src = info.avatarUrl;
+                    img.alt = alias;
+                    img.onerror = function () {
+                        renderAvatarPlaceholder(alias);
+                    };
+                    el.avatarWrap.appendChild(img);
+                } else {
+                    renderAvatarPlaceholder(alias);
+                }
+            }
+
+            function renderAvatarPlaceholder(alias) {
+                el.avatarWrap.innerHTML = '';
+                var div = document.createElement('div');
+                div.className = 'avatar-placeholder';
+                div.textContent = alias.charAt(0).toUpperCase();
+                el.avatarWrap.appendChild(div);
+            }
+
+            function applyI18n(info) {
+                el.pageTitle.textContent = t('title', 'PulseDrop');
+                el.hostAlias.textContent = info.alias || 'PulseDrop';
+                if (info.mode === 'send') {
+                    el.modeSubtitle.textContent = t('sendModeSubtitle', 'Download shared files');
+                } else if (info.mode === 'receive') {
+                    el.modeSubtitle.textContent = t('receiveModeSubtitle', 'Upload files or text');
+                } else {
+                    el.modeSubtitle.textContent = t('bothModeSubtitle', 'Enter code to connect');
+                }
+                el.codeLabel.textContent = t('inputLabel', 'Enter 6-digit access code');
+                el.codeHint.textContent = t('inputHint', 'Enter the 6-digit code shown on the host device.');
+                el.submitBtn.textContent = t('submitButton', 'Continue');
+            }
+
+            function applyInitialQueryError() {
+                var codeError = getQueryParam('codeError');
+                if (!codeError) return;
+
+                if (codeError === 'invalid_code') {
+                    var remaining = getQueryParam('remaining') || '1';
+                    var postCooldown = getQueryParam('postCooldown') === '1';
+                    var tpl = postCooldown
+                        ? t('invalidCodeFinalWarning', 'Incorrect code. {n} attempt left before this device is blocked.')
+                        : t('invalidCode', 'Incorrect code. {n} attempts remaining.');
+                    showBanner('error', tpl.replace('{n}', remaining));
+                    return;
+                }
+
+                if (codeError === 'cooldown') {
+                    startCooldown(getQueryParam('retryAfter'));
+                    return;
+                }
+
+                if (codeError === 'ip_blocked') {
+                    state.locked = true;
+                    setFormDisabled(true);
+                    showBanner('error', t('ipBlocked', 'This device has been blocked for this session. Scan the QR code or ask the host to rotate the code.'));
+                }
+            }
+
+            function loadInfo() {
+                var xhr = new XMLHttpRequest();
+                xhr.open('GET', INFO_API, true);
+                xhr.onreadystatechange = function () {
+                    if (xhr.readyState !== 4) return;
+                    var data = {};
+                    try {
+                        data = JSON.parse(xhr.responseText || '{}');
+                    } catch (e) {}
+
+                    if (data.i18n) {
+                        state.i18n = data.i18n;
+                    }
+
+                    if (xhr.status === 200 && data.active) {
+                        el.hostCard.style.display = 'flex';
+                        el.codeForm.style.display = 'block';
+                        renderAvatar(data);
+                        applyI18n(data);
+                        applyInitialQueryError();
+                        if (!el.codeInput.disabled) {
+                            el.codeInput.focus();
+                        }
+                        return;
+                    }
+
+                    if (data.reason === 'expired') {
+                        lockInterface(t('expiredError', 'This share session has expired.'));
+                    } else if (data.reason === 'consumed') {
+                        lockInterface(t('consumedError', 'This share session has reached its usage limit.'));
+                    } else {
+                        lockInterface(t('inactiveError', 'No active short-code session on this device.'));
+                    }
+                };
+                xhr.send();
+            }
+
+            function submitCode(evt) {
+                evt.preventDefault();
+                if (state.locked || state.busy || state.cooldownTimer) return;
+
+                var digits = extractDigits(el.codeInput.value);
+                if (digits.length !== 6) {
+                    showBanner('warn', t('incompleteCode', 'Please enter all 6 digits.'));
+                    el.codeInput.focus();
+                    return;
+                }
+
+                state.busy = true;
+                setFormDisabled(true);
+                showBanner('', '');
+
+                var xhr = new XMLHttpRequest();
+                xhr.open('POST', RESOLVE_API, true);
+                xhr.setRequestHeader('Content-Type', 'application/json');
+                xhr.onreadystatechange = function () {
+                    if (xhr.readyState !== 4) return;
+                    state.busy = false;
+
+                    var data = {};
+                    try {
+                        data = JSON.parse(xhr.responseText || '{}');
+                    } catch (e) {}
+
+                    if (xhr.status === 200 && data.redirectPath) {
+                        window.location.replace(data.redirectPath);
+                        return;
+                    }
+
+                    if (xhr.status === 401) {
+                        setFormDisabled(false);
+                        var remaining = data.remainingAttempts != null ? String(data.remainingAttempts) : '1';
+                        var tpl = data.isPostCooldown
+                            ? t('invalidCodeFinalWarning', 'Incorrect code. {n} attempt left before this device is blocked.')
+                            : t('invalidCode', 'Incorrect code. {n} attempts remaining.');
+                        showBanner('error', tpl.replace('{n}', remaining));
+                        el.codeInput.focus();
+                        el.codeInput.select();
+                        return;
+                    }
+
+                    if (xhr.status === 429) {
+                        if (data.reason === 'ip_blocked') {
+                            state.locked = true;
+                            setFormDisabled(true);
+                            showBanner('error', t('ipBlocked', 'This device has been blocked for this session. Scan the QR code or ask the host to rotate the code.'));
+                            return;
+                        }
+                        startCooldown(data.retryAfterSeconds);
+                        return;
+                    }
+
+                    if (xhr.status === 403) {
+                        if (data.reason === 'expired') {
+                            lockInterface(t('expiredError', 'This share session has expired.'));
+                        } else if (data.reason === 'consumed') {
+                            lockInterface(t('consumedError', 'This share session has reached its usage limit.'));
+                        } else {
+                            lockInterface(t('inactiveError', 'No active short-code session on this device.'));
+                        }
+                        return;
+                    }
+
+                    if (xhr.status === 404) {
+                        lockInterface(t('inactiveError', 'No active short-code session on this device.'));
+                        return;
+                    }
+
+                    setFormDisabled(false);
+                    showBanner('error', data.message || ('Error (' + xhr.status + ')'));
+                };
+                xhr.send(JSON.stringify({ code: digits }));
+            }
+
+            el.codeInput.addEventListener('input', function () {
+                var digits = extractDigits(el.codeInput.value);
+                var formatted = formatCode(digits);
+                if (el.codeInput.value !== formatted) {
+                    el.codeInput.value = formatted;
+                }
+            });
+
+            el.codeForm.addEventListener('submit', submitCode);
+            loadInfo();
+        })();
+    </script>
+</body>
+
+</html>

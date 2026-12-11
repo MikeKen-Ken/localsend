@@ -15,16 +15,21 @@ import 'package:localsend_app/util/file_size_helper.dart';
 import 'package:localsend_app/util/native/open_file.dart';
 import 'package:localsend_app/util/native/open_folder.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
+import 'package:localsend_app/util/short_code_guard.dart';
+import 'package:localsend_app/util/ui/nav_bar_padding.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
 import 'package:localsend_app/widget/custom_basic_appbar.dart';
 import 'package:localsend_app/widget/dialogs/pin_dialog.dart';
 import 'package:localsend_app/widget/dialogs/qr_dialog.dart';
 import 'package:localsend_app/widget/dialogs/zoom_dialog.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
+import 'package:localsend_app/widget/short_code_entry_card.dart';
 import 'package:path/path.dart' as p;
 import 'package:pretty_qr_code/pretty_qr_code.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
+
+const double kWebReceiveWideBreakpoint = 840;
 
 enum _PageStatus { initializing, running, error, stopping }
 
@@ -38,7 +43,6 @@ class WebReceivePage extends StatefulWidget {
 class _WebReceivePageState extends State<WebReceivePage> with Refena {
   _PageStatus _pageStatus = _PageStatus.initializing;
   String? _error;
-  Timer? _timer;
   int _selectedIpIndex = 0;
   Duration? _selectedExpiry = defaultWebReceiveExpiry;
 
@@ -62,11 +66,6 @@ class _WebReceivePageState extends State<WebReceivePage> with Refena {
         return;
       }
       setState(() => _pageStatus = _PageStatus.running);
-      _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) {
-          setState(() {});
-        }
-      });
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -75,12 +74,6 @@ class _WebReceivePageState extends State<WebReceivePage> with Refena {
         });
       }
     }
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
   }
 
   Future<void> _closePage() async {
@@ -112,7 +105,6 @@ class _WebReceivePageState extends State<WebReceivePage> with Refena {
       }
     }
 
-    _timer?.cancel();
     if (mounted) {
       setState(() => _pageStatus = _PageStatus.stopping);
     }
@@ -120,32 +112,6 @@ class _WebReceivePageState extends State<WebReceivePage> with Refena {
     if (mounted) {
       context.pop();
     }
-  }
-
-  String _buildUrl({
-    required String ip,
-    required int port,
-    required bool https,
-    required String token,
-  }) {
-    final scheme = https ? 'https' : 'http';
-    return Uri(
-      scheme: scheme,
-      host: ip,
-      port: port,
-      path: webReceivePageRoute,
-      queryParameters: {'token': token},
-    ).toString();
-  }
-
-  String _formatRemaining(Duration remaining) {
-    if (remaining.isNegative) {
-      return '00:00';
-    }
-    final hours = remaining.inHours;
-    final minutes = remaining.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final seconds = remaining.inSeconds.remainder(60).toString().padLeft(2, '0');
-    return hours > 0 ? '$hours:$minutes:$seconds' : '$minutes:$seconds';
   }
 
   @override
@@ -203,64 +169,332 @@ class _WebReceivePageState extends State<WebReceivePage> with Refena {
             final effectivePort = httpReceivePort ?? serverState.port;
             final effectiveHttps = useBrowserHttp ? false : serverState.https;
 
-            final safeIpIndex = localIps.isEmpty ? 0 : _selectedIpIndex.clamp(0, localIps.length - 1);
-            final primaryUrl = localIps.isEmpty
-                ? null
-                : _buildUrl(
-                    ip: localIps[safeIpIndex],
-                    port: effectivePort,
-                    https: effectiveHttps,
-                    token: webReceiveState.shareToken,
-                  );
-
-            final sessions = webReceiveState.sessions.values.toList()
-              ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-
-            return ResponsiveListView(
-              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 20),
-              children: [
-                _buildStatusCard(context, webReceiveState),
-                const SizedBox(height: 14),
-                _buildLinkAndQrCard(
+            return WebReceiveBody(
+              webReceiveState: webReceiveState,
+              localIps: localIps,
+              selectedIpIndex: _selectedIpIndex,
+              effectivePort: effectivePort,
+              effectiveHttps: effectiveHttps,
+              serverHttpsWarning: serverState.https && !useBrowserHttp,
+              selectedExpiry: _selectedExpiry,
+              onSelectIp: (index) => setState(() => _selectedIpIndex = index),
+              onResetLink: () {
+                ref.notifier(serverProvider).regenerateWebReceiveToken(expiry: _selectedExpiry);
+                context.showSnackBar(t.webReceivePage.linkResetToast);
+              },
+              onRotateShortCode: () {
+                ref.notifier(serverProvider).regenerateWebReceiveShortCode();
+                context.showSnackBar(t.dialogs.shortCodeConnect.codeRotatedToast);
+              },
+              onStopReceiving: _closePage,
+              onSelectMaxUses: (limit) {
+                ref.notifier(serverProvider).setWebReceiveMaxUses(limit);
+              },
+              onSelectExpiry: (duration) {
+                setState(() => _selectedExpiry = duration);
+                ref.notifier(serverProvider).setWebReceiveExpiry(duration);
+              },
+              onToggleAutoAccept: (value) {
+                ref.notifier(serverProvider).setWebReceiveAutoAccept(value);
+              },
+              onTogglePin: (enabled) async {
+                if (!enabled) {
+                  ref.notifier(serverProvider).setWebReceivePin(null);
+                  return;
+                }
+                final newPin = await showDialog<String>(
                   context: context,
-                  serverHttpsWarning: serverState.https && !useBrowserHttp,
-                  localIps: localIps,
-                  selectedIpIndex: safeIpIndex,
-                  effectivePort: effectivePort,
-                  effectiveHttps: effectiveHttps,
-                  webReceiveState: webReceiveState,
-                  primaryUrl: primaryUrl,
-                ),
-                const SizedBox(height: 14),
-                _buildSecurityCard(context, webReceiveState),
-                const SizedBox(height: 20),
-                Text(t.webReceivePage.requests, style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: 10),
-                if (sessions.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 24),
-                    child: Text(t.webReceivePage.noRequests),
+                  builder: (_) => const PinDialog(
+                    obscureText: false,
+                    generateRandom: true,
                   ),
-                ...sessions.map((session) => _buildSessionCard(context, session)),
-              ],
+                );
+                if (newPin != null && newPin.trim().isNotEmpty) {
+                  ref.notifier(serverProvider).setWebReceivePin(newPin.trim());
+                }
+              },
+              onAcceptSession: (sessionId) {
+                ref.notifier(serverProvider).acceptWebReceiveRequest(sessionId);
+              },
+              onDeclineSession: (sessionId) {
+                ref.notifier(serverProvider).declineWebReceiveRequest(sessionId);
+              },
+              onCancelSession: (sessionId) {
+                ref.notifier(serverProvider).cancelWebReceiveSession(sessionId);
+              },
+              onExpired: () {
+                if (mounted) {
+                  setState(() {});
+                }
+              },
             );
           },
         ),
       ),
     );
   }
+}
 
-  Widget _buildStatusCard(BuildContext context, WebReceiveState state) {
+class WebReceiveBody extends StatelessWidget {
+  final WebReceiveState webReceiveState;
+  final List<String> localIps;
+  final int selectedIpIndex;
+  final int effectivePort;
+  final bool effectiveHttps;
+  final bool serverHttpsWarning;
+  final Duration? selectedExpiry;
+  final ValueChanged<int> onSelectIp;
+  final VoidCallback onResetLink;
+  final VoidCallback? onRotateShortCode;
+  final VoidCallback onStopReceiving;
+  final ValueChanged<int?> onSelectMaxUses;
+  final ValueChanged<Duration?> onSelectExpiry;
+  final ValueChanged<bool> onToggleAutoAccept;
+  final Future<void> Function(bool enabled) onTogglePin;
+  final ValueChanged<String> onAcceptSession;
+  final ValueChanged<String> onDeclineSession;
+  final ValueChanged<String> onCancelSession;
+  final VoidCallback? onExpired;
+
+  const WebReceiveBody({
+    super.key,
+    required this.webReceiveState,
+    required this.localIps,
+    required this.selectedIpIndex,
+    required this.effectivePort,
+    required this.effectiveHttps,
+    required this.serverHttpsWarning,
+    required this.selectedExpiry,
+    required this.onSelectIp,
+    required this.onResetLink,
+    this.onRotateShortCode,
+    required this.onStopReceiving,
+    required this.onSelectMaxUses,
+    required this.onSelectExpiry,
+    required this.onToggleAutoAccept,
+    required this.onTogglePin,
+    required this.onAcceptSession,
+    required this.onDeclineSession,
+    required this.onCancelSession,
+    this.onExpired,
+  });
+
+  String _buildUrl({
+    required String ip,
+    required int port,
+    required bool https,
+    required String token,
+  }) {
+    final scheme = https ? 'https' : 'http';
+    return Uri(
+      scheme: scheme,
+      host: ip,
+      port: port,
+      path: webReceivePageRoute,
+      queryParameters: {'token': token},
+    ).toString();
+  }
+
+  int _sessionPriority(WebReceiveSession session) {
+    if (session.isWaiting) {
+      return 0;
+    }
+    if (session.isActiveTransfer) {
+      return 1;
+    }
+    return 2;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final safeIpIndex = localIps.isEmpty ? 0 : selectedIpIndex.clamp(0, localIps.length - 1);
+    final selectedIp = localIps.isEmpty ? null : localIps[safeIpIndex];
+    final primaryUrl = selectedIp == null
+        ? null
+        : _buildUrl(
+            ip: selectedIp,
+            port: effectivePort,
+            https: effectiveHttps,
+            token: webReceiveState.shareToken,
+          );
+    final shortAddress = selectedIp == null
+        ? null
+        : (effectiveHttps ? 'https://$selectedIp:$effectivePort' : '$selectedIp:$effectivePort');
+
+    final sessions = webReceiveState.sessions.values.toList()
+      ..sort((a, b) {
+        final priorityCompare = _sessionPriority(a).compareTo(_sessionPriority(b));
+        if (priorityCompare != 0) {
+          return priorityCompare;
+        }
+        return b.createdAt.compareTo(a.createdAt);
+      });
+
+    final waitingSessions = sessions.where((s) => s.isWaiting).toList();
+    final nonWaitingSessions = sessions.where((s) => !s.isWaiting).toList();
+
+    final connectionCard = _ConnectionCard(
+      key: const ValueKey('connection-card'),
+      state: webReceiveState,
+      localIps: localIps,
+      selectedIpIndex: safeIpIndex,
+      primaryUrl: primaryUrl,
+      shortAddress: shortAddress,
+      serverHttpsWarning: serverHttpsWarning,
+      onSelectIp: onSelectIp,
+      onResetLink: onResetLink,
+      onRotateShortCode: onRotateShortCode,
+      onStopReceiving: onStopReceiving,
+      onExpired: onExpired,
+    );
+
+    final securityCard = _SecurityCard(
+      key: const ValueKey('security-card'),
+      state: webReceiveState,
+      selectedExpiry: selectedExpiry,
+      onSelectMaxUses: onSelectMaxUses,
+      onSelectExpiry: onSelectExpiry,
+      onToggleAutoAccept: onToggleAutoAccept,
+      onTogglePin: onTogglePin,
+    );
+
+    final bottomPadding = 20 + getNavBarPadding(context);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= kWebReceiveWideBreakpoint) {
+          return Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1040),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(24, 20, 24, bottomPadding),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      flex: 5,
+                      child: SingleChildScrollView(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            connectionCard,
+                            const SizedBox(height: 14),
+                            securityCard,
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 20),
+                    Expanded(
+                      flex: 6,
+                      child: SingleChildScrollView(
+                        child: _TransfersSection(
+                          key: const ValueKey('transfers-section'),
+                          title: t.webReceivePage.requests,
+                          waitingCount: waitingSessions.length,
+                          sessions: sessions,
+                          showEmptyState: sessions.isEmpty,
+                          onAcceptSession: onAcceptSession,
+                          onDeclineSession: onDeclineSession,
+                          onCancelSession: onCancelSession,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
+        return SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(15, 16, 15, bottomPadding),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: ResponsiveListView.defaultMaxWidth),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (waitingSessions.isNotEmpty) ...[
+                    _TransfersSection(
+                      key: const ValueKey('pinned-waiting-section'),
+                      title: t.webReceivePage.requests,
+                      waitingCount: waitingSessions.length,
+                      sessions: waitingSessions,
+                      showEmptyState: false,
+                      onAcceptSession: onAcceptSession,
+                      onDeclineSession: onDeclineSession,
+                      onCancelSession: onCancelSession,
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+                  connectionCard,
+                  const SizedBox(height: 14),
+                  securityCard,
+                  if (sessions.isEmpty || nonWaitingSessions.isNotEmpty) ...[
+                    const SizedBox(height: 20),
+                    _TransfersSection(
+                      key: const ValueKey('transfers-section'),
+                      title: t.webReceivePage.requests,
+                      waitingCount: 0,
+                      sessions: nonWaitingSessions,
+                      showEmptyState: sessions.isEmpty,
+                      onAcceptSession: onAcceptSession,
+                      onDeclineSession: onDeclineSession,
+                      onCancelSession: onCancelSession,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ConnectionCard extends StatelessWidget {
+  final WebReceiveState state;
+  final List<String> localIps;
+  final int selectedIpIndex;
+  final String? primaryUrl;
+  final String? shortAddress;
+  final bool serverHttpsWarning;
+  final ValueChanged<int> onSelectIp;
+  final VoidCallback onResetLink;
+  final VoidCallback? onRotateShortCode;
+  final VoidCallback onStopReceiving;
+  final VoidCallback? onExpired;
+
+  const _ConnectionCard({
+    super.key,
+    required this.state,
+    required this.localIps,
+    required this.selectedIpIndex,
+    required this.primaryUrl,
+    required this.shortAddress,
+    required this.serverHttpsWarning,
+    required this.onSelectIp,
+    required this.onResetLink,
+    this.onRotateShortCode,
+    required this.onStopReceiving,
+    this.onExpired,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     final Color statusColor;
     final String statusText;
     if (state.isExpired) {
-      statusColor = Theme.of(context).colorScheme.error;
+      statusColor = colorScheme.error;
       statusText = t.webReceivePage.statusExpired;
     } else if (state.isUsesExhausted) {
-      statusColor = Theme.of(context).colorScheme.warning;
+      statusColor = colorScheme.warning;
       statusText = t.webReceivePage.statusConsumed;
     } else {
-      statusColor = Theme.of(context).colorScheme.primary;
+      statusColor = colorScheme.primary;
       statusText = t.webReceivePage.statusActive;
     }
 
@@ -270,102 +504,77 @@ class _WebReceivePageState extends State<WebReceivePage> with Refena {
             remaining: state.remainingUses ?? 0,
             total: state.maxUses!,
           );
-    final expiryLabel = state.expiresAt == null
-        ? t.webReceivePage.noExpiry
-        : t.webReceivePage.expiresIn(time: _formatRemaining(state.expiresAt!.difference(DateTime.now())));
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(16),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Wrap(
               spacing: 8,
               runSpacing: 8,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Chip(
-                  avatar: Icon(
-                    state.isAcceptingNewRequests ? Icons.shield_outlined : Icons.block,
-                    size: 18,
-                    color: statusColor,
-                  ),
-                  label: Text(statusText, style: TextStyle(color: statusColor, fontWeight: FontWeight.w600)),
+                _StatusPill(
+                  icon: state.isAcceptingNewRequests ? Icons.shield_outlined : Icons.block,
+                  label: statusText,
+                  backgroundColor: statusColor.withValues(alpha: 0.12),
+                  foregroundColor: statusColor,
+                  fontWeight: FontWeight.w600,
                 ),
-                Chip(label: Text(usesLabel)),
-                Chip(label: Text(expiryLabel)),
+                _StatusPill(
+                  label: usesLabel,
+                  backgroundColor: colorScheme.surfaceContainerHighest,
+                  foregroundColor: colorScheme.onSurfaceVariant,
+                ),
+                _ExpiryCountdownPill(
+                  expiresAt: state.expiresAt,
+                  backgroundColor: colorScheme.surfaceContainerHighest,
+                  foregroundColor: colorScheme.onSurfaceVariant,
+                  onExpired: onExpired,
+                ),
               ],
             ),
             const SizedBox(height: 10),
             Text(
               t.webReceivePage.hint,
-              style: Theme.of(context).textTheme.bodySmall,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
             ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              children: [
-                FilledButton.tonalIcon(
-                  onPressed: () {
-                    ref.notifier(serverProvider).regenerateWebReceiveToken(expiry: _selectedExpiry);
-                    context.showSnackBar(t.webReceivePage.linkResetToast);
-                  },
-                  icon: const Icon(Icons.refresh),
-                  label: Text(t.webReceivePage.resetLink),
-                ),
-                OutlinedButton.icon(
-                  onPressed: _closePage,
-                  icon: const Icon(Icons.stop_circle_outlined),
-                  label: Text(t.webReceivePage.stopReceiving),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildLinkAndQrCard({
-    required BuildContext context,
-    required bool serverHttpsWarning,
-    required List<String> localIps,
-    required int selectedIpIndex,
-    required int effectivePort,
-    required bool effectiveHttps,
-    required WebReceiveState webReceiveState,
-    required String? primaryUrl,
-  }) {
-    return Card(
-      color: Theme.of(context).colorScheme.secondaryContainer,
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
             if (serverHttpsWarning) ...[
-              Text(
-                t.webReceivePage.httpsWarning,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.warning),
-              ),
               const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: colorScheme.warning.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  t.webReceivePage.httpsWarning,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.warning),
+                ),
+              ),
             ],
-            if (primaryUrl != null)
+            if (primaryUrl != null) ...[
+              const SizedBox(height: 14),
               Center(
                 child: Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: colorScheme.outlineVariant.withValues(alpha: 0.5),
+                    ),
                   ),
                   child: SizedBox(
-                    width: 170,
-                    height: 170,
+                    width: 164,
+                    height: 164,
                     child: PrettyQrView.data(
                       errorCorrectLevel: QrErrorCorrectLevel.Q,
-                      data: primaryUrl,
+                      data: primaryUrl!,
                       decoration: const PrettyQrDecoration(
                         shape: PrettyQrSmoothSymbol(
                           roundFactor: 0,
@@ -376,52 +585,66 @@ class _WebReceivePageState extends State<WebReceivePage> with Refena {
                   ),
                 ),
               ),
-            const SizedBox(height: 12),
+            ],
+            const SizedBox(height: 14),
             if (localIps.isEmpty)
               Text(t.general.unknown)
-            else
-              ...localIps.asMap().entries.map((entry) {
-                final index = entry.key;
-                final ip = entry.value;
-                final url = _buildUrl(
-                  ip: ip,
-                  port: effectivePort,
-                  https: effectiveHttps,
-                  token: webReceiveState.shareToken,
-                );
-                final isSelected = index == selectedIpIndex;
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
+            else ...[
+              if (localIps.length > 1) ...[
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: localIps.asMap().entries.map((entry) {
+                    return ChoiceChip(
+                      label: Text(entry.value),
+                      selected: entry.key == selectedIpIndex,
+                      onSelected: (_) => onSelectIp(entry.key),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 10),
+              ],
+              if (shortAddress != null && state.shortCode.isNotEmpty) ...[
+                ShortCodeEntryCard(
+                  cardKey: const ValueKey('short-code-card'),
+                  shortAddress: shortAddress!,
+                  shortCode: state.shortCode,
+                  guardState: state.shortCodeGuard,
+                  isSingleUse: state.maxUses == 1,
+                  onRotateShortCode: onRotateShortCode,
+                  copyCodeButtonKey: const ValueKey('copy-short-code-btn'),
+                  rotateCodeButtonKey: const ValueKey('rotate-short-code-btn'),
+                  anomalyRotateButtonKey: const ValueKey('anomaly-rotate-code-btn'),
+                ),
+                const SizedBox(height: 10),
+              ],
+              if (primaryUrl != null)
+                Container(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+                  decoration: BoxDecoration(
+                    color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.65),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
                   child: Row(
                     children: [
-                      if (localIps.length > 1)
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () {
-                            setState(() => _selectedIpIndex = index);
-                          },
-                          icon: Icon(
-                            isSelected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-                            size: 20,
-                            color: isSelected ? Theme.of(context).colorScheme.primary : null,
-                          ),
-                        ),
                       Expanded(
                         child: SingleChildScrollView(
                           scrollDirection: Axis.horizontal,
                           child: SelectableText(
-                            url,
+                            primaryUrl!,
                             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-                            ),
+                                  fontWeight: FontWeight.w500,
+                                ),
                           ),
                         ),
                       ),
+                      const SizedBox(width: 4),
                       IconButton(
                         tooltip: t.general.copy,
+                        visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.content_copy, size: 18),
                         onPressed: () async {
-                          await Clipboard.setData(ClipboardData(text: url));
+                          await Clipboard.setData(ClipboardData(text: primaryUrl!));
                           if (context.mounted && checkPlatformIsDesktop()) {
                             context.showSnackBar(t.general.copiedToClipboard);
                           }
@@ -429,42 +652,272 @@ class _WebReceivePageState extends State<WebReceivePage> with Refena {
                       ),
                       IconButton(
                         tooltip: t.dialogs.qr.title,
+                        visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.qr_code, size: 18),
                         onPressed: () async {
                           await showDialog(
                             context: context,
                             builder: (_) => QrDialog(
-                              data: url,
-                              label: url,
-                              pin: webReceiveState.pin,
+                              data: primaryUrl!,
+                              label: primaryUrl!,
+                              pin: state.pin,
                             ),
                           );
                         },
                       ),
                       IconButton(
                         tooltip: t.dialogs.zoom.title,
+                        visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.tv, size: 18),
                         onPressed: () async {
+                          final zoomLabel = (shortAddress != null && state.shortCode.isNotEmpty)
+                              ? '$shortAddress\n${formatShortCode(state.shortCode)}'
+                              : primaryUrl!;
                           await showDialog(
                             context: context,
                             builder: (_) => ZoomDialog(
-                              label: url,
-                              pin: webReceiveState.pin,
+                              label: zoomLabel,
+                              pin: state.pin,
                             ),
                           );
                         },
                       ),
                     ],
                   ),
+                ),
+            ],
+            const SizedBox(height: 14),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final resetButton = FilledButton.tonalIcon(
+                  key: const ValueKey('reset-link-btn'),
+                  onPressed: onResetLink,
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: Text(
+                    t.webReceivePage.resetLink,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 );
-              }),
+                final stopButton = OutlinedButton.icon(
+                  key: const ValueKey('stop-receiving-btn'),
+                  onPressed: onStopReceiving,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: colorScheme.error,
+                    side: BorderSide(color: colorScheme.error.withValues(alpha: 0.45)),
+                  ),
+                  icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                  label: Text(
+                    t.webReceivePage.stopReceiving,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                );
+
+                if (constraints.maxWidth >= 260) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(child: resetButton),
+                      const SizedBox(width: 10),
+                      Expanded(child: stopButton),
+                    ],
+                  );
+                }
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    resetButton,
+                    const SizedBox(height: 8),
+                    stopButton,
+                  ],
+                );
+              },
+            ),
           ],
         ),
       ),
     );
   }
+}
 
-  Widget _buildSecurityCard(BuildContext context, WebReceiveState state) {
+class _StatusPill extends StatelessWidget {
+  final IconData? icon;
+  final String label;
+  final Color backgroundColor;
+  final Color foregroundColor;
+  final FontWeight fontWeight;
+
+  const _StatusPill({
+    this.icon,
+    required this.label,
+    required this.backgroundColor,
+    required this.foregroundColor,
+    this.fontWeight = FontWeight.w500,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 15, color: foregroundColor),
+            const SizedBox(width: 5),
+          ],
+          Text(
+            label,
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: foregroundColor,
+                  fontWeight: fontWeight,
+                ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ExpiryCountdownPill extends StatefulWidget {
+  final DateTime? expiresAt;
+  final Color backgroundColor;
+  final Color foregroundColor;
+  final VoidCallback? onExpired;
+
+  const _ExpiryCountdownPill({
+    required this.expiresAt,
+    required this.backgroundColor,
+    required this.foregroundColor,
+    this.onExpired,
+  });
+
+  @override
+  State<_ExpiryCountdownPill> createState() => _ExpiryCountdownPillState();
+}
+
+class _ExpiryCountdownPillState extends State<_ExpiryCountdownPill> {
+  Timer? _timer;
+  bool _notifiedExpired = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _configureTimer();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ExpiryCountdownPill oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.expiresAt != widget.expiresAt) {
+      _notifiedExpired = false;
+      _configureTimer();
+    }
+  }
+
+  void _configureTimer() {
+    _timer?.cancel();
+    _timer = null;
+    if (widget.expiresAt == null) {
+      return;
+    }
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) {
+        return;
+      }
+      final expiresAt = widget.expiresAt;
+      if (expiresAt != null && !DateTime.now().isBefore(expiresAt) && !_notifiedExpired) {
+        _notifiedExpired = true;
+        _timer?.cancel();
+        _timer = null;
+        widget.onExpired?.call();
+      }
+      setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  String _formatRemaining(Duration remaining) {
+    if (remaining.isNegative) {
+      return '00:00';
+    }
+    final hours = remaining.inHours;
+    final minutes = remaining.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final seconds = remaining.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return hours > 0 ? '$hours:$minutes:$seconds' : '$minutes:$seconds';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final label = widget.expiresAt == null
+        ? t.webReceivePage.noExpiry
+        : t.webReceivePage.expiresIn(
+            time: _formatRemaining(widget.expiresAt!.difference(DateTime.now())),
+          );
+
+    return _StatusPill(
+      label: label,
+      backgroundColor: widget.backgroundColor,
+      foregroundColor: widget.foregroundColor,
+    );
+  }
+}
+
+class _SecurityCard extends StatefulWidget {
+  final WebReceiveState state;
+  final Duration? selectedExpiry;
+  final ValueChanged<int?> onSelectMaxUses;
+  final ValueChanged<Duration?> onSelectExpiry;
+  final ValueChanged<bool> onToggleAutoAccept;
+  final Future<void> Function(bool enabled) onTogglePin;
+
+  const _SecurityCard({
+    super.key,
+    required this.state,
+    required this.selectedExpiry,
+    required this.onSelectMaxUses,
+    required this.onSelectExpiry,
+    required this.onToggleAutoAccept,
+    required this.onTogglePin,
+  });
+
+  @override
+  State<_SecurityCard> createState() => _SecurityCardState();
+}
+
+class _SecurityCardState extends State<_SecurityCard> {
+  bool _expanded = false;
+
+  String _buildSummary() {
+    final usesSummary = widget.state.maxUses == null
+        ? t.webReceivePage.maxUsesUnlimited
+        : t.webReceivePage.maxUsesCount(n: widget.state.maxUses!);
+    final expirySummary = widget.selectedExpiry == null
+        ? t.webReceivePage.expiryUnlimited
+        : t.webReceivePage.expiryMinutes(n: widget.selectedExpiry!.inMinutes);
+
+    final parts = <String>[
+      usesSummary,
+      expirySummary,
+      if (widget.state.autoAccept) t.webReceivePage.autoAccept,
+      if (widget.state.pin != null) 'PIN: ${widget.state.pin!}',
+    ];
+    return parts.join(' · ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
     const useOptions = <int?>[1, 3, 5, null];
     const expiryOptions = <Duration?>[
       Duration(minutes: 5),
@@ -472,117 +925,295 @@ class _WebReceivePageState extends State<WebReceivePage> with Refena {
       Duration(minutes: 30),
       null,
     ];
+    final colorScheme = Theme.of(context).colorScheme;
 
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
+      clipBehavior: Clip.antiAlias,
+      child: AnimatedSize(
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOutCubic,
+        alignment: Alignment.topCenter,
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(t.webReceivePage.securitySettings, style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 12),
-            Text(t.webReceivePage.maxUsesLabel, style: Theme.of(context).textTheme.bodyMedium),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: useOptions.map((limit) {
-                final label = limit == null
-                    ? t.webReceivePage.maxUsesUnlimited
-                    : t.webReceivePage.maxUsesCount(n: limit);
-                return ChoiceChip(
-                  label: Text(label),
-                  selected: state.maxUses == limit,
-                  onSelected: (_) {
-                    ref.notifier(serverProvider).setWebReceiveMaxUses(limit);
-                  },
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 12),
-            Text(t.webReceivePage.expiryLabel, style: Theme.of(context).textTheme.bodyMedium),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: expiryOptions.map((duration) {
-                final label = duration == null
-                    ? t.webReceivePage.expiryUnlimited
-                    : t.webReceivePage.expiryMinutes(n: duration.inMinutes);
-                return ChoiceChip(
-                  label: Text(label),
-                  selected: _selectedExpiry == duration,
-                  onSelected: (_) {
-                    setState(() => _selectedExpiry = duration);
-                    ref.notifier(serverProvider).setWebReceiveExpiry(duration);
-                  },
-                );
-              }).toList(),
-            ),
-            const Divider(height: 24),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(t.webReceivePage.autoAccept),
-              subtitle: Text(t.webReceivePage.autoAcceptHint),
-              value: state.autoAccept,
-              onChanged: (value) {
-                ref.notifier(serverProvider).setWebReceiveAutoAccept(value);
-              },
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(t.webReceivePage.requirePin),
-              subtitle: state.pin != null
-                  ? Text(
-                      t.webReceivePage.pinHint(pin: state.pin!),
-                      style: TextStyle(color: Theme.of(context).colorScheme.warning),
-                    )
-                  : null,
-              value: state.pin != null,
-              onChanged: (value) async {
-                if (!value) {
-                  ref.notifier(serverProvider).setWebReceivePin(null);
-                } else {
-                  final newPin = await showDialog<String>(
-                    context: context,
-                    builder: (_) => const PinDialog(
-                      obscureText: false,
-                      generateRandom: true,
+            InkWell(
+              key: const ValueKey('security-card-toggle'),
+              onTap: () => setState(() => _expanded = !_expanded),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                child: Row(
+                  children: [
+                    Icon(Icons.tune_outlined, size: 20, color: colorScheme.primary),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            t.webReceivePage.securitySettings,
+                            style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _buildSummary(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                  color: widget.state.pin != null ? colorScheme.warning : colorScheme.onSurfaceVariant,
+                                ),
+                          ),
+                        ],
+                      ),
                     ),
-                  );
-                  if (newPin != null && newPin.trim().isNotEmpty) {
-                    ref.notifier(serverProvider).setWebReceivePin(newPin.trim());
-                  }
-                }
-              },
+                    const SizedBox(width: 8),
+                    AnimatedRotation(
+                      turns: _expanded ? 0.5 : 0,
+                      duration: const Duration(milliseconds: 200),
+                      child: Icon(Icons.expand_more, color: colorScheme.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
             ),
+            if (_expanded) ...[
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(t.webReceivePage.maxUsesLabel, style: Theme.of(context).textTheme.bodyMedium),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: useOptions.map((limit) {
+                        final label = limit == null
+                            ? t.webReceivePage.maxUsesUnlimited
+                            : t.webReceivePage.maxUsesCount(n: limit);
+                        return ChoiceChip(
+                          label: Text(label),
+                          selected: widget.state.maxUses == limit,
+                          onSelected: (_) => widget.onSelectMaxUses(limit),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(t.webReceivePage.expiryLabel, style: Theme.of(context).textTheme.bodyMedium),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: expiryOptions.map((duration) {
+                        final label = duration == null
+                            ? t.webReceivePage.expiryUnlimited
+                            : t.webReceivePage.expiryMinutes(n: duration.inMinutes);
+                        return ChoiceChip(
+                          label: Text(label),
+                          selected: widget.selectedExpiry == duration,
+                          onSelected: (_) => widget.onSelectExpiry(duration),
+                        );
+                      }).toList(),
+                    ),
+                    const Divider(height: 24),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(t.webReceivePage.autoAccept),
+                      subtitle: Text(t.webReceivePage.autoAcceptHint),
+                      value: widget.state.autoAccept,
+                      onChanged: widget.onToggleAutoAccept,
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(t.webReceivePage.requirePin),
+                      subtitle: widget.state.pin != null
+                          ? Text(
+                              t.webReceivePage.pinHint(pin: widget.state.pin!),
+                              style: TextStyle(color: colorScheme.warning),
+                            )
+                          : null,
+                      value: widget.state.pin != null,
+                      onChanged: (value) {
+                        unawaited(widget.onTogglePin(value));
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ),
     );
   }
+}
 
-  Widget _buildSessionCard(BuildContext context, WebReceiveSession session) {
-    final statusLabel = switch (session.status) {
-      SessionStatus.waiting => t.webReceivePage.statusWaiting,
-      SessionStatus.sending => t.webReceivePage.statusSending,
-      SessionStatus.finished => t.webReceivePage.statusFinished,
-      SessionStatus.finishedWithErrors => t.webReceivePage.statusFinishedWithErrors,
-      SessionStatus.declined => t.webReceivePage.statusDeclined,
-      SessionStatus.canceledBySender || SessionStatus.canceledByReceiver => t.webReceivePage.statusCanceled,
-      _ => session.status.name,
+class _TransfersSection extends StatelessWidget {
+  final String title;
+  final int waitingCount;
+  final List<WebReceiveSession> sessions;
+  final bool showEmptyState;
+  final ValueChanged<String> onAcceptSession;
+  final ValueChanged<String> onDeclineSession;
+  final ValueChanged<String> onCancelSession;
+
+  const _TransfersSection({
+    super.key,
+    required this.title,
+    required this.waitingCount,
+    required this.sessions,
+    required this.showEmptyState,
+    required this.onAcceptSession,
+    required this.onDeclineSession,
+    required this.onCancelSession,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+              ),
+            ),
+            if (waitingCount > 0)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: colorScheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  t.webSharePage.pendingRequests(n: waitingCount),
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: colorScheme.onPrimaryContainer,
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (showEmptyState)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 32),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.move_to_inbox_outlined, size: 36, color: colorScheme.outline),
+                  const SizedBox(height: 10),
+                  Text(
+                    t.webReceivePage.noRequests,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else
+          ...sessions.map(
+            (session) => _SessionCard(
+              session: session,
+              onAcceptSession: onAcceptSession,
+              onDeclineSession: onDeclineSession,
+              onCancelSession: onCancelSession,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _SessionCard extends StatelessWidget {
+  final WebReceiveSession session;
+  final ValueChanged<String> onAcceptSession;
+  final ValueChanged<String> onDeclineSession;
+  final ValueChanged<String> onCancelSession;
+
+  const _SessionCard({
+    required this.session,
+    required this.onAcceptSession,
+    required this.onDeclineSession,
+    required this.onCancelSession,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final isLight = Theme.of(context).brightness == Brightness.light;
+
+    final (statusLabel, statusColor) = switch (session.status) {
+      SessionStatus.waiting => (t.webReceivePage.statusWaiting, colorScheme.warning),
+      SessionStatus.sending => (t.webReceivePage.statusSending, colorScheme.primary),
+      SessionStatus.finished => (t.webReceivePage.statusFinished, colorScheme.primary),
+      SessionStatus.finishedWithErrors => (t.webReceivePage.statusFinishedWithErrors, colorScheme.error),
+      SessionStatus.declined => (t.webReceivePage.statusDeclined, colorScheme.onSurfaceVariant),
+      SessionStatus.canceledBySender || SessionStatus.canceledByReceiver => (
+          t.webReceivePage.statusCanceled,
+          colorScheme.onSurfaceVariant,
+        ),
+      _ => (session.status.name, colorScheme.onSurfaceVariant),
     };
+
+    final baseCardColor = Theme.of(context).cardTheme.color ?? colorScheme.surfaceContainerLow;
+    final cardColor = session.isWaiting
+        ? Color.alphaBlend(
+            colorScheme.primaryContainer.withValues(alpha: isLight ? 0.20 : 0.26),
+            baseCardColor,
+          )
+        : null;
+
+    final cardShape = session.isWaiting
+        ? RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: colorScheme.primary, width: 1.5),
+          )
+        : null;
+
+    final subtitle = [
+      session.ip,
+      if (session.files.isNotEmpty)
+        '${t.sendTab.selection.files(files: session.files.length)} · ${session.totalBytes.asReadableFileSize}',
+    ].join(' · ');
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Card(
+        color: cardColor,
+        shape: cardShape,
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: statusColor.withValues(alpha: 0.14),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      session.message != null && session.files.isEmpty
+                          ? Icons.chat_bubble_outline
+                          : Icons.upload_file_outlined,
+                      size: 18,
+                      color: statusColor,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -590,39 +1221,26 @@ class _WebReceivePageState extends State<WebReceivePage> with Refena {
                         Text(
                           session.deviceInfo,
                           style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            color: session.isWaiting ? Theme.of(context).colorScheme.warning : null,
-                          ),
+                                fontWeight: FontWeight.w600,
+                              ),
                         ),
+                        const SizedBox(height: 2),
                         Text(
-                          '${session.ip} · $statusLabel',
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.grey),
+                          subtitle,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: colorScheme.onSurfaceVariant,
+                              ),
                         ),
                       ],
                     ),
                   ),
-                  if (session.isWaiting) ...[
-                    IconButton(
-                      tooltip: t.general.decline,
-                      onPressed: () {
-                        ref.notifier(serverProvider).declineWebReceiveRequest(session.sessionId);
-                      },
-                      icon: const Icon(Icons.close),
-                    ),
-                    IconButton(
-                      tooltip: t.general.accept,
-                      onPressed: () {
-                        ref.notifier(serverProvider).acceptWebReceiveRequest(session.sessionId);
-                      },
-                      icon: const Icon(Icons.check_circle, color: Colors.green),
-                    ),
-                  ] else if (session.isActiveTransfer)
-                    IconButton(
-                      tooltip: t.general.cancel,
-                      onPressed: () {
-                        ref.notifier(serverProvider).cancelWebReceiveSession(session.sessionId);
-                      },
-                      icon: const Icon(Icons.cancel_outlined),
-                    ),
+                  const SizedBox(width: 8),
+                  _StatusPill(
+                    label: statusLabel,
+                    backgroundColor: statusColor.withValues(alpha: 0.14),
+                    foregroundColor: statusColor,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ],
               ),
               if (session.message != null) ...[
@@ -631,14 +1249,15 @@ class _WebReceivePageState extends State<WebReceivePage> with Refena {
                   width: double.infinity,
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(8),
+                    color: colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(10),
                   ),
                   child: Row(
                     children: [
                       Expanded(child: SelectableText(session.message!)),
                       IconButton(
                         tooltip: t.general.copy,
+                        visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.content_copy, size: 18),
                         onPressed: () async {
                           await Clipboard.setData(ClipboardData(text: session.message!));
@@ -673,7 +1292,9 @@ class _WebReceivePageState extends State<WebReceivePage> with Refena {
                               file.status == FileStatus.sending
                                   ? '${file.savedBytes.asReadableFileSize} / ${file.size.asReadableFileSize}'
                                   : file.size.asReadableFileSize,
-                              style: Theme.of(context).textTheme.bodySmall,
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: colorScheme.onSurfaceVariant,
+                                  ),
                             ),
                             if (file.status == FileStatus.finished && file.path != null) ...[
                               IconButton(
@@ -706,14 +1327,64 @@ class _WebReceivePageState extends State<WebReceivePage> with Refena {
                             child: LinearProgressIndicator(value: file.progress),
                           ),
                         if (file.errorMessage != null)
-                          Text(
-                            file.errorMessage!,
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.error),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              file.errorMessage!,
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.error),
+                            ),
                           ),
                       ],
                     ),
                   );
                 }),
+              ],
+              if (session.isWaiting) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: ValueKey('decline-session-${session.sessionId}'),
+                        onPressed: () => onDeclineSession(session.sessionId),
+                        icon: const Icon(Icons.close, size: 18),
+                        label: Text(
+                          t.general.decline,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton.icon(
+                        key: ValueKey('accept-session-${session.sessionId}'),
+                        onPressed: () => onAcceptSession(session.sessionId),
+                        icon: const Icon(Icons.check, size: 18),
+                        label: Text(
+                          t.general.accept,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ] else if (session.isActiveTransfer) ...[
+                const SizedBox(height: 10),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: OutlinedButton.icon(
+                    key: ValueKey('cancel-session-${session.sessionId}'),
+                    onPressed: () => onCancelSession(session.sessionId),
+                    icon: const Icon(Icons.cancel_outlined, size: 18),
+                    label: Text(
+                      t.general.cancel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
               ],
             ],
           ),

@@ -12,6 +12,7 @@ import 'package:localsend_app/model/state/server/server_state.dart';
 import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/network/server/controller/receive_controller.dart';
 import 'package:localsend_app/provider/network/server/controller/send_controller.dart';
+import 'package:localsend_app/provider/network/server/controller/short_code_controller.dart';
 import 'package:localsend_app/provider/network/server/controller/web_receive_controller.dart';
 import 'package:localsend_app/provider/network/server/server_utils.dart';
 import 'package:localsend_app/provider/security_provider.dart';
@@ -82,6 +83,11 @@ class ServerService extends Notifier<ServerState?> {
   late final _receiveController = ReceiveController(_serverUtils);
   late final _sendController = SendController(_serverUtils);
   late final _webReceiveController = WebReceiveController(_serverUtils);
+  late final _shortCodeController = ShortCodeController(
+    _serverUtils,
+    getHttpSharePort: () => _sendController.httpSharePort,
+    getHttpReceivePort: () => _webReceiveController.httpReceivePort,
+  );
 
   ServerService();
 
@@ -134,10 +140,16 @@ class ServerService extends Notifier<ServerState?> {
       router: router,
       alias: alias,
       fingerprint: fingerprint,
+      installRootRoute: false,
     );
     _webReceiveController.installRoutes(
       router: router,
       alias: alias,
+    );
+    _shortCodeController.installRoutes(
+      router: router,
+      alias: alias,
+      scope: ShortCodeScope.all,
     );
 
     _logger.info('Starting server...');
@@ -301,6 +313,16 @@ class ServerService extends Notifier<ServerState?> {
   /// Rotates the share token, immediately invalidating previously shared links.
   void regenerateWebReceiveToken({Duration? expiry}) {
     _webReceiveController.regenerateWebReceiveToken(expiry: expiry);
+  }
+
+  /// Rotates only the 6-digit short code for web receive without invalidating QR/link tokens.
+  void regenerateWebReceiveShortCode() {
+    _webReceiveController.regenerateWebReceiveShortCode();
+  }
+
+  /// Rotates only the 6-digit short code for web send without invalidating QR/link tokens.
+  void regenerateWebSendShortCode() {
+    _sendController.regenerateWebSendShortCode();
   }
 
   void setWebReceivePin(String? pin) {

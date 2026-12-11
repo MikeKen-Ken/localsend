@@ -33,6 +33,7 @@ import 'package:localsend_app/widget/dialogs/add_file_dialog.dart';
 import 'package:localsend_app/widget/dialogs/device_profile_sheet.dart';
 import 'package:localsend_app/widget/dialogs/qr_share_dialog.dart';
 import 'package:localsend_app/widget/dialogs/send_mode_help_dialog.dart';
+import 'package:localsend_app/widget/dialogs/short_code_connect_dialog.dart';
 import 'package:localsend_app/widget/list_tile/device_list_tile.dart';
 import 'package:localsend_app/widget/list_tile/device_placeholder_list_tile.dart';
 import 'package:localsend_app/widget/opacity_slideshow.dart';
@@ -230,6 +231,14 @@ class SendTab extends StatelessWidget {
                                 child: const Icon(Icons.qr_code_scanner),
                               ),
                             ),
+                          Tooltip(
+                            message: t.dialogs.shortCodeConnect.title,
+                            child: CustomIconButton(
+                              key: const ValueKey('send-tab-short-code-btn'),
+                              onPressed: () async => ShortCodeConnectDialog.open(context),
+                              child: const Icon(Icons.dialpad_rounded),
+                            ),
+                          ),
                           Tooltip(
                             message: t.sendTab.manualSending,
                             child: CustomIconButton(

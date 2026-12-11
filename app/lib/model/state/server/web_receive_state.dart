@@ -1,10 +1,13 @@
 import 'package:common/model/session_status.dart';
 import 'package:localsend_app/model/state/server/web_receive_session.dart';
+import 'package:localsend_app/util/short_code_guard.dart';
 
 const _unset = Object();
 
 class WebReceiveState {
   final String shareToken;
+  final String shortCode;
+  final ShortCodeGuardState shortCodeGuard;
   final Map<String, WebReceiveSession> sessions;
   final bool autoAccept;
   final String? pin;
@@ -15,6 +18,8 @@ class WebReceiveState {
 
   const WebReceiveState({
     required this.shareToken,
+    this.shortCode = '',
+    this.shortCodeGuard = const ShortCodeGuardState(),
     required this.sessions,
     required this.autoAccept,
     required this.pin,
@@ -38,6 +43,8 @@ class WebReceiveState {
 
   WebReceiveState copyWith({
     String? shareToken,
+    String? shortCode,
+    ShortCodeGuardState? shortCodeGuard,
     Map<String, WebReceiveSession>? sessions,
     bool? autoAccept,
     Object? pin = _unset,
@@ -48,6 +55,8 @@ class WebReceiveState {
   }) {
     return WebReceiveState(
       shareToken: shareToken ?? this.shareToken,
+      shortCode: shortCode ?? this.shortCode,
+      shortCodeGuard: shortCodeGuard ?? this.shortCodeGuard,
       sessions: sessions ?? this.sessions,
       autoAccept: autoAccept ?? this.autoAccept,
       pin: identical(pin, _unset) ? this.pin : pin as String?,

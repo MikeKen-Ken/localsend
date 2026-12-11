@@ -16,6 +16,7 @@ class WebSendStateMapper extends ClassMapperBase<WebSendState> {
       MapperContainer.globals.use(_instance = WebSendStateMapper._());
       WebSendSessionMapper.ensureInitialized();
       WebSendFileMapper.ensureInitialized();
+      ShortCodeGuardStateMapper.ensureInitialized();
     }
     return _instance!;
   }
@@ -55,6 +56,21 @@ class WebSendStateMapper extends ClassMapperBase<WebSendState> {
     _$shareToken,
     opt: true,
   );
+  static String? _$shortCode(WebSendState v) => v.shortCode;
+  static const Field<WebSendState, String> _f$shortCode = Field(
+    'shortCode',
+    _$shortCode,
+    opt: true,
+  );
+  static ShortCodeGuardState _$shortCodeGuard(WebSendState v) =>
+      v.shortCodeGuard;
+  static const Field<WebSendState, ShortCodeGuardState> _f$shortCodeGuard =
+      Field(
+        'shortCodeGuard',
+        _$shortCodeGuard,
+        opt: true,
+        def: const ShortCodeGuardState(),
+      );
   static DateTime? _$expiresAt(WebSendState v) => v.expiresAt;
   static const Field<WebSendState, DateTime> _f$expiresAt = Field(
     'expiresAt',
@@ -102,6 +118,8 @@ class WebSendStateMapper extends ClassMapperBase<WebSendState> {
     #pinAttempts: _f$pinAttempts,
     #maxUses: _f$maxUses,
     #shareToken: _f$shareToken,
+    #shortCode: _f$shortCode,
+    #shortCodeGuard: _f$shortCodeGuard,
     #expiresAt: _f$expiresAt,
     #useCount: _f$useCount,
     #isExpired: _f$isExpired,
@@ -119,6 +137,8 @@ class WebSendStateMapper extends ClassMapperBase<WebSendState> {
       pinAttempts: data.dec(_f$pinAttempts),
       maxUses: data.dec(_f$maxUses),
       shareToken: data.dec(_f$shareToken),
+      shortCode: data.dec(_f$shortCode),
+      shortCodeGuard: data.dec(_f$shortCodeGuard),
       expiresAt: data.dec(_f$expiresAt),
       useCount: data.dec(_f$useCount),
     );
@@ -201,6 +221,8 @@ abstract class WebSendStateCopyWith<$R, $In extends WebSendState, $Out>
   >
   get files;
   MapCopyWith<$R, String, int, ObjectCopyWith<$R, int, int>> get pinAttempts;
+  ShortCodeGuardStateCopyWith<$R, ShortCodeGuardState, ShortCodeGuardState>
+  get shortCodeGuard;
   $R call({
     Map<String, WebSendSession>? sessions,
     Map<String, WebSendFile>? files,
@@ -209,6 +231,8 @@ abstract class WebSendStateCopyWith<$R, $In extends WebSendState, $Out>
     Map<String, int>? pinAttempts,
     int? maxUses,
     String? shareToken,
+    String? shortCode,
+    ShortCodeGuardState? shortCodeGuard,
     DateTime? expiresAt,
     int? useCount,
   });
@@ -255,6 +279,10 @@ class _WebSendStateCopyWithImpl<$R, $Out>
         (v) => call(pinAttempts: v),
       );
   @override
+  ShortCodeGuardStateCopyWith<$R, ShortCodeGuardState, ShortCodeGuardState>
+  get shortCodeGuard =>
+      $value.shortCodeGuard.copyWith.$chain((v) => call(shortCodeGuard: v));
+  @override
   $R call({
     Map<String, WebSendSession>? sessions,
     Map<String, WebSendFile>? files,
@@ -263,6 +291,8 @@ class _WebSendStateCopyWithImpl<$R, $Out>
     Map<String, int>? pinAttempts,
     Object? maxUses = $none,
     Object? shareToken = $none,
+    Object? shortCode = $none,
+    ShortCodeGuardState? shortCodeGuard,
     Object? expiresAt = $none,
     int? useCount,
   }) => $apply(
@@ -274,6 +304,8 @@ class _WebSendStateCopyWithImpl<$R, $Out>
       if (pinAttempts != null) #pinAttempts: pinAttempts,
       if (maxUses != $none) #maxUses: maxUses,
       if (shareToken != $none) #shareToken: shareToken,
+      if (shortCode != $none) #shortCode: shortCode,
+      if (shortCodeGuard != null) #shortCodeGuard: shortCodeGuard,
       if (expiresAt != $none) #expiresAt: expiresAt,
       if (useCount != null) #useCount: useCount,
     }),
@@ -287,6 +319,8 @@ class _WebSendStateCopyWithImpl<$R, $Out>
     pinAttempts: data.get(#pinAttempts, or: $value.pinAttempts),
     maxUses: data.get(#maxUses, or: $value.maxUses),
     shareToken: data.get(#shareToken, or: $value.shareToken),
+    shortCode: data.get(#shortCode, or: $value.shortCode),
+    shortCodeGuard: data.get(#shortCodeGuard, or: $value.shortCodeGuard),
     expiresAt: data.get(#expiresAt, or: $value.expiresAt),
     useCount: data.get(#useCount, or: $value.useCount),
   );

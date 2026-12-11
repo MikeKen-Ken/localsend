@@ -23,7 +23,8 @@ class SimpleServer {
         return;
       }
 
-      final handler = routes._routes[Route(method, request.uri.path)];
+      final handler = routes._routes[Route(method, request.uri.path)] ??
+          (method == HttpMethod.get ? routes._fallbackGet : null);
 
       if (handler != null) {
         handler.call(request);
@@ -71,6 +72,7 @@ class Route {
 
 class SimpleServerRouteBuilder {
   final Map<Route, HttpRequestHandler> _routes = {};
+  HttpRequestHandler? _fallbackGet;
 
   void addRoute(HttpMethod method, String path, HttpRequestHandler handler) {
     _routes[Route(
@@ -86,6 +88,10 @@ class SimpleServerRouteBuilder {
 
   void post(String path, HttpRequestHandler handler) {
     addRoute(HttpMethod.post, path, handler);
+  }
+
+  void fallbackGet(HttpRequestHandler handler) {
+    _fallbackGet = handler;
   }
 }
 
