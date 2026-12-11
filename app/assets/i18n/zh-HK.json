@@ -1,6 +1,6 @@
 {
   "locale": "繁體中文 (香港)",
-  "appName": "LocalSend",
+  "appName": "PulseDrop",
   "general": {
     "accept": "接受",
     "accepted": "已接受",
@@ -52,7 +52,8 @@
       "off": "關閉",
       "favorites": "僅來自已收藏裝置嘅檔案",
       "on": "來自所有裝置嘅檔案"
-    }
+    },
+    "editProfile": "編輯資料"
   },
   "sendTab": {
     "title": "@:settingsTab.send.title",
@@ -82,7 +83,10 @@
     },
     "sendModeHelp": "説明",
     "help": "請確保目標裝置駁緊同一個 Wi‑Fi 網路。",
-    "placeItems": "將要分享嘅檔案拉過嚟呢度."
+    "placeItems": "將要分享嘅檔案拉過嚟呢度.",
+    "dropZoneTitle": "拖入檔案或資料夾到這裡",
+    "dropZoneHint": "支援多檔案與資料夾 · 放開即加入傳送列表",
+    "scanningHint": "正在區域網路內搜尋可用裝置…"
   },
   "settingsTab": {
     "title": "@:general.settings",
@@ -108,7 +112,7 @@
       "minimizeToTray": "關閉嗰陣縮細做通知圖示",
       "launchAtStartup": "開機自動啟動",
       "launchMinimized": "自動啟動成通知圖示",
-      "showInContextMenu": "喺檔案功能表嘅「傳送到」項目顯示 LocalSend",
+      "showInContextMenu": "喺檔案功能表嘅「傳送到」項目顯示 PulseDrop",
       "animations": "動畫"
     },
     "receive": {
@@ -120,7 +124,8 @@
       "destination": "儲存位置",
       "downloads": "（下載資料夾）",
       "saveToGallery": "Save 落相簿",
-      "saveToHistory": "Save 去歷史紀錄"
+      "saveToHistory": "Save 去歷史紀錄",
+      "resetDestination": "恢復預設目錄"
     },
     "send": {
       "title": "傳送",
@@ -150,7 +155,7 @@
     },
     "other": {
       "title": "其他",
-      "support": "支援 LocalSend",
+      "support": "支援 PulseDrop",
       "donate": "捐款",
       "privacyPolicy": "私隱權政策",
       "termsOfUse": "服務條款"
@@ -209,7 +214,7 @@
   "receiveOptionsPage": {
     "title": "@:general.settings",
     "destination": "@:settingsTab.receive.destination",
-    "appDirectory": "（LocalSend 資料夾）",
+    "appDirectory": "（PulseDrop 資料夾）",
     "saveToGallery": "@:settingsTab.receive.saveToGallery",
     "saveToGalleryOff": "因為有資料夾存在而自動閂咗."
   },
@@ -250,13 +255,13 @@
     "autoAccept": "自動接受請求",
     "requirePin": "需要密碼",
     "pinHint": "密碼為「{pin}」",
-    "encryptionHint": "LocalSend 用嘅係自我簽署憑證。麻煩你喺瀏覽器度允許咗佢。",
+    "encryptionHint": "PulseDrop 用嘅係自我簽署憑證。麻煩你喺瀏覽器度允許咗佢。",
     "pendingRequests": "仲有 {n} 個請求未處理"
   },
   "aboutPage": {
-    "title": "關於 LocalSend",
+    "title": "關於 PulseDrop",
     "description": [
-      "LocalSend 係一款免費嘅開源應用程式，佢可以透過區域網路幫你安全噉將檔案同訊息分享畀附近嘅裝置，全程無需互聯網連線。",
+      "PulseDrop 係一款免費嘅開源應用程式，佢可以透過區域網路幫你安全噉將檔案同訊息分享畀附近嘅裝置，全程無需互聯網連線。",
       "呢個 app 喺 Android、iOS、macOS、Windows 同 Linux 都用得㗎。你可以喺我哋嘅網站揾到呢個 app 所有平台嘅版本同其他下載方式。"
     ],
     "author": "作者",
@@ -266,7 +271,7 @@
   },
   "donationPage": {
     "title": "@:settingsTab.other.donate",
-    "info": "LocalSend 唔單只免費、開源，仲係冇廣告添㗎！如果你鍾意呢個 app，不妨捐款贊助我哋開發.",
+    "info": "PulseDrop 唔單只免費、開源，仲係冇廣告添㗎！如果你鍾意呢個 app，不妨捐款贊助我哋開發.",
     "donate": "捐 {amount}",
     "thanks": "多謝支持！",
     "restore": "還原 app 內購買"
@@ -342,7 +347,7 @@
     },
     "localNetworkUnauthorized": {
       "title": "@:dialogs.noPermission.title",
-      "description": "喺冇權掃描區域網路嘅情況下 LocalSend 唔會偵測到其他裝置。麻煩你喺系統設定開返呢個權限。",
+      "description": "喺冇權掃描區域網路嘅情況下 PulseDrop 唔會偵測到其他裝置。麻煩你喺系統設定開返呢個權限。",
       "gotoSettings": "開啟系統設定"
     },
     "messageInput": {
@@ -391,10 +396,17 @@
       "title": "@:sendTab.sendMode",
       "single": "淨係 send 畀一部裝置，傳輸完成後會清除揀選項目。",
       "multiple": "一次過 send 畀多部裝置，揀選項目會一路保留。",
-      "link": "冇裝 LocalSend 嘅裝置可以透過條 link 嚟 download 返揀選嘅項目。"
+      "link": "冇裝 PulseDrop 嘅裝置可以透過條 link 嚟 download 返揀選嘅項目。"
     },
     "zoom": {
       "title": "網址"
+    },
+    "deviceProfile": {
+      "title": "本機身分",
+      "aliasLabel": "裝置名稱",
+      "aliasHint": "輸入裝置名稱",
+      "randomAlias": "隨機名稱",
+      "avatarTitle": "頭像"
     }
   },
   "sanitization": {
@@ -404,7 +416,7 @@
   "tray": {
     "@info": "Apple Guidelines are very strict about the 'close' wording.",
     "open": "@:general.open",
-    "close": "退出 LocalSend",
+    "close": "退出 PulseDrop",
     "closeWindows": "離開"
   },
   "web": {
@@ -449,7 +461,7 @@
     "sUnitAssetCountLabel": "數量"
   },
   "networkInterfacesPage": {
-    "info": "LocalSend 預設使用所有可用的網路介面。您可以在這裡排除不需要的網路。您需要重新啟動伺服器才能套用變更。",
+    "info": "PulseDrop 預設使用所有可用的網路介面。您可以在這裡排除不需要的網路。您需要重新啟動伺服器才能套用變更。",
     "title": "網路介面",
     "preview": "預覽",
     "whitelist": "白名單",

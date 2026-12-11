@@ -42,7 +42,7 @@ class TranslationsHu extends Translations {
   @override
   String get locale => 'Magyar';
   @override
-  String get appName => 'LocalSend';
+  String get appName => 'PulseDrop';
   @override
   late final _TranslationsGeneralHu general = _TranslationsGeneralHu._(_root);
   @override
@@ -350,7 +350,7 @@ class _TranslationsReceiveOptionsPageHu extends TranslationsReceiveOptionsPageEn
   @override
   String get destination => _root.settingsTab.receive.destination;
   @override
-  String get appDirectory => '(LocalSend mappa)';
+  String get appDirectory => '(PulseDrop mappa)';
   @override
   String get saveToGallery => _root.settingsTab.receive.saveToGallery;
   @override
@@ -427,7 +427,7 @@ class _TranslationsWebSharePageHu extends TranslationsWebSharePageEn {
   @override
   String pinHint({required Object pin}) => 'A PIN kód "${pin}"';
   @override
-  String get encryptionHint => 'A LocalSend a saját aláírt tanúsítványt használja. A böngészőben kell elfogadnod.';
+  String get encryptionHint => 'A PulseDrop a saját aláírt tanúsítványt használja. A böngészőben kell elfogadnod.';
   @override
   String pendingRequests({required Object n}) => 'Függőben lévő kérések: ${n}';
 }
@@ -440,10 +440,10 @@ class _TranslationsAboutPageHu extends TranslationsAboutPageEn {
 
   // Translations
   @override
-  String get title => 'A LocalSend';
+  String get title => 'A PulseDrop';
   @override
   List<String> get description => [
-    'A LocalSend egy ingyenes, nyílt forráskódú alkalmazás, amely lehetővé teszi a fájlok és üzenetek biztonságos megosztását a közeli eszközökkel a helyi hálózaton keresztül, internet kapcsolat nélkül.',
+    'A PulseDrop egy ingyenes, nyílt forráskódú alkalmazás, amely lehetővé teszi a fájlok és üzenetek biztonságos megosztását a közeli eszközökkel a helyi hálózaton keresztül, internet kapcsolat nélkül.',
     'Ez az alkalmazás Android, iOS, macOS, Windows és Linux rendszereken érhető el. Az összes letöltési lehetőséget megtalálja a hivatalos honlapon.',
   ];
   @override
@@ -467,7 +467,7 @@ class _TranslationsDonationPageHu extends TranslationsDonationPageEn {
   String get title => 'Adomány';
   @override
   String get info =>
-      'A LocalSend ingyenes, nyílt forráskódú és hirdetések nélküli. Ha megtetszett az alkalmazás, adományával támogathatja a fejlesztést.';
+      'A PulseDrop ingyenes, nyílt forráskódú és hirdetések nélküli. Ha megtetszett az alkalmazás, adományával támogathatja a fejlesztést.';
   @override
   String donate({required Object amount}) => 'Adomány ${amount}';
   @override
@@ -678,7 +678,7 @@ class _TranslationsNetworkInterfacesPageHu extends TranslationsNetworkInterfaces
   String get title => 'Hálózati interfészek';
   @override
   String get info =>
-      'Alapértelmezésként a LocalSend az összes rendelkezésre álló hálózati interfészt használja. Itt kizárhatja a nem kívánt hálózatokat. A módosítások alkalmazásához újra kell indítania a kiszolgálót.';
+      'Alapértelmezésként a PulseDrop az összes rendelkezésre álló hálózati interfészt használja. Itt kizárhatja a nem kívánt hálózatokat. A módosítások alkalmazásához újra kell indítania a kiszolgálót.';
   @override
   String get preview => 'Előnézet';
   @override
@@ -800,7 +800,7 @@ class _TranslationsSettingsTabGeneralHu extends TranslationsSettingsTabGeneralEn
   @override
   String get launchMinimized => 'Auto. indítás: Kis méretben';
   @override
-  String get showInContextMenu => 'A LocalSend megjelenítése a helyi menüben';
+  String get showInContextMenu => 'A PulseDrop megjelenítése a helyi menüben';
   @override
   String get animations => 'Animációk';
 }
@@ -898,7 +898,7 @@ class _TranslationsSettingsTabOtherHu extends TranslationsSettingsTabOtherEn {
   @override
   String get title => 'Egyéb';
   @override
-  String get support => 'LocalSend támogatás';
+  String get support => 'PulseDrop támogatás';
   @override
   String get donate => 'Adomány';
   @override
@@ -1207,7 +1207,7 @@ class _TranslationsDialogsLocalNetworkUnauthorizedHu extends TranslationsDialogs
   String get title => _root.dialogs.noPermission.title;
   @override
   String get description =>
-      'A LocalSend nem találhat más eszközöket a helyi hálózat vizsgálatára vonatkozó engedély nélkül. Adja meg ezt az engedélyt a beállításokban.';
+      'A PulseDrop nem találhat más eszközöket a helyi hálózat vizsgálatára vonatkozó engedély nélkül. Adja meg ezt az engedélyt a beállításokban.';
   @override
   String get gotoSettings => 'Beállítások';
 }
@@ -1352,7 +1352,7 @@ class _TranslationsDialogsSendModeHelpHu extends TranslationsDialogsSendModeHelp
   String get multiple => 'Fájlokat küld több címzettnek. A kijelölés nem törlődik.';
   @override
   String get link =>
-      'Azok a címzettek, akiknél nincs telepítve a LocalSend, letölthetik a kiválasztott fájlokat a hivatkozás megnyitásával a böngészőjükben.';
+      'Azok a címzettek, akiknél nincs telepítve a PulseDrop, letölthetik a kiválasztott fájlokat a hivatkozás megnyitásával a böngészőjükben.';
 }
 
 // Path: dialogs.zoom

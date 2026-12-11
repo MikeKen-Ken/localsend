@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>LocalSend</string>
+	<string>PulseDrop</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -54,7 +54,7 @@
     <false/>
 
     <key>NSCameraUsageDescription</key>
-    <string>LocalSend needs camera access to scan QR codes for file sharing.</string>
+    <string>PulseDrop needs camera access to scan QR codes for file sharing.</string>
 
 	<key>CFBundleLocalizations</key>
 	<array>

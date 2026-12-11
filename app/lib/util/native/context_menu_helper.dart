@@ -35,9 +35,11 @@ Future<bool> disableContextMenu() async {
   try {
     switch (defaultTargetPlatform) {
       case TargetPlatform.windows:
-        final file = File(_getWindowsFilePath(_windowsFileName));
-        if (await file.exists()) {
-          await file.delete();
+        for (final name in [_windowsFileName, 'LocalSend']) {
+          final file = File(_getWindowsFilePath(name));
+          if (await file.exists()) {
+            await file.delete();
+          }
         }
         return true;
       default:
@@ -57,7 +59,7 @@ Future<bool> isContextMenuEnabled() async {
   }
 }
 
-const _windowsFileName = 'LocalSend';
+const _windowsFileName = 'PulseDrop';
 
 String _getWindowsFilePath(String appName) {
   final appData = Platform.environment['APPDATA'];

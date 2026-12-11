@@ -9,7 +9,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-    <string>LocalSend</string>
+    <string>PulseDrop</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIconFile</key>
@@ -42,7 +42,7 @@
     <false/>
 
     <key>NSCameraUsageDescription</key>
-    <string>LocalSend needs camera access to scan QR codes for file sharing.</string>
+    <string>PulseDrop needs camera access to scan QR codes for file sharing.</string>
 
 	<key>CFBundleLocalizations</key>
     <array>
@@ -145,12 +145,12 @@
             <key>NSMenuItem</key>
             <dict>
                 <key>default</key>
-                <string>Send to LocalSend</string>
+                <string>Send to PulseDrop</string>
             </dict>
             <key>NSMessage</key>
             <string>handleSendTextService</string>
             <key>NSPortName</key>
-            <string>LocalSend</string>
+            <string>PulseDrop</string>
             <key>NSSendTypes</key>
             <array>
                 <string>public.plain-text</string>

@@ -4,13 +4,47 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>LocalSend</title>
+    <title>PulseDrop</title>
     <style>
+        :root {
+            --bg: #f4f7fb;
+            --card: #ffffff;
+            --card-soft: #eff6ff;
+            --text: #0f172a;
+            --muted: #52637a;
+            --border: #dbe6f5;
+            --primary: #2563eb;
+            --primary-hover: #1d4ed8;
+            --accent: #06b6d4;
+        }
+
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #0b1120;
+                --card: #111c33;
+                --card-soft: #162646;
+                --text: #f1f5f9;
+                --muted: #94a3b8;
+                --border: #233354;
+                --primary: #3b82f6;
+                --primary-hover: #2563eb;
+                --accent: #22d3ee;
+            }
+        }
+
         body {
-            font-family: sans-serif, system-ui;
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
             margin: 0;
+            padding: 16px 0 40px;
             line-height: 1.5;
             text-align: center;
+            background: var(--bg);
+            color: var(--text);
+        }
+
+        h1 {
+            color: var(--primary);
+            letter-spacing: -0.02em;
         }
 
         a {
@@ -30,16 +64,19 @@
         .file-item {
             display: table;
             width: 100%;
-            padding: 0.5em 1em;
-            background-color: #00796B;
-            border-radius: 0.5em;
-            margin-bottom: 1em;
+            padding: 0.75em 1.1em;
+            background: linear-gradient(135deg, var(--primary), #1d4ed8);
+            border-radius: 12px;
+            margin-bottom: 0.9em;
             float: left;
             box-sizing: border-box;
+            box-shadow: 0 4px 14px rgba(37, 99, 235, 0.16);
+            transition: transform 0.12s ease, opacity 0.15s ease;
         }
 
         .file-item:hover {
-            background-color: #009688;
+            opacity: 0.94;
+            transform: translateY(-1px);
         }
 
         .file-name-cell,
@@ -52,18 +89,14 @@
         .file-name-cell {
             width: 100%;
             padding: 0 0.5em;
+            font-weight: 500;
         }
 
         .file-size-cell,
         .file-index-cell {
-            font-size: 0.8em;
+            font-size: 0.82em;
             white-space: nowrap;
-            color: #E0E0E0;
-        }
-
-        /* Two columns layout */
-        .file-item {
-            width: 100%;
+            color: rgba(255, 255, 255, 0.82);
         }
 
         @media screen and (min-width: 768px) {
@@ -100,8 +133,9 @@
             align-items: center;
             gap: 1em;
             padding: 1em;
-            background-color: #E0F2F1;
-            border-radius: 0.75em;
+            background-color: var(--card-soft);
+            border: 1px solid var(--border);
+            border-radius: 14px;
             text-align: left;
         }
 
@@ -110,7 +144,7 @@
             height: 56px;
             border-radius: 50%;
             object-fit: cover;
-            background-color: #B2DFDB;
+            background-color: var(--border);
             flex-shrink: 0;
         }
 
@@ -118,7 +152,7 @@
             width: 56px;
             height: 56px;
             border-radius: 50%;
-            background-color: #00796B;
+            background: linear-gradient(135deg, var(--primary), var(--accent));
             color: #FFFFFF;
             display: flex;
             align-items: center;
@@ -136,7 +170,7 @@
         #uses-status {
             margin: 0.25em 0 0;
             font-size: 0.85em;
-            color: #555555;
+            color: var(--muted);
         }
     </style>
     <script src="main.js" defer></script>
@@ -144,10 +178,10 @@
 
 <body>
     <noscript>
-        LocalSend requires JavaScript, which is currently disabled. Please enable it and try again.
+        PulseDrop requires JavaScript, which is currently disabled. Please enable it and try again.
     </noscript>
 
-    <h1 style="padding: 0.5em">LocalSend</h1>
+    <h1 style="padding: 0.5em">PulseDrop</h1>
     <div id="sender-info">
         <div id="sender-card">
             <div id="sender-avatar-wrap"></div>

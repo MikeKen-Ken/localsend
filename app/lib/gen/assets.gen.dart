@@ -54,8 +54,14 @@ class $AssetsWebGen {
   /// File path: assets/web/main.js
   String get main => 'assets/web/main.js';
 
+  /// File path: assets/web/receive-app.js
+  String get receiveApp => 'assets/web/receive-app.js';
+
+  /// File path: assets/web/receive.html
+  String get receive => 'assets/web/receive.html';
+
   /// List of all assets
-  List<String> get values => [error403, index, main];
+  List<String> get values => [error403, index, main, receiveApp, receive];
 }
 
 class Assets {

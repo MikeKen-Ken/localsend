@@ -1,6 +1,6 @@
 {
   "locale": "简体中文",
-  "appName": "LocalSend",
+  "appName": "PulseDrop",
   "general": {
     "accept": "接受",
     "accepted": "已接受",
@@ -44,6 +44,7 @@
   },
   "receiveTab": {
     "title": "接收",
+    "receiveViaLink": "通过链接接收",
     "infoBox": {
       "ip": "IP：",
       "port": "端口：",
@@ -53,7 +54,8 @@
       "off": "@:general.off",
       "favorites": "收藏夹",
       "on": "@:general.on"
-    }
+    },
+    "editProfile": "编辑资料"
   },
   "sendTab": {
     "title": "发送",
@@ -83,7 +85,10 @@
     },
     "sendModeHelp": "提示",
     "help": "请确保目标连接到同一个 Wi‑Fi 网络。",
-    "placeItems": "列出要分享的项目。"
+    "placeItems": "列出要分享的项目。",
+    "dropZoneTitle": "拖入文件或文件夹到这里",
+    "dropZoneHint": "支持多文件与文件夹 · 松手立即加入发送列表",
+    "scanningHint": "正在局域网内搜索可用设备…"
   },
   "settingsTab": {
     "title": "设置",
@@ -109,7 +114,7 @@
       "minimizeToTray": "关闭时最小化到系统托盘",
       "launchAtStartup": "登录系统后自动启动程序",
       "launchMinimized": "启动时最小化到任务栏",
-      "showInContextMenu": "在“发送到...”文件菜单中显示 LocalSend",
+      "showInContextMenu": "在“发送到...”文件菜单中显示 PulseDrop",
       "animations": "动画效果"
     },
     "receive": {
@@ -120,7 +125,8 @@
       "destination": "保存目录",
       "downloads": "(下载)",
       "saveToGallery": "保存到相册",
-      "saveToHistory": "保存到历史记录"
+      "saveToHistory": "保存到历史记录",
+      "resetDestination": "恢复默认目录"
     },
     "send": {
       "title": "发送",
@@ -164,7 +170,7 @@
     },
     "other": {
       "title": "其他",
-      "support": "支持 LocalSend",
+      "support": "支持 PulseDrop",
       "donate": "捐赠",
       "privacyPolicy": "隐私政策",
       "termsOfUse": "使用条款",
@@ -225,7 +231,7 @@
   "receiveOptionsPage": {
     "title": "设置",
     "destination": "@:settingsTab.receive.destination",
-    "appDirectory": "(LocalSend 文件夹)",
+    "appDirectory": "(PulseDrop 文件夹)",
     "saveToGallery": "@:settingsTab.receive.saveToGallery",
     "saveToGalleryOff": "由于分享内容中存在文件夹，已自动关闭。"
   },
@@ -282,13 +288,91 @@
     "autoAccept": "自动接受请求",
     "requirePin": "启用 PIN 密码",
     "pinHint": "PIN 为 “{pin}”",
-    "encryptionHint": "LocalSend 使用自签名证书。您需要在浏览器中允许它。",
+    "encryptionHint": "PulseDrop 使用自签名证书。您需要在浏览器中允许它。",
     "pendingRequests": "待处理请求：{n}"
   },
+  "webReceivePage": {
+    "title": "通过链接接收",
+    "loading": "正在生成接收链接……",
+    "error": "无法启动链接接收服务。",
+    "hint": "同一局域网内持有此链接的设备可在浏览器中直接向您上传文件或发送文字。关闭此页面后链接将立即失效。",
+    "httpsWarning": "已启用 HTTPS 且未能开启伴生 HTTP 端口，浏览器打开时可能提示证书不受信任。",
+    "statusActive": "接收中",
+    "statusExpired": "已过期",
+    "statusConsumed": "次数已用尽",
+    "expiresIn": "{time} 后过期",
+    "noExpiry": "关闭前有效",
+    "usesStatusLimited": "剩余 {remaining}/{total} 次",
+    "usesStatusUnlimited": "次数不限",
+    "resetLink": "重置链接",
+    "linkResetToast": "旧链接已作废，已生成新链接。",
+    "stopReceiving": "停止接收",
+    "securitySettings": "安全限制",
+    "maxUsesLabel": "允许接收次数",
+    "maxUsesUnlimited": "不限",
+    "maxUsesCount": "{n} 次",
+    "expiryLabel": "链接有效期",
+    "expiryMinutes": "{n} 分钟",
+    "expiryUnlimited": "不限时",
+    "autoAccept": "自动接收传入文件",
+    "autoAcceptHint": "关闭时，每次网页上传都需要您在本机点击接受确认。",
+    "requirePin": "启用 PIN 密码保护",
+    "pinHint": "PIN 为 “{pin}”（不会附带在链接中，请单独告知对方）",
+    "requests": "传入传输记录",
+    "noRequests": "暂无网页上传请求。",
+    "closeConfirmTitle": "当前有文件正在接收",
+    "closeConfirmContent": "关闭此页面会立即中断正在进行的传输并作废接收链接，确定要退出吗？",
+    "textMessage": "文本消息",
+    "statusWaiting": "等待确认",
+    "statusSending": "接收中…",
+    "statusFinished": "已完成",
+    "statusFinishedWithErrors": "部分失败",
+    "statusDeclined": "已拒绝",
+    "statusCanceled": "已取消",
+    "webUpload": {
+      "title": "PulseDrop",
+      "sendTo": "发送文件给 {alias}",
+      "usesStatusLimited": "剩余 {remaining}/{total} 次",
+      "usesStatusUnlimited": "次数不限",
+      "expiresIn": "{time} 后过期",
+      "noExpiry": "关闭前有效",
+      "senderNameLabel": "你的设备/称呼（可选）",
+      "senderNamePlaceholder": "浏览器 / 设备",
+      "pinLabel": "PIN 密码",
+      "pinPlaceholder": "请输入 PIN 密码",
+      "dropHint": "将软件安装包或文件拖拽到此处，或点击下方按钮选择",
+      "selectFiles": "选择文件",
+      "selectedFiles": "已选文件",
+      "clearAll": "清空",
+      "sendFiles": "发送文件",
+      "sendMessageTitle": "发送文本消息",
+      "messagePlaceholder": "输入要发送的文字…",
+      "sendMessage": "发送文字",
+      "waitingConfirmation": "正在等待接收方确认…",
+      "uploading": "正在上传文件…",
+      "cancel": "取消发送",
+      "uploadSuccess": "全部文件已发送完成。",
+      "messageSuccess": "文字消息已发送。",
+      "rejected": "接收方已拒绝此次传输请求。",
+      "invalidPin": "PIN 密码错误，请重新输入。",
+      "tooManyAttempts": "PIN 密码连续错误次数过多，已被锁定。",
+      "expiredError": "该接收链接已过期。",
+      "consumedError": "该接收链接的使用次数已用完。",
+      "invalidLinkError": "该接收链接无效或已被接收方关闭。",
+      "canceled": "已取消发送。",
+      "uploadFailed": "上传失败",
+      "noFilesSelected": "请先选择至少一个文件。",
+      "emptyMessage": "请先输入要发送的文字。",
+      "queue": "等待中",
+      "sending": "上传中",
+      "finished": "已发送",
+      "failed": "失败"
+    }
+  },
   "aboutPage": {
-    "title": "关于 LocalSend",
+    "title": "关于 PulseDrop",
     "description": [
-      "LocalSend 是一款免费的开源应用程序，可让您通过本地网络与附近的设备安全地分享文件和信息，而无需互联网连接。",
+      "PulseDrop 是一款免费的开源应用程序，可让您通过本地网络与附近的设备安全地分享文件和信息，而无需互联网连接。",
       "本程序可在 Android、iOS、macOS、Windows 和 Linux 上使用。您可以在官方主页找到所有下载选项。"
     ],
     "author": "作者",
@@ -298,7 +382,7 @@
   },
   "donationPage": {
     "title": "捐赠",
-    "info": "LocalSend 免费、开源、无广告。如果您喜欢这款应用程序，可以捐款支持开发。",
+    "info": "PulseDrop 免费、开源、无广告。如果您喜欢这款应用程序，可以捐款支持开发。",
     "donate": "捐款 {amount}",
     "thanks": "非常感谢您的支持！",
     "restore": "恢复购买"
@@ -467,7 +551,7 @@
     },
     "localNetworkUnauthorized": {
       "title": "@:dialogs.noPermission.title",
-      "description": "LocalSend 在没有扫描本地网络的权限的情况下无法找到其他设备。请在设置中授予此权限。",
+      "description": "PulseDrop 在没有扫描本地网络的权限的情况下无法找到其他设备。请在设置中授予此权限。",
       "gotoSettings": "设置"
     },
     "messageInput": {
@@ -502,11 +586,11 @@
       "useLimitFive": "5 次",
       "useLimitUnlimited": "不限次数",
       "hint": "扫描二维码或复制下方链接即可下载，仅限同一局域网内使用。",
-      "httpsBrowserWarning": "已启用 HTTPS，浏览器打开链接时可能提示证书不受信任。请在设置中关闭 HTTPS，或改用 LocalSend 应用扫码下载。",
+      "httpsBrowserWarning": "已启用 HTTPS，浏览器打开链接时可能提示证书不受信任。请在设置中关闭 HTTPS，或改用 PulseDrop 应用扫码下载。",
       "error": "无法开始分享，请检查网络连接。",
       "scanTitle": "扫描二维码",
-      "scanHint": "将相机对准 LocalSend 二维码即可下载文件。",
-      "invalidCode": "这不是有效的 LocalSend 分享二维码。",
+      "scanHint": "将相机对准 PulseDrop 二维码即可下载文件。",
+      "invalidCode": "这不是有效的 PulseDrop 分享二维码。",
       "downloadTitle": "链接下载",
       "connecting": "正在连接发送方…",
       "expiredOrInvalid": "分享链接已过期或已失效。",
@@ -546,10 +630,17 @@
       "title": "发送模式",
       "single": "发送文件给一个接收者。已选择的文件在发送后会取消选择。",
       "multiple": "发送文件给多个接收者。已选择的文件在发送后不会取消选择。",
-      "link": "未安装 LocalSend 的接收者可以在浏览器中打开链接以下载选中的文件。"
+      "link": "未安装 PulseDrop 的接收者可以在浏览器中打开链接以下载选中的文件。"
     },
     "zoom": {
       "title": "URL"
+    },
+    "deviceProfile": {
+      "title": "本机身份",
+      "aliasLabel": "设备名称",
+      "aliasHint": "输入设备名称",
+      "randomAlias": "随机名称",
+      "avatarTitle": "头像"
     }
   },
   "sanitization": {
@@ -559,7 +650,7 @@
   "tray": {
     "@info": "Apple Guidelines are very strict about the \"close\" wording.",
     "open": "@:general.open",
-    "close": "退出 LocalSend",
+    "close": "退出 PulseDrop",
     "closeWindows": "退出"
   },
   "web": {
@@ -608,7 +699,7 @@
   },
   "networkInterfacesPage": {
     "title": "网络接口",
-    "info": "默认情况下，LocalSend 使用所有可用的网络接口。您可以在此处排除不需要的网络接口。您需要重新启动服务器以应用更改。",
+    "info": "默认情况下，PulseDrop 使用所有可用的网络接口。您可以在此处排除不需要的网络接口。您需要重新启动服务器以应用更改。",
     "preview": "预览",
     "whitelist": "白名单",
     "blacklist": "黑名单",

@@ -1,6 +1,6 @@
 {
   "locale": "English",
-  "appName": "LocalSend",
+  "appName": "PulseDrop",
   "general": {
     "accept": "Accept",
     "accepted": "Accepted",
@@ -44,6 +44,7 @@
   },
   "receiveTab": {
     "title": "Receive",
+    "receiveViaLink": "Receive via link",
     "infoBox": {
       "ip": "IP:",
       "port": "Port:",
@@ -53,7 +54,8 @@
       "off": "@:general.off",
       "favorites": "Favorites",
       "on": "@:general.on"
-    }
+    },
+    "editProfile": "Edit profile"
   },
   "sendTab": {
     "title": "Send",
@@ -83,7 +85,10 @@
     },
     "sendModeHelp": "Explanation",
     "help": "Please ensure that the desired target is also on the same Wi-Fi network.",
-    "placeItems": "Place items to share."
+    "placeItems": "Place items to share.",
+    "dropZoneTitle": "Drop files or folders here",
+    "dropZoneHint": "Multi-file & folder supported · Release to queue",
+    "scanningHint": "Scanning your local network…"
   },
   "settingsTab": {
     "title": "Settings",
@@ -109,7 +114,7 @@
       "minimizeToTray": "Minimize to the System Tray/Menu Bar when closing",
       "launchAtStartup": "Autostart after login",
       "launchMinimized": "Autostart: Start hidden",
-      "showInContextMenu": "Show LocalSend in context menu",
+      "showInContextMenu": "Show PulseDrop in context menu",
       "animations": "Animations"
     },
     "receive": {
@@ -120,7 +125,8 @@
       "destination": "Save to folder",
       "downloads": "(Downloads)",
       "saveToGallery": "Save media to gallery",
-      "saveToHistory": "Save to history"
+      "saveToHistory": "Save to history",
+      "resetDestination": "Reset to default"
     },
     "send": {
       "title": "Send",
@@ -164,7 +170,7 @@
     },
     "other": {
       "title": "Other",
-      "support": "Support LocalSend",
+      "support": "Support PulseDrop",
       "donate": "Donate",
       "privacyPolicy": "Privacy Policy",
       "termsOfUse": "Terms of Use",
@@ -193,7 +199,7 @@
   },
   "networkInterfacesPage": {
     "title": "Network Interfaces",
-    "info": "By default, LocalSend uses all available network interfaces. You can exclude unwanted networks here. You need to restart the server to apply the changes.",
+    "info": "By default, PulseDrop uses all available network interfaces. You can exclude unwanted networks here. You need to restart the server to apply the changes.",
     "preview": "Preview",
     "whitelist": "Whitelist",
     "blacklist": "Blacklist",
@@ -234,7 +240,7 @@
   "receiveOptionsPage": {
     "title": "Options",
     "destination": "@:settingsTab.receive.destination",
-    "appDirectory": "(LocalSend folder)",
+    "appDirectory": "(PulseDrop folder)",
     "saveToGallery": "@:settingsTab.receive.saveToGallery",
     "saveToGalleryOff": "Turned off automatically because there are folders."
   },
@@ -291,13 +297,91 @@
     "autoAccept": "Automatically accept requests",
     "requirePin": "Require PIN",
     "pinHint": "The PIN is \"{pin}\"",
-    "encryptionHint": "LocalSend uses a self-signed certificate. You need to accept it in your browser.",
+    "encryptionHint": "PulseDrop uses a self-signed certificate. You need to accept it in your browser.",
     "pendingRequests": "Pending requests: {n}"
   },
+  "webReceivePage": {
+    "title": "Receive via link",
+    "loading": "Preparing receive link…",
+    "error": "Could not start link receiving.",
+    "hint": "Anyone on the same local network with this link can send files or text to you in their browser. Closing this page immediately invalidates the link.",
+    "httpsWarning": "HTTPS is enabled and the companion HTTP port could not be opened. Browsers may warn about an untrusted certificate.",
+    "statusActive": "Active",
+    "statusExpired": "Expired",
+    "statusConsumed": "Limit reached",
+    "expiresIn": "Expires in {time}",
+    "noExpiry": "No expiry",
+    "usesStatusLimited": "{remaining}/{total} uploads left",
+    "usesStatusUnlimited": "Uploads: unlimited",
+    "resetLink": "Reset link",
+    "linkResetToast": "Previous link invalidated. New link generated.",
+    "stopReceiving": "Stop receiving",
+    "securitySettings": "Security & Limits",
+    "maxUsesLabel": "Allowed uploads",
+    "maxUsesUnlimited": "Unlimited",
+    "maxUsesCount": "{n}x",
+    "expiryLabel": "Link validity",
+    "expiryMinutes": "{n} min",
+    "expiryUnlimited": "Until closed",
+    "autoAccept": "Automatically accept uploads",
+    "autoAcceptHint": "When disabled, every upload request requires manual confirmation on this device.",
+    "requirePin": "Require PIN",
+    "pinHint": "PIN: \"{pin}\" (not included in the link, share separately)",
+    "requests": "Incoming uploads",
+    "noRequests": "No upload requests yet.",
+    "closeConfirmTitle": "Active upload in progress",
+    "closeConfirmContent": "Closing this page will immediately abort ongoing transfers and invalidate the link. Continue?",
+    "textMessage": "Text message",
+    "statusWaiting": "Waiting for confirmation",
+    "statusSending": "Receiving…",
+    "statusFinished": "Completed",
+    "statusFinishedWithErrors": "Completed with errors",
+    "statusDeclined": "Declined",
+    "statusCanceled": "Canceled",
+    "webUpload": {
+      "title": "PulseDrop",
+      "sendTo": "Send files to {alias}",
+      "usesStatusLimited": "{remaining}/{total} uploads left",
+      "usesStatusUnlimited": "Uploads: unlimited",
+      "expiresIn": "Expires in {time}",
+      "noExpiry": "No expiry",
+      "senderNameLabel": "Your name (optional)",
+      "senderNamePlaceholder": "Browser / Device",
+      "pinLabel": "PIN",
+      "pinPlaceholder": "Enter PIN",
+      "dropHint": "Drag and drop files here, or click to select",
+      "selectFiles": "Select files",
+      "selectedFiles": "Selected files",
+      "clearAll": "Clear",
+      "sendFiles": "Send files",
+      "sendMessageTitle": "Send text message",
+      "messagePlaceholder": "Type text to send…",
+      "sendMessage": "Send text",
+      "waitingConfirmation": "Waiting for receiver confirmation…",
+      "uploading": "Sending files…",
+      "cancel": "Cancel",
+      "uploadSuccess": "All files sent successfully.",
+      "messageSuccess": "Text message sent.",
+      "rejected": "The receiver declined your request.",
+      "invalidPin": "Invalid PIN. Please check and try again.",
+      "tooManyAttempts": "Too many failed PIN attempts. Access locked.",
+      "expiredError": "This receive link has expired.",
+      "consumedError": "This receive link has reached its usage limit.",
+      "invalidLinkError": "This receive link is invalid or has been closed.",
+      "canceled": "Upload canceled.",
+      "uploadFailed": "Upload failed",
+      "noFilesSelected": "Please select at least one file.",
+      "emptyMessage": "Please enter a message first.",
+      "queue": "Queued",
+      "sending": "Sending",
+      "finished": "Sent",
+      "failed": "Failed"
+    }
+  },
   "aboutPage": {
-    "title": "About LocalSend",
+    "title": "About PulseDrop",
     "description": [
-      "LocalSend is a free, open-source app that allows you to securely share files and messages with nearby devices over your local network without needing an internet connection.",
+      "PulseDrop is a free, open-source app that allows you to securely share files and messages with nearby devices over your local network without needing an internet connection.",
       "This app is available on Android, iOS, macOS, Windows and Linux. You can find all download options on the official homepage."
     ],
     "author": "Author",
@@ -307,7 +391,7 @@
   },
   "donationPage": {
     "title": "Donate",
-    "info": "LocalSend is free, open-source and without any ads. If you like the app, you can support the development with a donation.",
+    "info": "PulseDrop is free, open-source and without any ads. If you like the app, you can support the development with a donation.",
     "donate": "Donate {amount}",
     "thanks": "Thank you very much!",
     "restore": "Restore purchase"
@@ -477,7 +561,7 @@
     },
     "localNetworkUnauthorized": {
       "title": "@:dialogs.noPermission.title",
-      "description": "LocalSend can't find other devices without having the permission to scan the local network. Please grant this permission in the settings.",
+      "description": "PulseDrop can't find other devices without having the permission to scan the local network. Please grant this permission in the settings.",
       "gotoSettings": "Settings"
     },
     "messageInput": {
@@ -512,11 +596,11 @@
       "useLimitFive": "5 uses",
       "useLimitUnlimited": "Unlimited",
       "hint": "Scan the QR code or copy the link below. Only works on the same local network.",
-      "httpsBrowserWarning": "HTTPS is enabled. Browsers may warn about an untrusted certificate. Disable HTTPS in settings, or scan with the LocalSend app instead.",
+      "httpsBrowserWarning": "HTTPS is enabled. Browsers may warn about an untrusted certificate. Disable HTTPS in settings, or scan with the PulseDrop app instead.",
       "error": "Could not start sharing. Check your network connection.",
       "scanTitle": "Scan QR Code",
-      "scanHint": "Point the camera at a LocalSend QR code to download files.",
-      "invalidCode": "This QR code is not a valid LocalSend share link.",
+      "scanHint": "Point the camera at a PulseDrop QR code to download files.",
+      "invalidCode": "This QR code is not a valid PulseDrop share link.",
       "downloadTitle": "Download via Link",
       "connecting": "Connecting to sender…",
       "expiredOrInvalid": "This share link has expired or is no longer valid.",
@@ -556,10 +640,17 @@
       "title": "Send modes",
       "single": "Sends files to one recipient. Selection will be cleared after finished files transfer.",
       "multiple": "Sends files to multiple recipients. Selection will not be cleared after finished files transfer.",
-      "link": "Recipients who do not have LocalSend installed can download the selected files by opening the link in their browser."
+      "link": "Recipients who do not have PulseDrop installed can download the selected files by opening the link in their browser."
     },
     "zoom": {
       "title": "URL"
+    },
+    "deviceProfile": {
+      "title": "Device Identity",
+      "aliasLabel": "Device name",
+      "aliasHint": "Enter device name",
+      "randomAlias": "Random name",
+      "avatarTitle": "Avatar"
     }
   },
   "sanitization": {
@@ -569,7 +660,7 @@
   "tray": {
     "@info": "Apple Guidelines are very strict about the \"close\" wording.",
     "open": "@:general.open",
-    "close": "Quit LocalSend",
+    "close": "Quit PulseDrop",
     "closeWindows": "Exit"
   },
   "web": {

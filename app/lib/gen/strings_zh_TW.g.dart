@@ -42,7 +42,7 @@ class TranslationsZhTw extends Translations {
   @override
   String get locale => '繁體中文 (台灣)';
   @override
-  String get appName => 'LocalSend';
+  String get appName => 'PulseDrop';
   @override
   late final _TranslationsGeneralZhTw general = _TranslationsGeneralZhTw._(_root);
   @override
@@ -187,6 +187,8 @@ class _TranslationsReceiveTabZhTw extends TranslationsReceiveTabEn {
   late final _TranslationsReceiveTabInfoBoxZhTw infoBox = _TranslationsReceiveTabInfoBoxZhTw._(_root);
   @override
   late final _TranslationsReceiveTabQuickSaveZhTw quickSave = _TranslationsReceiveTabQuickSaveZhTw._(_root);
+  @override
+  String get editProfile => '編輯資料';
 }
 
 // Path: sendTab
@@ -222,6 +224,12 @@ class _TranslationsSendTabZhTw extends TranslationsSendTabEn {
   String get help => '請確保所需目標的處於相同的 Wi‑Fi 網路。';
   @override
   String get placeItems => '列出要分享的項目。';
+  @override
+  String get dropZoneTitle => '拖入檔案或資料夾到這裡';
+  @override
+  String get dropZoneHint => '支援多檔案與資料夾 · 放開即加入傳送列表';
+  @override
+  String get scanningHint => '正在區域網路內搜尋可用裝置…';
 }
 
 // Path: settingsTab
@@ -350,7 +358,7 @@ class _TranslationsReceiveOptionsPageZhTw extends TranslationsReceiveOptionsPage
   @override
   String get destination => _root.settingsTab.receive.destination;
   @override
-  String get appDirectory => '(LocalSend 資料夾)';
+  String get appDirectory => '(PulseDrop 資料夾)';
   @override
   String get saveToGallery => _root.settingsTab.receive.saveToGallery;
   @override
@@ -427,7 +435,7 @@ class _TranslationsWebSharePageZhTw extends TranslationsWebSharePageEn {
   @override
   String pinHint({required Object pin}) => 'PIN 碼是「${pin}」';
   @override
-  String get encryptionHint => 'LocalSend 使用自簽署憑證。您需要在瀏覽器中接受它。';
+  String get encryptionHint => 'PulseDrop 使用自簽署憑證。您需要在瀏覽器中接受它。';
   @override
   String pendingRequests({required Object n}) => '待處理的要求：${n}';
 }
@@ -440,10 +448,10 @@ class _TranslationsAboutPageZhTw extends TranslationsAboutPageEn {
 
   // Translations
   @override
-  String get title => '關於 LocalSend';
+  String get title => '關於 PulseDrop';
   @override
   List<String> get description => [
-    'LocalSend 是一款免費的開源應用程式，可讓您透過區域網路與鄰近的裝置安全的分享檔案和訊息，無需網際網路連線。',
+    'PulseDrop 是一款免費的開源應用程式，可讓您透過區域網路與鄰近的裝置安全的分享檔案和訊息，無需網際網路連線。',
     '此應用程式可在 Android、iOS、macOS、Windows 和 Linux 上使用。 您可以在官網首頁上找到所有下載選項。',
   ];
   @override
@@ -466,7 +474,7 @@ class _TranslationsDonationPageZhTw extends TranslationsDonationPageEn {
   @override
   String get title => '贊助';
   @override
-  String get info => 'LocalSend 是免費、開源且沒有任何廣告的。如果您喜歡此應用程式，可以透過捐贈來支持開發。';
+  String get info => 'PulseDrop 是免費、開源且沒有任何廣告的。如果您喜歡此應用程式，可以透過捐贈來支持開發。';
   @override
   String donate({required Object amount}) => '贊助 ${amount}';
   @override
@@ -544,6 +552,8 @@ class _TranslationsDialogsZhTw extends TranslationsDialogsEn {
   late final _TranslationsDialogsSendModeHelpZhTw sendModeHelp = _TranslationsDialogsSendModeHelpZhTw._(_root);
   @override
   late final _TranslationsDialogsZoomZhTw zoom = _TranslationsDialogsZoomZhTw._(_root);
+  @override
+  late final _TranslationsDialogsDeviceProfileZhTw deviceProfile = _TranslationsDialogsDeviceProfileZhTw._(_root);
 }
 
 // Path: sanitization
@@ -569,7 +579,7 @@ class _TranslationsTrayZhTw extends TranslationsTrayEn {
   @override
   String get open => _root.general.open;
   @override
-  String get close => '退出 LocalSend';
+  String get close => '退出 PulseDrop';
   @override
   String get closeWindows => '離開';
 }
@@ -672,7 +682,7 @@ class _TranslationsNetworkInterfacesPageZhTw extends TranslationsNetworkInterfac
 
   // Translations
   @override
-  String get info => 'LocalSend 預設使用所有可用的網路介面，您可於此處排除不想使用的網路。您需要重新啟動伺服器以套用變更。';
+  String get info => 'PulseDrop 預設使用所有可用的網路介面，您可於此處排除不想使用的網路。您需要重新啟動伺服器以套用變更。';
   @override
   String get title => '網路介面';
   @override
@@ -796,7 +806,7 @@ class _TranslationsSettingsTabGeneralZhTw extends TranslationsSettingsTabGeneral
   @override
   String get launchMinimized => '自動啟動至系統匣';
   @override
-  String get showInContextMenu => '在檔案功能表「傳送到」項目中顯示 LocalSend';
+  String get showInContextMenu => '在檔案功能表「傳送到」項目中顯示 PulseDrop';
   @override
   String get animations => '動畫';
 }
@@ -826,6 +836,8 @@ class _TranslationsSettingsTabReceiveZhTw extends TranslationsSettingsTabReceive
   String get saveToGallery => '儲存媒體至相簿';
   @override
   String get saveToHistory => '儲存至歷史記錄';
+  @override
+  String get resetDestination => '恢復預設目錄';
 }
 
 // Path: settingsTab.send
@@ -892,7 +904,7 @@ class _TranslationsSettingsTabOtherZhTw extends TranslationsSettingsTabOtherEn {
   @override
   String get title => '其它';
   @override
-  String get support => '支持 LocalSend';
+  String get support => '支持 PulseDrop';
   @override
   String get donate => '贊助';
   @override
@@ -1188,7 +1200,7 @@ class _TranslationsDialogsLocalNetworkUnauthorizedZhTw extends TranslationsDialo
   @override
   String get title => _root.dialogs.noPermission.title;
   @override
-  String get description => '在未取得掃描區域網路權限的狀況下 LocalSend 無法找到其他裝置，請在設定中授予此權限。';
+  String get description => '在未取得掃描區域網路權限的狀況下 PulseDrop 無法找到其他裝置，請在設定中授予此權限。';
   @override
   String get gotoSettings => '設定';
 }
@@ -1332,7 +1344,7 @@ class _TranslationsDialogsSendModeHelpZhTw extends TranslationsDialogsSendModeHe
   @override
   String get multiple => '傳送檔案至多重接收者，選取項目將不會被清除。';
   @override
-  String get link => '未安裝 LocalSend 的接收者可以透過在瀏覽器開啟連結以下載選取的檔案.';
+  String get link => '未安裝 PulseDrop 的接收者可以透過在瀏覽器開啟連結以下載選取的檔案.';
 }
 
 // Path: dialogs.zoom
@@ -1344,6 +1356,25 @@ class _TranslationsDialogsZoomZhTw extends TranslationsDialogsZoomEn {
   // Translations
   @override
   String get title => '網址';
+}
+
+// Path: dialogs.deviceProfile
+class _TranslationsDialogsDeviceProfileZhTw extends TranslationsDialogsDeviceProfileEn {
+  _TranslationsDialogsDeviceProfileZhTw._(TranslationsZhTw root) : this._root = root, super.internal(root);
+
+  final TranslationsZhTw _root; // ignore: unused_field
+
+  // Translations
+  @override
+  String get title => '本機身分';
+  @override
+  String get aliasLabel => '裝置名稱';
+  @override
+  String get aliasHint => '輸入裝置名稱';
+  @override
+  String get randomAlias => '隨機名稱';
+  @override
+  String get avatarTitle => '頭像';
 }
 
 // Path: settingsTab.general.brightnessOptions
