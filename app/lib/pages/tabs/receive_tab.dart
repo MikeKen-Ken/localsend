@@ -1,17 +1,24 @@
+import 'dart:async';
+
 import 'package:bitsdojo_window/bitsdojo_window.dart';
 import 'package:flutter/material.dart';
-import 'package:localsend_app/gen/strings.g.dart';
+import 'package:flutter/services.dart';
 import 'package:localsend_app/features/avatar/avatar_provider.dart';
+import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/pages/qr_scan_page.dart';
 import 'package:localsend_app/pages/receive_history_page.dart';
 import 'package:localsend_app/pages/tabs/receive_tab_vm.dart';
+import 'package:localsend_app/pages/web_receive_page.dart';
+import 'package:localsend_app/provider/animation_provider.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/tv_provider.dart';
 import 'package:localsend_app/util/ip_helper.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
+import 'package:localsend_app/util/ui/snackbar.dart';
 import 'package:localsend_app/widget/column_list_view.dart';
 import 'package:localsend_app/widget/custom_icon_button.dart';
 import 'package:localsend_app/widget/device_avatar.dart';
+import 'package:localsend_app/widget/dialogs/device_profile_sheet.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
@@ -51,23 +58,108 @@ class ReceiveTab extends StatelessWidget {
                             final myDevice = ref.watch(deviceFullInfoProvider);
                             final avatarRevision = ref.watch(avatarLocalProvider);
                             final avatarBytes = ref.watch(avatarLocalBytesProvider);
-                            return DeviceAvatar(
-                              device: myDevice,
-                              size: 140,
-                              useLocalAvatarFile: avatarRevision > 0 || avatarBytes != null,
-                              localAvatarRevision: avatarRevision,
+                            final animations = ref.watch(animationProvider);
+                            final isOnline = vm.serverState != null;
+                            final colorScheme = Theme.of(context).colorScheme;
+                            return Semantics(
+                              button: true,
+                              label: t.receiveTab.editProfile,
+                              child: Tooltip(
+                                message: t.receiveTab.editProfile,
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(999),
+                                  onTap: () => DeviceProfileSheet.open(context),
+                                  child: _OnlinePulseRing(
+                                    active: isOnline && animations,
+                                    color: colorScheme.primary,
+                                    child: Stack(
+                                      clipBehavior: Clip.none,
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.all(4),
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                              color: isOnline
+                                                  ? colorScheme.primary.withValues(alpha: 0.35)
+                                                  : colorScheme.outlineVariant,
+                                              width: 2,
+                                            ),
+                                          ),
+                                          child: DeviceAvatar(
+                                            device: myDevice,
+                                            size: 136,
+                                            useLocalAvatarFile: avatarRevision > 0 || avatarBytes != null,
+                                            localAvatarRevision: avatarRevision,
+                                          ),
+                                        ),
+                                        Positioned(
+                                          right: 4,
+                                          bottom: 4,
+                                          child: Container(
+                                            padding: const EdgeInsets.all(6),
+                                            decoration: BoxDecoration(
+                                              color: colorScheme.primaryContainer,
+                                              shape: BoxShape.circle,
+                                              border: Border.all(color: colorScheme.surface, width: 2),
+                                            ),
+                                            child: Icon(
+                                              Icons.edit_outlined,
+                                              size: 16,
+                                              color: colorScheme.onPrimaryContainer,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
                             );
                           },
                         ),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(vm.serverState?.alias ?? vm.aliasSettings, style: const TextStyle(fontSize: 48)),
+                        const SizedBox(height: 12),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => DeviceProfileSheet.open(context),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                vm.serverState?.alias ?? vm.aliasSettings,
+                                style: const TextStyle(fontSize: 42, fontWeight: FontWeight.w700, letterSpacing: -0.5),
+                              ),
+                            ),
+                          ),
                         ),
-                        Text(
-                          vm.serverState == null ? t.general.offline : vm.localIps.map((ip) => '#${ip.visualId}').toSet().join(' '),
-                          style: const TextStyle(fontSize: 24),
-                          textAlign: TextAlign.center,
-                        ),
+                        const SizedBox(height: 6),
+                        if (vm.serverState == null)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Theme.of(context).colorScheme.errorContainer,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              t.general.offline,
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                                color: Theme.of(context).colorScheme.onErrorContainer,
+                              ),
+                            ),
+                          )
+                        else
+                          Text(
+                            vm.localIps.map((ip) => '#${ip.visualId}').toSet().join(' '),
+                            style: TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w500,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
                       ],
                     ),
                   ),
@@ -120,6 +212,14 @@ class ReceiveTab extends StatelessWidget {
                               ),
                             ],
                           ),
+                          const SizedBox(height: 14),
+                          FilledButton.tonalIcon(
+                            onPressed: () async {
+                              await context.push(() => const WebReceivePage());
+                            },
+                            icon: const Icon(Icons.link),
+                            label: Text(t.receiveTab.receiveViaLink),
+                          ),
                         ],
                       ),
                     ),
@@ -140,7 +240,6 @@ class ReceiveTab extends StatelessWidget {
               children: [
                 _CornerButtons(
                   showAdvanced: vm.showAdvanced,
-                  showHistoryButton: vm.showHistoryButton,
                   toggleAdvanced: vm.toggleAdvanced,
                 ),
                 _InfoBox(vm),
@@ -155,12 +254,10 @@ class ReceiveTab extends StatelessWidget {
 
 class _CornerButtons extends StatelessWidget {
   final bool showAdvanced;
-  final bool showHistoryButton;
   final Future<void> Function() toggleAdvanced;
 
   const _CornerButtons({
     required this.showAdvanced,
-    required this.showHistoryButton,
     required this.toggleAdvanced,
   });
 
@@ -180,21 +277,16 @@ class _CornerButtons extends StatelessWidget {
             );
           },
         ),
-        if (!showAdvanced)
-          AnimatedOpacity(
-            opacity: showHistoryButton ? 1 : 0,
-            duration: const Duration(milliseconds: 200),
-            child: CustomIconButton(
-              onPressed: () async {
-                await context.push(() => const ReceiveHistoryPage());
-              },
-              child: const Icon(Icons.history),
-            ),
-          ),
+        CustomIconButton(
+          onPressed: () async {
+            await context.push(() => const ReceiveHistoryPage());
+          },
+          child: const Icon(Icons.history),
+        ),
         CustomIconButton(
           key: const ValueKey('info-btn'),
           onPressed: toggleAdvanced,
-          child: const Icon(Icons.info),
+          child: Icon(showAdvanced ? Icons.info : Icons.info_outline),
         ),
       ],
     );
@@ -237,7 +329,32 @@ class _InfoBox extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             if (vm.localIps.isEmpty) Text(t.general.unknown),
-                            ...vm.localIps.map((ip) => SelectableText(ip)),
+                            ...vm.localIps.map(
+                              (ip) => Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  SelectableText(ip),
+                                  const SizedBox(width: 4),
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(6),
+                                    onTap: () async {
+                                      await Clipboard.setData(ClipboardData(text: ip));
+                                      if (context.mounted) {
+                                        context.showSnackBar(t.general.copiedToClipboard);
+                                      }
+                                    },
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(2),
+                                      child: Icon(
+                                        Icons.copy_rounded,
+                                        size: 14,
+                                        color: Theme.of(context).colorScheme.primary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ],
                         ),
                       ],
@@ -254,6 +371,108 @@ class _InfoBox extends StatelessWidget {
               ),
             )
           : const SizedBox.shrink(),
+    );
+  }
+}
+
+class _OnlinePulseRing extends StatefulWidget {
+  final bool active;
+  final Color color;
+  final Widget child;
+
+  const _OnlinePulseRing({
+    required this.active,
+    required this.color,
+    required this.child,
+  });
+
+  @override
+  State<_OnlinePulseRing> createState() => _OnlinePulseRingState();
+}
+
+class _OnlinePulseRingState extends State<_OnlinePulseRing> with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2400),
+    );
+    if (widget.active) {
+      unawaited(_controller.repeat());
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _OnlinePulseRing oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active == oldWidget.active) {
+      return;
+    }
+    if (widget.active) {
+      unawaited(_controller.repeat());
+    } else {
+      _controller
+        ..stop()
+        ..reset();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.active) {
+      return Padding(
+        padding: const EdgeInsets.all(14),
+        child: widget.child,
+      );
+    }
+
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        final t1 = _controller.value;
+        final t2 = (_controller.value + 0.5) % 1.0;
+        return Padding(
+          padding: const EdgeInsets.all(14),
+          child: Stack(
+            alignment: Alignment.center,
+            clipBehavior: Clip.none,
+            children: [
+              _buildWave(t1),
+              _buildWave(t2),
+              child!,
+            ],
+          ),
+        );
+      },
+      child: widget.child,
+    );
+  }
+
+  Widget _buildWave(double progress) {
+    final scale = 1.0 + progress * 0.22;
+    final opacity = (1.0 - progress).clamp(0.0, 1.0) * 0.30;
+    return Positioned.fill(
+      child: Transform.scale(
+        scale: scale,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: widget.color.withValues(alpha: opacity),
+              width: 2,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

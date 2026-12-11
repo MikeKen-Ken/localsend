@@ -12,7 +12,6 @@ import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/persistence/color_mode.dart';
 import 'package:localsend_app/pages/about/about_page.dart';
 import 'package:localsend_app/pages/changelog_page.dart';
-import 'package:localsend_app/pages/donation/donation_page.dart';
 import 'package:localsend_app/pages/language_page.dart';
 import 'package:localsend_app/pages/settings/network_interfaces_page.dart';
 import 'package:localsend_app/pages/tabs/settings_tab_controller.dart';
@@ -201,33 +200,50 @@ class SettingsTab extends StatelessWidget {
                       if (checkPlatformWithFileSystem())
                         _SettingsEntry(
                           label: t.settingsTab.receive.destination,
-                          child: TextButton(
-                            style: TextButton.styleFrom(
-                              backgroundColor: Theme.of(context).inputDecorationTheme.fillColor,
-                              shape: RoundedRectangleBorder(borderRadius: Theme.of(context).inputDecorationTheme.borderRadius),
-                              foregroundColor: Theme.of(context).colorScheme.onSurface,
-                            ),
-                            onPressed: () async {
-                              if (vm.settings.destination != null) {
-                                await ref.notifier(settingsProvider).setDestination(null);
-                                if (defaultTargetPlatform == TargetPlatform.macOS) {
-                                  await removeExistingDestinationAccess();
-                                }
-                                return;
-                              }
-
-                              final directory = await pickDirectoryPath();
-                              if (directory != null) {
-                                if (defaultTargetPlatform == TargetPlatform.macOS) {
-                                  await persistDestinationFolderAccess(directory);
-                                }
-                                await ref.notifier(settingsProvider).setDestination(directory);
-                              }
-                            },
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 5),
-                              child: Text(vm.settings.destination ?? t.settingsTab.receive.downloads, style: Theme.of(context).textTheme.titleMedium),
-                            ),
+                          trailingWidth: vm.settings.destination != null ? 196 : 150,
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: TextButton(
+                                  style: TextButton.styleFrom(
+                                    backgroundColor: Theme.of(context).inputDecorationTheme.fillColor,
+                                    shape: RoundedRectangleBorder(borderRadius: Theme.of(context).inputDecorationTheme.borderRadius),
+                                    foregroundColor: Theme.of(context).colorScheme.onSurface,
+                                  ),
+                                  onPressed: () async {
+                                    final directory = await pickDirectoryPath();
+                                    if (directory != null) {
+                                      if (defaultTargetPlatform == TargetPlatform.macOS) {
+                                        await persistDestinationFolderAccess(directory);
+                                      }
+                                      await ref.notifier(settingsProvider).setDestination(directory);
+                                    }
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 5),
+                                    child: Text(
+                                      vm.settings.destination ?? t.settingsTab.receive.downloads,
+                                      style: Theme.of(context).textTheme.titleMedium,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              if (vm.settings.destination != null) ...[
+                                const SizedBox(width: 4),
+                                IconButton(
+                                  tooltip: t.settingsTab.receive.resetDestination,
+                                  icon: const Icon(Icons.restore_rounded, size: 20),
+                                  onPressed: () async {
+                                    await ref.notifier(settingsProvider).setDestination(null);
+                                    if (defaultTargetPlatform == TargetPlatform.macOS) {
+                                      await removeExistingDestinationAccess();
+                                    }
+                                  },
+                                ),
+                              ],
+                            ],
                           ),
                         ),
                       if (checkPlatformWithGallery())
@@ -512,23 +528,6 @@ class SettingsTab extends StatelessWidget {
                           await context.push(() => const AppUpdatePage());
                         },
                       ),
-                      _ButtonEntry(
-                        label: t.settingsTab.other.support,
-                        buttonLabel: t.settingsTab.other.donate,
-                        onTap: () async {
-                          await context.push(() => const DonationPage());
-                        },
-                      ),
-                      _ButtonEntry(
-                        label: t.settingsTab.other.privacyPolicy,
-                        buttonLabel: t.general.open,
-                        onTap: () async {
-                          await launchUrl(
-                            Uri.parse('https://localsend.org/privacy'),
-                            mode: LaunchMode.externalApplication,
-                          );
-                        },
-                      ),
                       if (checkPlatform([TargetPlatform.iOS, TargetPlatform.macOS]))
                         _ButtonEntry(
                           label: t.settingsTab.other.termsOfUse,
@@ -570,7 +569,10 @@ class SettingsTab extends StatelessWidget {
                         orElse: () => Container(),
                       ),
                   Text(
-                    '© ${DateTime.now().year} Tien Do Nam',
+                    'Based on LocalSend (Apache-2.0)',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                     textAlign: TextAlign.center,
                   ),
                   Center(
@@ -622,8 +624,13 @@ class SettingsTab extends StatelessWidget {
 class _SettingsEntry extends StatelessWidget {
   final String label;
   final Widget child;
+  final double trailingWidth;
 
-  const _SettingsEntry({required this.label, required this.child});
+  const _SettingsEntry({
+    required this.label,
+    required this.child,
+    this.trailingWidth = 150,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -636,7 +643,7 @@ class _SettingsEntry extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           SizedBox(
-            width: 150,
+            width: trailingWidth,
             child: child,
           ),
         ],

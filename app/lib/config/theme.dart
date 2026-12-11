@@ -8,7 +8,9 @@ import 'package:localsend_app/util/ui/dynamic_colors.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:yaru/yaru.dart' as yaru;
 
-final _borderRadius = BorderRadius.circular(5);
+final _borderRadius = BorderRadius.circular(12);
+final _cardBorderRadius = BorderRadius.circular(16);
+const _brandSeedColor = Color(0xFF2563EB);
 
 /// On desktop, we need to add additional padding to achieve the same visual appearance as on mobile
 double get desktopPaddingFix => checkPlatformIsDesktop() ? 8 : 0;
@@ -55,28 +57,74 @@ ThemeData getTheme(ColorMode colorMode, Brightness brightness, DynamicColors? dy
   return ThemeData(
     colorScheme: colorScheme,
     useMaterial3: true,
-    navigationBarTheme: colorScheme.brightness == Brightness.dark
-        ? NavigationBarThemeData(
-            iconTheme: WidgetStateProperty.all(const IconThemeData(color: Colors.white)),
-          )
-        : null,
+    cardTheme: CardThemeData(
+      elevation: 0,
+      color: colorScheme.brightness == Brightness.light ? colorScheme.surfaceContainerLow : colorScheme.surfaceContainer,
+      shape: RoundedRectangleBorder(
+        borderRadius: _cardBorderRadius,
+        side: BorderSide(
+          color: colorScheme.outlineVariant.withValues(alpha: colorScheme.brightness == Brightness.light ? 0.55 : 0.35),
+        ),
+      ),
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      indicatorColor: colorScheme.primaryContainer,
+      iconTheme: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) {
+          return IconThemeData(color: colorScheme.onPrimaryContainer);
+        }
+        return IconThemeData(color: colorScheme.onSurfaceVariant);
+      }),
+    ),
+    navigationRailTheme: NavigationRailThemeData(
+      indicatorColor: colorScheme.primaryContainer,
+      selectedIconTheme: IconThemeData(color: colorScheme.onPrimaryContainer),
+      unselectedIconTheme: IconThemeData(color: colorScheme.onSurfaceVariant),
+      selectedLabelTextStyle: TextStyle(
+        color: colorScheme.primary,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: colorScheme.secondaryContainer,
+      fillColor: colorScheme.secondaryContainer.withValues(alpha: colorScheme.brightness == Brightness.light ? 0.55 : 0.65),
       border: colorScheme.brightness == Brightness.light ? lightInputBorder : darkInputBorder,
-      focusedBorder: colorScheme.brightness == Brightness.light ? lightInputBorder : darkInputBorder,
+      focusedBorder: OutlineInputBorder(
+        borderSide: BorderSide(color: colorScheme.primary, width: 1.5),
+        borderRadius: _borderRadius,
+      ),
       enabledBorder: colorScheme.brightness == Brightness.light ? lightInputBorder : darkInputBorder,
-      contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 10),
+      contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 12),
     ),
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
         foregroundColor: colorScheme.brightness == Brightness.dark ? Colors.white : null,
+        shape: RoundedRectangleBorder(borderRadius: _borderRadius),
         padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8 + desktopPaddingFix),
+      ),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        shape: RoundedRectangleBorder(borderRadius: _borderRadius),
+        padding: EdgeInsets.symmetric(horizontal: 18, vertical: 10 + desktopPaddingFix),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        shape: RoundedRectangleBorder(borderRadius: _borderRadius),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
+        shape: RoundedRectangleBorder(borderRadius: _borderRadius),
         padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8 + desktopPaddingFix),
+      ),
+    ),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: SegmentedButton.styleFrom(
+        shape: RoundedRectangleBorder(borderRadius: _borderRadius),
+        selectedBackgroundColor: colorScheme.primaryContainer,
+        selectedForegroundColor: colorScheme.onPrimaryContainer,
       ),
     ),
     fontFamily: fontFamily,
@@ -143,7 +191,7 @@ extension InputDecorationThemeExt on InputDecorationThemeData {
 
 ColorScheme _determineColorScheme(ColorMode mode, Brightness brightness, DynamicColors? dynamicColors) {
   final defaultColorScheme = ColorScheme.fromSeed(
-    seedColor: Colors.teal,
+    seedColor: _brandSeedColor,
     brightness: brightness,
   );
 
