@@ -1,3 +1,10 @@
+## 1.18.1
+
+- feat: add 6-digit short-code browser entry (http://<ip>:<port> and /<code>) for Web Receive and Quick QR Share
+- feat: add in-app "Connect with Code" dialog and native Web Receive upload page for devices without cameras
+- feat(security): add per-IP progressive rate limiting (30s cooldown after 3 failures, per-IP block after 5), global anomaly alert, and non-disruptive short-code rotation
+- feat(ui): polish Web Receive responsive layout and unify button heights in theme
+
 ## 1.18.0
 
 - feat: rebrand app to PulseDrop with a new cross-platform gradient icon set
