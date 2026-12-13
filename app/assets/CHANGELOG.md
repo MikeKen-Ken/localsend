@@ -1,3 +1,11 @@
+## 1.18.2
+
+- perf(transfer): increase upload isolate pool to 4 with pipelined workers, 1 MiB chunked file streaming, and 1 MiB coalesced file writes
+- perf(ui): switch progress aggregation to O(1) incremental byte tracking, throttle taskbar/isolate progress updates, and debounce receive history persistence
+- fix(integrity): enforce strict `expectedSize` & `Content-Length` checks, eliminate concurrent filename TOCTOU races, add safe cross-volume fallback move (`moveFileSafe`), and roll back progress on failures
+- fix(webrtc): align file response frames on overflow/truncation, cap SDP/control frame sizes, and add SCTP high-water backpressure
+- fix(discovery): make `MulticastService.restartListener` idempotent and reuse sockets across 3-wave UDP announcements
+
 ## 1.18.1
 
 - feat: add 6-digit short-code browser entry (http://<ip>:<port> and /<code>) for Web Receive and Quick QR Share
