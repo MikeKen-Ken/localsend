@@ -383,6 +383,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
+      - name: Ensure unzip is available for flutter-action
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null 2>&1; then
+            choco install unzip -y --no-progress
+            echo "C:\ProgramData\chocolatey\bin" >> "$GITHUB_PATH"
+          fi
+
       - uses: subosito/flutter-action@v2
         with:
           # 3.38.2+ supports VS 2026 on windows-latest; pin 3.38.10 to match CI.
