@@ -153,12 +153,12 @@ int lanIpPreferenceScore(String ip) {
 
   final parts = ip.split('.');
   if (parts.length != 4) {
-    return 0;
+    return 1;
   }
 
   final octets = parts.map(int.tryParse).toList();
   if (octets.any((o) => o == null || o! < 0 || o > 255)) {
-    return 0;
+    return 1;
   }
 
   final a = octets[0]!;

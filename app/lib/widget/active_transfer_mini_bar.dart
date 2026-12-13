@@ -94,9 +94,9 @@ class _ActiveTransferMiniBarState extends State<ActiveTransferMiniBar> {
         ? receiveSession?.files.values.where((f) => f.status != FileStatus.skipped).map((f) => f.file).toList() ?? []
         : sendSession?.files.values.where((f) => f.status != FileStatus.skipped).map((f) => f.file).toList() ?? [];
     final progressNotifier = ref.watch(progressProvider);
-    final currBytes = files.fold<int>(
-      0,
-      (prev, curr) => prev + ((progressNotifier.getProgress(sessionId: target.sessionId, fileId: curr.id) * curr.size).round()),
+    final currBytes = progressNotifier.getTotalTransferredBytes(
+      sessionId: target.sessionId,
+      files: files,
     );
     final totalBytes = files.fold<int>(0, (prev, curr) => prev + curr.size);
     final progress = totalBytes == 0 ? 0.0 : (currBytes / totalBytes).clamp(0.0, 1.0);

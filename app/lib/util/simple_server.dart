@@ -1,9 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:collection/collection.dart';
 import 'package:flutter/services.dart';
 import 'package:localsend_app/util/user_agent_analyzer.dart';
+import 'package:logging/logging.dart';
+
+final _serverLogger = Logger('SimpleServer');
 
 /// A very light layer on top of the HttpServer class.
 class SimpleServer {
@@ -27,7 +31,15 @@ class SimpleServer {
           (method == HttpMethod.get ? routes._fallbackGet : null);
 
       if (handler != null) {
-        handler.call(request);
+        try {
+          await handler.call(request);
+        } catch (e, st) {
+          _serverLogger.severe('Unhandled exception in route ${request.method} ${request.uri.path}', e, st);
+          try {
+            request.response.statusCode = HttpStatus.internalServerError;
+            await request.response.close();
+          } catch (_) {}
+        }
       } else {
         request.response.statusCode = HttpStatus.notFound;
         request.response.write('Not found');
@@ -42,7 +54,7 @@ class SimpleServer {
   }
 }
 
-typedef HttpRequestHandler = void Function(HttpRequest request);
+typedef HttpRequestHandler = FutureOr<void> Function(HttpRequest request);
 
 enum HttpMethod {
   get('GET'),

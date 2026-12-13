@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:gal/gal.dart';
@@ -17,20 +18,105 @@ final _logger = Logger('FileSaver');
 
 final _saf = SafStream();
 
+const int _maxWriteBufferBytes = 1024 * 1024; // 1 MiB write coalescing buffer
+const int _atomicSmallFileThreshold = 256 * 1024; // <= 256 KiB written in a single C++ IO thread shot
+
+/// In-flight destination paths reserved synchronously across concurrent transfers
+/// to eliminate TOCTOU race overwrites when multiple uploads share a file name.
+final Set<String> _reservedDestinationPaths = <String>{};
+
+String _normalizeReservationKey(String path) {
+  final normalized = p.normalize(path);
+  if (Platform.isWindows || Platform.isMacOS) {
+    return normalized.toLowerCase();
+  }
+  return normalized;
+}
+
+void _releaseReservedPath(String path) {
+  if (path.startsWith('content://')) {
+    return;
+  }
+  _reservedDestinationPaths.remove(_normalizeReservationKey(path));
+}
+
+/// Moves [sourcePath] to [targetPath], falling back to streaming copy + delete
+/// when [File.rename] fails across different volumes/filesystems (EXDEV / ERROR_NOT_SAME_DEVICE).
+Future<void> moveFileSafe(
+  String sourcePath,
+  String targetPath, {
+  Future<File> Function(File source, String target)? renameOverride,
+}) async {
+  final sourceFile = File(sourcePath);
+  try {
+    if (renameOverride != null) {
+      await renameOverride(sourceFile, targetPath);
+    } else {
+      await sourceFile.rename(targetPath);
+    }
+    return;
+  } on FileSystemException catch (e) {
+    _logger.info('Direct rename failed ($e); falling back to cross-volume stream copy -> $targetPath');
+  }
+
+  final expectedLength = await sourceFile.length();
+  final inRaf = await sourceFile.open(mode: FileMode.read);
+  // Stage into a sibling temporary file first so an interrupted cross-volume copy never clobbers an existing targetPath
+  final stagingPath = '$targetPath.part.${DateTime.now().microsecondsSinceEpoch}';
+  final stagingFile = File(stagingPath);
+  RandomAccessFile? outRaf;
+  var copied = 0;
+  try {
+    outRaf = await stagingFile.open(mode: FileMode.write);
+    final buf = Uint8List(min(_maxWriteBufferBytes, max(64 * 1024, expectedLength)));
+    while (true) {
+      final read = await inRaf.readInto(buf);
+      if (read <= 0) {
+        break;
+      }
+      await outRaf.writeFrom(buf, 0, read);
+      copied += read;
+    }
+    await outRaf.close();
+    outRaf = null;
+    await inRaf.close();
+
+    if (copied != expectedLength) {
+      throw FileSystemException(
+        'Cross-volume copy size mismatch ($copied != $expectedLength)',
+        stagingPath,
+      );
+    }
+    await stagingFile.rename(targetPath);
+    await sourceFile.delete();
+  } catch (_) {
+    try {
+      await outRaf?.close();
+    } catch (_) {}
+    try {
+      await inRaf.close();
+    } catch (_) {}
+    try {
+      if (await stagingFile.exists()) {
+        await stagingFile.delete();
+      }
+    } catch (_) {}
+    rethrow;
+  }
+}
+
 /// Saves file from [stream] to [destinationDirectory] with [fileName].
+///
+/// When [expectedSize] is provided, strictly enforces exact byte-count integrity:
+/// - Aborts immediately if incoming bytes exceed [expectedSize] (prevents disk exhaustion);
+/// - Treats premature EOF (`savedBytes != expectedSize`) as a failed transfer and removes partial data.
 ///
 /// When [saveToGallery] is true:
 /// - Saves to cache directory first, then transfers to OS gallery (Photos/Videos)
 /// - If format is unsupported (see https://github.com/natsuk4ze/gal/wiki/Formats),
-///   moves the cached file to [destinationDirectory] as fallback
+///   moves the cached file to [destinationDirectory] safely (including across volumes)
 ///
 /// [onProgress] is called every 100ms with the number of bytes saved.
-///
-/// Returns (savedToGallery, filePath):
-/// - savedToGallery: true if saved to gallery, false if saved to directory
-/// - filePath: absolute path to file (null when saved to gallery)
-///
-/// Throws [GalException] for permission or I/O errors (file will be deleted on error)
 Future<(bool, String?)> saveFile({
   required String destinationDirectory,
   required String fileName,
@@ -39,45 +125,75 @@ Future<(bool, String?)> saveFile({
   required Stream<Uint8List> stream,
   required void Function(int) onProgress,
   required Set<String> createdDirectories,
+  int? expectedSize,
   int? androidSdkInt,
   DateTime? lastModified,
   DateTime? lastAccessed,
 }) async {
   final parentDirectory = saveToGallery ? await getCacheDirectory() : destinationDirectory;
 
-  final (destinationPath, documentUri, finalName) = await digestFilePathAndPrepareDirectory(
+  final (destinationPath, documentUri, finalName) = await _digestFilePathAndPrepareDirectory(
     parentDirectory: parentDirectory,
     fileName: fileName,
     createdDirectories: createdDirectories,
+    reservePath: true,
   );
 
-  // When saveToGallery is enabled, cache directory is used so SAF is not needed
-  if (!saveToGallery && androidSdkInt != null) {
-    SafWriteStreamInfo? safInfo;
+  try {
+    // When saveToGallery is enabled, cache directory is used so SAF is not needed
+    if (!saveToGallery && androidSdkInt != null) {
+      SafWriteStreamInfo? safInfo;
 
-    if (documentUri != null || destinationPath.startsWith('content://')) {
-      _logger.info('Using SAF to save file to ${documentUri ?? destinationPath} as $finalName');
-      safInfo = await _saf.startWriteStream(
-        documentUri ?? destinationPath,
-        finalName,
-        lookupMimeType(finalName) ?? (isImage ? 'image/*' : '*/*'),
-      );
-    } else {
-      final sdCardPath = getSdCardPath(destinationPath);
-      if (sdCardPath != null) {
-        final uriString = ContentUriHelper.encodeTreeUri(sdCardPath.path.parentPath());
-        _logger.info('Using SAF to save file to $uriString');
+      if (documentUri != null || destinationPath.startsWith('content://')) {
+        _logger.info('Using SAF to save file to ${documentUri ?? destinationPath} as $finalName');
         safInfo = await _saf.startWriteStream(
-          'content://com.android.externalstorage.documents/tree/${sdCardPath.sdCardId}:$uriString',
+          documentUri ?? destinationPath,
           finalName,
           lookupMimeType(finalName) ?? (isImage ? 'image/*' : '*/*'),
+        );
+      } else {
+        final sdCardPath = getSdCardPath(destinationPath);
+        if (sdCardPath != null) {
+          final uriString = ContentUriHelper.encodeTreeUri(sdCardPath.path.parentPath());
+          _logger.info('Using SAF to save file to $uriString');
+          safInfo = await _saf.startWriteStream(
+            'content://com.android.externalstorage.documents/tree/${sdCardPath.sdCardId}:$uriString',
+            finalName,
+            lookupMimeType(finalName) ?? (isImage ? 'image/*' : '*/*'),
+          );
+        }
+      }
+
+      if (safInfo != null) {
+        final sessionID = safInfo.session;
+        return await _saveFile(
+          destinationPath: destinationPath,
+          saveToGallery: saveToGallery,
+          destinationDirectory: destinationDirectory,
+          fileName: fileName,
+          createdDirectories: createdDirectories,
+          isImage: isImage,
+          stream: stream,
+          expectedSize: expectedSize,
+          onProgress: onProgress,
+          writeAsync: (data, offset, length) async {
+            final slice = (offset == 0 && length == data.length) ? data : Uint8List.sublistView(data, offset, offset + length);
+            await _saf.writeChunk(sessionID, slice);
+          },
+          close: () async {
+            await _saf.endWriteStream(sessionID);
+          },
         );
       }
     }
 
-    if (safInfo != null) {
-      final sessionID = safInfo.session;
-      return await _saveFile(
+    final file = File(destinationPath);
+
+    // Fast path for small files (<= 256 KiB): buffer in memory while draining socket without blocking,
+    // then commit open + write + close in a single atomic C++ IO thread task (3x fewer thread hops).
+    if (expectedSize != null && expectedSize >= 0 && expectedSize <= _atomicSmallFileThreshold) {
+      return await _saveSmallFileAtomically(
+        file: file,
         destinationPath: destinationPath,
         saveToGallery: saveToGallery,
         destinationDirectory: destinationDirectory,
@@ -85,47 +201,153 @@ Future<(bool, String?)> saveFile({
         createdDirectories: createdDirectories,
         isImage: isImage,
         stream: stream,
+        expectedSize: expectedSize,
         onProgress: onProgress,
-        write: null,
-        writeAsync: (data) async {
-          await _saf.writeChunk(sessionID, data);
-        },
-        flush: null,
-        close: () async {
-          await _saf.endWriteStream(sessionID);
-        },
+        lastModified: lastModified,
+        lastAccessed: lastAccessed,
       );
     }
-  }
 
-  final file = File(destinationPath);
-  final sink = file.openWrite();
-  return await _saveFile(
-    destinationPath: destinationPath,
-    saveToGallery: saveToGallery,
-    destinationDirectory: destinationDirectory,
-    fileName: fileName,
-    createdDirectories: createdDirectories,
-    isImage: isImage,
-    stream: stream,
-    onProgress: onProgress,
-    write: sink.add,
-    writeAsync: null,
-    flush: sink.flush,
-    close: () async {
-      await sink.close();
-      if (lastModified != null) {
-        try {
-          await file.setLastModified(lastModified);
-        } catch (_) {}
+    final raf = await file.open(mode: FileMode.write);
+    var rafClosed = false;
+    return await _saveFile(
+      destinationPath: destinationPath,
+      saveToGallery: saveToGallery,
+      destinationDirectory: destinationDirectory,
+      fileName: fileName,
+      createdDirectories: createdDirectories,
+      isImage: isImage,
+      stream: stream,
+      expectedSize: expectedSize,
+      onProgress: onProgress,
+      writeAsync: (data, offset, length) async {
+        await raf.writeFrom(data, offset, offset + length);
+      },
+      close: () async {
+        if (!rafClosed) {
+          rafClosed = true;
+          await raf.close();
+        }
+        if (lastModified != null) {
+          try {
+            await file.setLastModified(lastModified);
+          } catch (_) {}
+        }
+        if (lastAccessed != null) {
+          try {
+            await file.setLastAccessed(lastAccessed);
+          } catch (_) {}
+        }
+      },
+    );
+  } finally {
+    _releaseReservedPath(destinationPath);
+  }
+}
+
+Future<(bool, String?)> _saveSmallFileAtomically({
+  required File file,
+  required String destinationPath,
+  required bool saveToGallery,
+  required String destinationDirectory,
+  required String fileName,
+  required Set<String> createdDirectories,
+  required bool isImage,
+  required Stream<Uint8List> stream,
+  required int expectedSize,
+  required void Function(int) onProgress,
+  required DateTime? lastModified,
+  required DateTime? lastAccessed,
+}) async {
+  try {
+    Uint8List? singleChunk;
+    Uint8List? assembled;
+    var savedBytes = 0;
+
+    await for (final event in stream) {
+      if (event.isEmpty) {
+        continue;
       }
-      if (lastAccessed != null) {
-        try {
-          await file.setLastAccessed(lastAccessed);
-        } catch (_) {}
+      final nextBytes = savedBytes + event.length;
+      if (nextBytes > expectedSize) {
+        throw FileSystemException(
+          'Received more bytes ($nextBytes) than expected ($expectedSize)',
+          destinationPath,
+        );
       }
-    },
-  );
+
+      if (savedBytes == 0 && nextBytes == expectedSize) {
+        singleChunk = event;
+      } else {
+        if (assembled == null) {
+          assembled = Uint8List(expectedSize);
+          if (singleChunk != null) {
+            assembled.setRange(0, savedBytes, singleChunk);
+            singleChunk = null;
+          }
+        }
+        assembled.setRange(savedBytes, nextBytes, event);
+      }
+      savedBytes = nextBytes;
+    }
+
+    if (savedBytes != expectedSize) {
+      throw FileSystemException(
+        'Incomplete file transfer: received $savedBytes of $expectedSize bytes',
+        destinationPath,
+      );
+    }
+
+    final payload = singleChunk ?? assembled ?? Uint8List(0);
+    await file.writeAsBytes(payload, flush: false);
+
+    if (lastModified != null) {
+      try {
+        await file.setLastModified(lastModified);
+      } catch (_) {}
+    }
+    if (lastAccessed != null) {
+      try {
+        await file.setLastAccessed(lastAccessed);
+      } catch (_) {}
+    }
+
+    if (saveToGallery) {
+      try {
+        isImage ? await Gal.putImage(destinationPath) : await Gal.putVideo(destinationPath);
+        await file.delete();
+        onProgress(savedBytes);
+        return (true, null);
+      } on GalException catch (e) {
+        if (e.type == GalExceptionType.notSupportedFormat) {
+          final (fallbackPath, _, _) = await _digestFilePathAndPrepareDirectory(
+            parentDirectory: destinationDirectory,
+            fileName: fileName,
+            createdDirectories: createdDirectories,
+            reservePath: true,
+          );
+          try {
+            await moveFileSafe(destinationPath, fallbackPath);
+            onProgress(savedBytes);
+            return (false, fallbackPath);
+          } finally {
+            _releaseReservedPath(fallbackPath);
+          }
+        }
+        rethrow;
+      }
+    }
+
+    onProgress(savedBytes);
+    return (false, destinationPath);
+  } catch (_) {
+    try {
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (_) {}
+    rethrow;
+  }
 }
 
 Future<(bool, String?)> _saveFile({
@@ -136,37 +358,76 @@ Future<(bool, String?)> _saveFile({
   required Set<String> createdDirectories,
   required bool isImage,
   required Stream<Uint8List> stream,
+  required int? expectedSize,
   required void Function(int) onProgress,
-  required void Function(Uint8List data)? write,
-  required Future<void> Function(Uint8List data)? writeAsync,
-  required Future<void> Function()? flush,
+  required Future<void> Function(Uint8List data, int offset, int length) writeAsync,
   required Future<void> Function() close,
 }) async {
   try {
     int savedBytes = 0;
-    int lastFlushedBytes = 0;
     final stopwatch = Stopwatch()..start();
+
+    // Allocate coalescing buffer lazily and size-proportionally (0 allocation for single-chunk small files)
+    final int bufferCap = expectedSize != null
+        ? (expectedSize <= 0 ? 0 : min(_maxWriteBufferBytes, expectedSize))
+        : _maxWriteBufferBytes;
+    Uint8List? writeBuffer;
+    int bufferedOffset = 0;
+
     await for (final event in stream) {
-      if (writeAsync != null) {
-        await writeAsync(event);
-      } else {
-        write!(event);
+      if (event.isEmpty) {
+        continue;
       }
 
-      savedBytes += event.length;
+      final nextSavedBytes = savedBytes + event.length;
+      if (expectedSize != null && nextSavedBytes > expectedSize) {
+        throw FileSystemException(
+          'Received more bytes ($nextSavedBytes) than expected ($expectedSize)',
+          destinationPath,
+        );
+      }
+
+      if (bufferedOffset == 0 && (event.length >= bufferCap || event.length == expectedSize)) {
+        // Fast zero-copy direct write when chunk already fills buffer or is the entire small file
+        await writeAsync(event, 0, event.length);
+      } else {
+        writeBuffer ??= Uint8List(bufferCap);
+        var srcOffset = 0;
+        var remaining = event.length;
+        while (remaining > 0) {
+          final space = bufferCap - bufferedOffset;
+          final toCopy = remaining < space ? remaining : space;
+          writeBuffer.setRange(bufferedOffset, bufferedOffset + toCopy, event, srcOffset);
+          bufferedOffset += toCopy;
+          srcOffset += toCopy;
+          remaining -= toCopy;
+
+          if (bufferedOffset == bufferCap) {
+            await writeAsync(writeBuffer, 0, bufferedOffset);
+            bufferedOffset = 0;
+          }
+        }
+      }
+
+      savedBytes = nextSavedBytes;
       if (stopwatch.elapsedMilliseconds >= 100) {
         stopwatch.reset();
         onProgress(savedBytes);
       }
-
-      const tenMB = 10 * 1024 * 1024;
-      if (flush != null && savedBytes >= lastFlushedBytes + tenMB) {
-        await flush();
-        lastFlushedBytes = savedBytes;
-      }
     }
 
-    await flush?.call();
+    if (expectedSize != null && savedBytes != expectedSize) {
+      throw FileSystemException(
+        'Incomplete file transfer: received $savedBytes of $expectedSize bytes',
+        destinationPath,
+      );
+    }
+
+    if (writeBuffer != null && bufferedOffset > 0) {
+      await writeAsync(writeBuffer, 0, bufferedOffset);
+      bufferedOffset = 0;
+    }
+
     await close();
 
     if (saveToGallery) {
@@ -179,16 +440,21 @@ Future<(bool, String?)> _saveFile({
         if (e.type == GalExceptionType.notSupportedFormat) {
           _logger.info('File format not supported by gallery, moving to destination directory');
 
-          final (fallbackPath, _, _) = await digestFilePathAndPrepareDirectory(
+          final (fallbackPath, _, _) = await _digestFilePathAndPrepareDirectory(
             parentDirectory: destinationDirectory,
             fileName: fileName,
             createdDirectories: createdDirectories,
+            reservePath: true,
           );
 
-          _logger.info('Moving file from $destinationPath to $fallbackPath');
-          await File(destinationPath).rename(fallbackPath);
-          onProgress(savedBytes);
-          return (false, fallbackPath);
+          try {
+            _logger.info('Moving file from $destinationPath to $fallbackPath');
+            await moveFileSafe(destinationPath, fallbackPath);
+            onProgress(savedBytes);
+            return (false, fallbackPath);
+          } finally {
+            _releaseReservedPath(fallbackPath);
+          }
         }
         rethrow;
       }
@@ -199,26 +465,49 @@ Future<(bool, String?)> _saveFile({
   } catch (_) {
     try {
       await close();
-      await File(destinationPath).delete();
+      if (!destinationPath.startsWith('content://')) {
+        final partial = File(destinationPath);
+        if (await partial.exists()) {
+          await partial.delete();
+        }
+      }
     } catch (e) {
-      _logger.warning('Could not delete file', e);
+      _logger.warning('Could not delete partial file', e);
     }
     rethrow;
   }
 }
 
-/// If there is a file with the same name, then it appends a number to its file name
+/// If there is a file with the same name, then it appends a number to its file name.
 Future<(String, String?, String)> digestFilePathAndPrepareDirectory({
   required String parentDirectory,
   required String fileName,
   required Set<String> createdDirectories,
+}) {
+  return _digestFilePathAndPrepareDirectory(
+    parentDirectory: parentDirectory,
+    fileName: fileName,
+    createdDirectories: createdDirectories,
+    reservePath: false,
+  );
+}
+
+Future<(String, String?, String)> _digestFilePathAndPrepareDirectory({
+  required String parentDirectory,
+  required String fileName,
+  required Set<String> createdDirectories,
+  required bool reservePath,
 }) async {
   fileName = fileName.normalizeRelativePath();
   if (parentDirectory.startsWith('content://')) {
     final String documentUri;
     if (fileName.contains('/')) {
       try {
-        await android_channel.createMissingDirectoriesAndroid(parentUri: parentDirectory, fileName: fileName, createdDirectories: createdDirectories);
+        await android_channel.createMissingDirectoriesAndroid(
+          parentUri: parentDirectory,
+          fileName: fileName,
+          createdDirectories: createdDirectories,
+        );
       } catch (e) {
         _logger.warning('Could not create missing directories', e);
       }
@@ -240,23 +529,42 @@ Future<(String, String?, String)> digestFilePathAndPrepareDirectory({
 
   if (fileNameParts.length > 1) {
     // Check path traversal
-    if (!p.isWithin(parentDirectory, dir)) {
+    if (!p.isWithin(parentDirectory, dir) && p.normalize(parentDirectory) != p.normalize(dir)) {
       throw 'Path traversal detected';
     }
 
-    try {
-      Directory(dir).createSync(recursive: true);
-    } catch (e) {
-      _logger.warning('Could not create directory', e);
+    final normalizedDir = _normalizeReservationKey(dir);
+    if (!createdDirectories.contains(normalizedDir)) {
+      try {
+        await Directory(dir).create(recursive: true);
+        createdDirectories.add(normalizedDir);
+      } catch (e) {
+        _logger.warning('Could not create directory', e);
+      }
     }
   }
 
   String destinationPath;
   int counter = 1;
-  do {
+  while (true) {
     destinationPath = counter == 1 ? p.join(dir, actualFileName) : p.join(dir, actualFileName.withCount(counter));
     counter++;
-  } while (await File(destinationPath).exists());
+    final key = _normalizeReservationKey(destinationPath);
+    if (_reservedDestinationPaths.contains(key)) {
+      continue;
+    }
+    if (await File(destinationPath).exists()) {
+      continue;
+    }
+    // Synchronous re-check right after the await boundary eliminates TOCTOU collisions
+    if (_reservedDestinationPaths.contains(key)) {
+      continue;
+    }
+    if (reservePath) {
+      _reservedDestinationPaths.add(key);
+    }
+    break;
+  }
   return (destinationPath, null, p.basename(destinationPath));
 }
 

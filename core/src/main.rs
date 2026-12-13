@@ -172,6 +172,7 @@ async fn client_test() -> Result<()> {
         version: "2.3".to_string(),
         device_model: Some("test".to_string()),
         device_type: Some(DeviceType::Headless),
+        avatar_url: None,
         token: "test".to_string(),
         port: 53317,
         protocol: ProtocolType::Https,

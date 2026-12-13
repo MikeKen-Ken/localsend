@@ -586,6 +586,10 @@ class WebReceiveController {
       return await request.respondJson(403, message: 'Invalid file token.');
     }
 
+    if (receivingFile.size >= 0 && request.contentLength >= 0 && request.contentLength != receivingFile.size) {
+      return await request.respondJson(400, message: 'Content-Length mismatch.');
+    }
+
     _updateSessionFile(
       sessionId,
       fileId,
@@ -611,6 +615,7 @@ class WebReceiveController {
         saveToGallery: shouldSaveToGallery,
         isImage: receivingFile.fileType == FileType.image,
         stream: guardedStream,
+        expectedSize: receivingFile.size >= 0 ? receivingFile.size : null,
         onProgress: (savedBytes) {
           _updateSessionFile(
             sessionId,
@@ -634,22 +639,25 @@ class WebReceiveController {
         ),
       );
 
-      await server.ref
-          .redux(receiveHistoryProvider)
-          .dispatchAsync(
-            AddHistoryEntryAction(
-              entryId: fileId,
-              fileName: receivingFile.fileName,
-              fileType: receivingFile.fileType,
-              path: filePath,
-              savedToGallery: savedToGallery,
-              isMessage: false,
-              fileSize: receivingFile.size,
-              senderAlias: session.deviceInfo,
-              senderDeviceType: DeviceType.web,
-              timestamp: DateTime.now().toUtc(),
+      unawaited(
+        server.ref
+            .redux(receiveHistoryProvider)
+            .dispatchAsync(
+              AddHistoryEntryAction(
+                entryId: fileId,
+                fileName: receivingFile.fileName,
+                fileType: receivingFile.fileType,
+                path: filePath,
+                savedToGallery: savedToGallery,
+                isMessage: false,
+                fileSize: receivingFile.size,
+                senderAlias: session.deviceInfo,
+                senderDeviceType: DeviceType.web,
+                timestamp: DateTime.now().toUtc(),
+                persistImmediately: false,
+              ),
             ),
-          );
+      );
 
       _finalizeSessionStatusIfDone(sessionId);
       return await request.respondJson(200, body: {'status': 'ok'});
@@ -951,6 +959,7 @@ class WebReceiveController {
     }
 
     if (session.files.values.map((e) => e.status).isFinishedOrError) {
+      unawaited(server.ref.redux(receiveHistoryProvider).dispatchAsync(FlushReceiveHistoryAction()));
       final hasError = session.files.values.any((f) => f.status == FileStatus.failed);
       _updateSession(
         sessionId,

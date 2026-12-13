@@ -396,35 +396,48 @@ class SendController {
       final isInlineContent = file.bytes != null; // text message, clipboard content
       if (isInlineContent) {
         request.response.headers.set('content-length', '${file.bytes!.length}');
-
-        final byteStream = Stream.fromIterable([file.bytes!]);
-        final (streamController, subscription) = byteStream.digested();
-
-        await request.response.addStream(streamController.stream).then((_) async {
-          // ignore: discarded_futures
-          request.response.close();
-          // ignore: discarded_futures
-          subscription.cancel();
-          await _recordSendHistory(file: file, session: session);
-        });
+        request.response.add(file.bytes!);
+        await request.response.close();
+        unawaited(_recordSendHistory(file: file, session: session));
       } else {
         final path = file.path!;
         final isContentUri = path.startsWith('content://');
 
         // Read file size at download time, since the file could have changed since it was selected (#2359, #2043)
-        final fileSize = isContentUri ? await UriContent().getContentLength(Uri.parse(path)) : File(path).lengthSync();
+        final fileSize = isContentUri ? await UriContent().getContentLength(Uri.parse(path)) : await File(path).length();
         request.response.headers.set('content-length', '$fileSize');
 
-        final fileStream = isContentUri ? UriContent().getContentStream(Uri.parse(path)) : File(path).openRead();
-        final (streamController, subscription) = fileStream.digested();
-
-        await request.response.addStream(streamController.stream).then((_) async {
-          request.response.close(); // ignore: discarded_futures
-          subscription.cancel(); // ignore: discarded_futures
-          await _recordSendHistory(file: file, session: session);
-        });
+        if (isContentUri) {
+          final (streamController, subscription) = UriContent().getContentStream(Uri.parse(path)).digested();
+          try {
+            await request.response.addStream(streamController.stream);
+          } finally {
+            await request.response.close();
+            await subscription.cancel();
+          }
+        } else {
+          await request.response.addStream(_openLargeChunkFileStream(path));
+          await request.response.close();
+        }
+        unawaited(_recordSendHistory(file: file, session: session));
       }
     });
+  }
+
+  Stream<List<int>> _openLargeChunkFileStream(String path) async* {
+    const chunkSize = 1024 * 1024; // 1 MiB
+    final raf = await File(path).open(mode: FileMode.read);
+    try {
+      while (true) {
+        final chunk = await raf.read(chunkSize);
+        if (chunk.isEmpty) {
+          break;
+        }
+        yield chunk;
+      }
+    } finally {
+      await raf.close();
+    }
   }
 
   Future<void> initializeWebSend({
@@ -452,8 +465,8 @@ class SendController {
                   size: file.size,
                   fileType: file.fileType,
                   hash: null,
-                  preview: files.first.fileType == FileType.text && files.first.bytes != null
-                      ? utf8.decode(files.first.bytes!) // send simple message by embedding it into the preview
+                  preview: files.length == 1 && file.fileType == FileType.text && file.bytes != null
+                      ? utf8.decode(file.bytes!) // send simple message by embedding it into the preview
                       : null,
                   metadata: file.lastModified != null || file.lastAccessed != null
                       ? FileMetadata(

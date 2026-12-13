@@ -511,22 +511,45 @@ class ReceiveController {
       return await request.respondJson(403, message: 'Invalid token');
     }
 
-    // begin of actual file transfer
-    server.setState(
-      (oldState) => oldState?.copyWith(
-        session: receiveState.copyWith(
-          files: {...receiveState.files}
-            ..update(
-              fileId,
-              (_) => receivingFile.copyWith(
-                status: FileStatus.sending,
-              ),
+    final expectedSize = receivingFile.file.size;
+    if (expectedSize >= 0 && request.contentLength >= 0 && request.contentLength != expectedSize) {
+      _logger.warning('Content-Length mismatch for $fileId: header=${request.contentLength}, declared=$expectedSize');
+      return await request.respondJson(400, message: 'Content-Length mismatch');
+    }
+
+    // begin of actual file transfer (must derive from latest oldState.session to prevent lost updates across concurrent uploads!)
+    // For tiny files (<= 256 KiB) in large multi-file batches, skip the sub-millisecond intermediate FileStatus.sending full-map clone
+    // if startTime is already recorded, cutting O(N^2) session map allocations in half.
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final isLargeBatchTinyFile = receiveState.files.length > 16 && expectedSize >= 0 && expectedSize <= 256 * 1024;
+    if (!isLargeBatchTinyFile || server.getState().session?.startTime == null || server.getState().session?.status != SessionStatus.sending) {
+      server.setState(
+        (oldState) {
+          final currentSession = oldState?.session;
+          if (currentSession == null) {
+            return oldState;
+          }
+          if (isLargeBatchTinyFile && currentSession.startTime != null && currentSession.status == SessionStatus.sending) {
+            return oldState;
+          }
+          final currentEntry = currentSession.files[fileId] ?? receivingFile;
+          return oldState!.copyWith(
+            session: currentSession.copyWith(
+              files: {...currentSession.files}
+                ..update(
+                  fileId,
+                  (_) => currentEntry.copyWith(
+                    status: FileStatus.sending,
+                    errorMessage: null,
+                  ),
+                ),
+              startTime: currentSession.startTime ?? nowMs,
+              status: SessionStatus.sending, // in case it was finishedWithErrors and user retries a failed file
             ),
-          startTime: receiveState.startTime ?? DateTime.now().millisecondsSinceEpoch,
-          status: SessionStatus.sending, // in case it was finishedWithErrors and user retries a failed file
-        ),
-      ),
-    );
+          );
+        },
+      );
+    }
     final fileType = receivingFile.file.fileType;
     final shouldSaveToGallery = receiveState.saveToGallery && (fileType == FileType.image || fileType == FileType.video);
 
@@ -541,14 +564,16 @@ class ReceiveController {
         saveToGallery: shouldSaveToGallery,
         isImage: fileType == FileType.image,
         stream: request,
+        expectedSize: expectedSize >= 0 ? expectedSize : null,
         onProgress: (savedBytes) {
-          if (receivingFile.file.size != 0) {
+          if (expectedSize > 0) {
             server.ref
                 .notifier(progressProvider)
                 .setProgress(
                   sessionId: receiveState.sessionId,
                   fileId: fileId,
-                  progress: savedBytes / receivingFile.file.size,
+                  progress: savedBytes / expectedSize,
+                  fileSize: expectedSize,
                 );
           }
         },
@@ -572,25 +597,28 @@ class ReceiveController {
         ),
       );
 
-      // Track it in history
-      await server.ref
-          .redux(receiveHistoryProvider)
-          .dispatchAsync(
-            AddHistoryEntryAction(
-              entryId: fileId,
-              fileName: receivingFile.desiredName!,
-              fileType: receivingFile.file.fileType,
-              path: filePath,
-              savedToGallery: savedToGallery,
-              isMessage: false,
-              fileSize: receivingFile.file.size,
-              senderAlias: receiveState.senderAlias,
-              senderFingerprint: receiveState.sender.fingerprint,
-              senderAvatarUrl: receiveState.sender.avatarUrl,
-              senderDeviceType: receiveState.sender.deviceType,
-              timestamp: DateTime.now().toUtc(),
+      // Track in history: update in-memory state immediately and coalesce disk writes off the HTTP critical path
+      unawaited(
+        server.ref
+            .redux(receiveHistoryProvider)
+            .dispatchAsync(
+              AddHistoryEntryAction(
+                entryId: fileId,
+                fileName: receivingFile.desiredName!,
+                fileType: receivingFile.file.fileType,
+                path: filePath,
+                savedToGallery: savedToGallery,
+                isMessage: false,
+                fileSize: receivingFile.file.size,
+                senderAlias: receiveState.senderAlias,
+                senderFingerprint: receiveState.sender.fingerprint,
+                senderAvatarUrl: receiveState.sender.avatarUrl,
+                senderDeviceType: receiveState.sender.deviceType,
+                timestamp: DateTime.now().toUtc(),
+                persistImmediately: false,
+              ),
             ),
-          );
+      );
 
       _logger.info('Saved ${receivingFile.file.fileName}.');
     } catch (e, st) {
@@ -605,16 +633,28 @@ class ReceiveController {
           ),
         ),
       );
+      server.ref
+          .notifier(progressProvider)
+          .setProgress(
+            sessionId: receiveState.sessionId,
+            fileId: fileId,
+            progress: 0,
+            fileSize: expectedSize >= 0 ? expectedSize : null,
+          );
       _logger.severe('Failed to save file', e, st);
     }
 
-    server.ref
-        .notifier(progressProvider)
-        .setProgress(
-          sessionId: receiveState.sessionId,
-          fileId: fileId,
-          progress: 1,
-        );
+    final fileSucceeded = server.getState().session?.files[fileId]?.status == FileStatus.finished;
+    if (fileSucceeded) {
+      server.ref
+          .notifier(progressProvider)
+          .setProgress(
+            sessionId: receiveState.sessionId,
+            fileId: fileId,
+            progress: 1,
+            fileSize: expectedSize >= 0 ? expectedSize : null,
+          );
+    }
 
     final session = server.getState().session;
     if (session == null) {
@@ -622,6 +662,7 @@ class ReceiveController {
     }
 
     if (allowedStates.contains(session.status) && session.files.values.map((e) => e.status).isFinishedOrError) {
+      unawaited(server.ref.redux(receiveHistoryProvider).dispatchAsync(FlushReceiveHistoryAction()));
       final hasError = session.files.values.any((f) => f.status == FileStatus.failed);
       server.setState(
         (oldState) => oldState?.copyWith(
@@ -857,9 +898,16 @@ class ReceiveController {
   }
 
   void closeSession() {
-    final sessionId = server.getStateOrNull()?.session?.sessionId;
-    if (sessionId == null) {
+    final session = server.getStateOrNull()?.session;
+    if (session == null) {
       return;
+    }
+    final sessionId = session.sessionId;
+    final responseHandler = session.responseHandler;
+    if (responseHandler != null && !responseHandler.isClosed) {
+      responseHandler.add(null);
+      // ignore: discarded_futures
+      responseHandler.close();
     }
 
     server.setState(
@@ -868,6 +916,7 @@ class ReceiveController {
       ),
     );
     server.ref.notifier(progressProvider).removeSession(sessionId);
+    unawaited(server.ref.redux(receiveHistoryProvider).dispatchAsync(FlushReceiveHistoryAction()));
   }
 }
 
@@ -875,6 +924,13 @@ void _cancelBySender(ServerUtils server) {
   final receiveSession = server.getState().session;
   if (receiveSession == null) {
     return;
+  }
+
+  final responseHandler = receiveSession.responseHandler;
+  if (responseHandler != null && !responseHandler.isClosed) {
+    responseHandler.add(null);
+    // ignore: discarded_futures
+    responseHandler.close();
   }
 
   if (receiveSession.status == SessionStatus.waiting) {
@@ -888,6 +944,7 @@ void _cancelBySender(ServerUtils server) {
       session: oldState.session?.copyWith(
         status: SessionStatus.canceledBySender,
         endTime: DateTime.now().millisecondsSinceEpoch,
+        responseHandler: null,
       ),
     ),
   );

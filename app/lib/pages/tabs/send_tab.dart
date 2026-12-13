@@ -902,13 +902,13 @@ class _MultiSendDeviceListTile extends StatelessWidget {
     final session = ref.watch(sendProvider).values.firstWhereOrNull((s) => s.target.ip == device.ip);
     final double? progress;
     if (session != null) {
-      final files = session.files.values.where((f) => f.token != null);
+      final files = session.files.values.where((f) => f.token != null).map((f) => f.file).toList();
       final progressNotifier = ref.watch(progressProvider);
-      final currBytes = files.fold<int>(
-        0,
-        (prev, curr) => prev + ((progressNotifier.getProgress(sessionId: session.sessionId, fileId: curr.file.id) * curr.file.size).round()),
+      final currBytes = progressNotifier.getTotalTransferredBytes(
+        sessionId: session.sessionId,
+        files: files,
       );
-      final totalBytes = files.fold<int>(0, (prev, curr) => prev + curr.file.size);
+      final totalBytes = files.fold<int>(0, (prev, curr) => prev + curr.size);
       progress = totalBytes == 0 ? 0 : currBytes / totalBytes;
     } else {
       progress = null;

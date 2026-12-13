@@ -382,10 +382,13 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     );
 
     final queue = Queue<SendingFile>()..addAll(files.values);
-    final concurrency = ref.read(parentIsolateProvider).uploadIsolateCount;
-    _logger.info('Sending files using $concurrency concurrent isolates');
+    final isolateCount = ref.read(parentIsolateProvider).uploadIsolateCount;
+    final maxPipelineConcurrency = isolateCount <= 0 ? 1 : isolateCount * 4;
+    final workerCount = files.length < maxPipelineConcurrency ? (files.isEmpty ? 1 : files.length) : maxPipelineConcurrency;
+    _logger.info('Sending ${files.length} files using $workerCount concurrent workers across $isolateCount isolates');
 
-    final futures = List.generate(concurrency, (index) async {
+    final futures = List.generate(workerCount, (workerIndex) async {
+      final isolateIndex = isolateCount <= 0 ? 0 : workerIndex % isolateCount;
       while (true) {
         final file = switch (queue.isEmpty) {
           true => null,
@@ -398,7 +401,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
 
         await sendFile(
           sessionId: sessionId,
-          isolateIndex: index,
+          isolateIndex: isolateIndex,
           file: file,
           isRetry: false,
         );
@@ -444,6 +447,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
   }
 
   final uriContent = UriContent();
+  int _retryIsolateCursor = 0;
 
   /// Sends a file.
   /// Returns true, if the next file should be sent.
@@ -467,8 +471,27 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     final remoteSessionId = state[sessionId]!.remoteSessionId;
     final target = state[sessionId]!.target;
 
+    final isolateCount = ref.read(parentIsolateProvider).uploadIsolateCount;
+    if (isolateCount <= 0) {
+      state = state.updateSession(
+        sessionId: sessionId,
+        state: (s) => s?.withFileStatus(file.file.id, FileStatus.failed, 'Upload isolates not initialized'),
+      );
+      return false;
+    }
+    final effectiveIsolateIndex = isRetry ? ((_retryIsolateCursor++) % isolateCount) : (isolateIndex % isolateCount);
+
     if (isRetry) {
-      _logger.info('Retrying ${file.file.fileName}');
+      _logger.info('Retrying ${file.file.fileName} on isolate #$effectiveIsolateIndex');
+
+      ref
+          .notifier(progressProvider)
+          .setProgress(
+            sessionId: sessionId,
+            fileId: file.file.id,
+            progress: 0,
+            fileSize: file.file.size,
+          );
 
       state = state.updateSession(
         sessionId: sessionId,
@@ -495,7 +518,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
         .redux(parentIsolateProvider)
         .dispatchTakeResult(
           IsolateHttpUploadAction(
-            isolateIndex: isolateIndex,
+            isolateIndex: effectiveIsolateIndex,
             remoteSessionId: remoteSessionId,
             remoteFileToken: token,
             fileId: file.file.id,
@@ -515,7 +538,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
           sendingTasks: [
             ...?s.sendingTasks,
             SendingTask(
-              isolateIndex: isolateIndex,
+              isolateIndex: effectiveIsolateIndex,
               taskId: taskResult.taskId,
             ),
           ],
@@ -529,6 +552,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
               sessionId: sessionId,
               fileId: file.file.id,
               progress: progress,
+              fileSize: file.file.size,
             );
       }
 
@@ -539,15 +563,25 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
             sessionId: sessionId,
             fileId: file.file.id,
             progress: 1,
+            fileSize: file.file.size,
           );
     } catch (e, st) {
       fileError = e.humanErrorMessage;
+      // Roll back partial progress bytes so session total never stays inflated on failure
+      ref
+          .notifier(progressProvider)
+          .setProgress(
+            sessionId: sessionId,
+            fileId: file.file.id,
+            progress: 0,
+            fileSize: file.file.size,
+          );
       _logger.warning('Error while sending file ${file.file.fileName}', e, st);
     } finally {
       state = state.updateSession(
         sessionId: sessionId,
         state: (s) => s?.copyWith(
-          sendingTasks: s.sendingTasks?.where((task) => !(task.isolateIndex == isolateIndex && task.taskId == taskResult.taskId)).toList(),
+          sendingTasks: s.sendingTasks?.where((task) => !(task.isolateIndex == effectiveIsolateIndex && task.taskId == taskResult.taskId)).toList(),
         ),
       );
     }
@@ -595,10 +629,24 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       ),
     );
 
-    final queue = Queue<SendingFile>()..addAll(failedFiles);
-    final concurrency = ref.read(parentIsolateProvider).uploadIsolateCount;
+    for (final f in failedFiles) {
+      ref
+          .notifier(progressProvider)
+          .setProgress(
+            sessionId: sessionId,
+            fileId: f.file.id,
+            progress: 0,
+            fileSize: f.file.size,
+          );
+    }
 
-    final futures = List.generate(concurrency, (index) async {
+    final queue = Queue<SendingFile>()..addAll(failedFiles);
+    final isolateCount = ref.read(parentIsolateProvider).uploadIsolateCount;
+    final maxPipelineConcurrency = isolateCount <= 0 ? 1 : isolateCount * 4;
+    final workerCount = failedFiles.length < maxPipelineConcurrency ? failedFiles.length : maxPipelineConcurrency;
+
+    final futures = List.generate(workerCount, (workerIndex) async {
+      final isolateIndex = isolateCount <= 0 ? 0 : workerIndex % isolateCount;
       while (true) {
         final file = switch (queue.isEmpty) {
           true => null,
@@ -611,7 +659,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
 
         await sendFile(
           sessionId: sessionId,
-          isolateIndex: index,
+          isolateIndex: isolateIndex,
           file: file,
           isRetry: false,
         );

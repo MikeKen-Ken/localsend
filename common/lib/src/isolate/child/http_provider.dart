@@ -25,14 +25,32 @@ abstract class CustomHttpClient {
 }
 
 class CustomCancelToken {
-  void Function()? _cancel;
+  final List<void Function()> _listeners = [];
+  bool _isCanceled = false;
+
+  bool get isCanceled => _isCanceled;
 
   void cancel() {
-    _cancel?.call();
+    if (_isCanceled) {
+      return;
+    }
+    _isCanceled = true;
+    for (final listener in List<void Function()>.of(_listeners)) {
+      listener();
+    }
+    _listeners.clear();
   }
 
   void setCancel(void Function() cancel) {
-    _cancel = cancel;
+    addListener(cancel);
+  }
+
+  void addListener(void Function() listener) {
+    if (_isCanceled) {
+      listener();
+      return;
+    }
+    _listeners.add(listener);
   }
 }
 

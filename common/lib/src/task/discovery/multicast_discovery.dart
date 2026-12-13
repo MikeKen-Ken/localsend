@@ -101,7 +101,9 @@ class MulticastService {
   }
 
   void restartListener() {
-    _cancelCompleter.complete();
+    if (!_cancelCompleter.isCompleted) {
+      _cancelCompleter.complete();
+    }
   }
 
   /// Sends an announcement which triggers a response on every LocalSend member of the network.
@@ -114,17 +116,25 @@ class MulticastService {
       multicastGroup: syncState.multicastGroup,
     );
     final dto = _getMulticastDto(announcement: true);
-    for (final wait in [100, 500, 2000]) {
-      await sleepAsync(wait);
+    final targetAddress = InternetAddress(syncState.multicastGroup);
+    try {
+      for (final wait in [100, 500, 2000]) {
+        await sleepAsync(wait);
 
-      _logger.info('Announce via UDP');
+        _logger.info('Announce via UDP');
+        for (final socket in sockets) {
+          try {
+            socket.socket.send(dto, targetAddress, syncState.port);
+          } catch (e) {
+            _logger.warning('Could not send multicast message', e);
+          }
+        }
+      }
+    } finally {
       for (final socket in sockets) {
         try {
-          socket.socket.send(dto, InternetAddress(syncState.multicastGroup), syncState.port);
           socket.socket.close();
-        } catch (e) {
-          _logger.warning('Could not send multicast message', e);
-        }
+        } catch (_) {}
       }
     }
   }

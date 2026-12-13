@@ -119,7 +119,9 @@ pub struct RTCFile {
 struct RTCFileState {
     file_id: String,
     size: u64,
-    binary_tx: mpsc::Sender<Bytes>,
+    received_bytes: u64,
+    overflow_error: Option<String>,
+    binary_tx: Option<mpsc::Sender<Bytes>>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -396,7 +398,7 @@ pub async fn send_offer(
 
             // Receive file tokens
             let file_list_res = {
-                let bytes = receive_string_from_chunks(&mut receive_rx).await;
+                let bytes = receive_string_from_chunks(&mut receive_rx).await?;
                 let parsed: RTCFileListResponse = serde_json::from_slice(&*bytes).map_err(|e| {
                     anyhow::anyhow!("Failed to deserialize file list response: {e}")
                 })?;
@@ -437,7 +439,7 @@ pub async fn send_offer(
                     }
 
                     let file_list_res = {
-                        let bytes = receive_string_from_chunks(&mut receive_rx).await;
+                        let bytes = receive_string_from_chunks(&mut receive_rx).await?;
                         let parsed: RTCFileListResponse =
                             serde_json::from_slice(&*bytes).map_err(|e| {
                                 anyhow::anyhow!("Failed to deserialize file list response: {e}")
@@ -534,6 +536,7 @@ pub async fn send_offer(
                     Arc::clone(&data_channel),
                     message.binary_rx,
                     |data_channel, chunk| async move {
+                        wait_buffer_below_high_water(&data_channel).await;
                         data_channel.send(&chunk).await?;
                         Ok(data_channel)
                     },
@@ -772,7 +775,7 @@ pub async fn accept_offer(
             tracing::debug!("Waiting for sender PIN status...");
 
             let pin_response = {
-                let bytes = receive_string_from_chunks(&mut receive_rx).await;
+                let bytes = receive_string_from_chunks(&mut receive_rx).await?;
                 let parsed: RTCPinSendingResponse =
                     serde_json::from_slice(&*bytes).map_err(|e| {
                         anyhow::anyhow!("Failed to deserialize file list response: {e}")
@@ -880,117 +883,31 @@ pub async fn accept_offer(
             tracing::debug!("Sent file tokens.");
 
             // Receive files
-            let mut file_state: Option<RTCFileState> = None;
-            while let Some(msg) = receive_rx.recv().await {
-                if msg.is_string {
-                    // End of last file
-                    let last_file_id = file_state.as_ref().map(|s| s.file_id.clone());
-                    file_state = None;
-
-                    if let Some(last_file_id) = last_file_id {
-                        let error = match user_error_tx.recv().await {
-                            Some(result) => {
-                                if result.success {
-                                    None
-                                } else {
-                                    Some(result.error.map_or("Unknown error".to_string(), |e| e))
-                                }
-                            }
-                            None => Some("Failed to receive file result".to_string()),
-                        };
-
-                        data_channel
-                            .send_text(serde_json::to_string(&RTCSendFileResponse {
-                                id: last_file_id,
-                                success: error.is_none(),
-                                error,
-                            })?)
-                            .await?;
-
-                        if is_delimiter(&msg) {
-                            // End of all files
-
-                            // Wait for the last status to be sent
-                            let _ = tokio::time::timeout(Duration::from_secs(5), async {
-                                wait_buffer_empty(&data_channel).await;
-                            })
-                            .await;
-
-                            break;
-                        }
+            receive_files_stream(
+                &mut receive_rx,
+                &file_list,
+                &file_tokens,
+                &error_tx,
+                &receiving_tx,
+                &mut user_error_tx,
+                |resp_json| {
+                    let dc = Arc::clone(&data_channel);
+                    async move {
+                        dc.send_text(resp_json).await?;
+                        Ok(())
                     }
-
-                    let header: RTCSendFileHeaderRequest = serde_json::from_slice(&msg.data)?;
-                    match file_tokens.get(&header.id) {
-                        Some(entry) => {
-                            if header.token != *entry {
-                                let _ = error_tx
-                                    .send(RTCFileError {
-                                        file_id: header.id,
-                                        error: "Invalid token".to_string(),
-                                    })
-                                    .await;
-                                continue;
-                            }
-                        }
-                        None => {
-                            let _ = error_tx
-                                .send(RTCFileError {
-                                    file_id: header.id,
-                                    error: "File not found".to_string(),
-                                })
-                                .await;
-                            continue;
-                        }
-                    }
-
-                    let (tx, rx) = mpsc::channel::<Bytes>(4);
-
-                    let size = {
-                        let entry = file_list.iter().find(|f| f.id == header.id);
-                        match entry {
-                            Some(file) => file.size,
-                            None => {
-                                let _ = error_tx
-                                    .send(RTCFileError {
-                                        file_id: header.id,
-                                        error: "Expected size to be available".to_string(),
-                                    })
-                                    .await;
-                                continue;
-                            }
-                        }
-                    };
-
-                    file_state = Some(RTCFileState {
-                        file_id: header.id.clone(),
-                        size,
-                        binary_tx: tx,
-                    });
-
-                    let _ = receiving_tx
-                        .send(RTCFile {
-                            file_id: header.id.clone(),
-                            binary_rx: rx,
+                },
+                || {
+                    let dc = Arc::clone(&data_channel);
+                    async move {
+                        let _ = tokio::time::timeout(Duration::from_secs(5), async {
+                            wait_buffer_empty(&dc).await;
                         })
                         .await;
-                } else {
-                    // publish binary data
-                    match &mut file_state {
-                        Some(state) => {
-                            state.binary_tx.send(msg.data).await?;
-                        }
-                        None => {
-                            let _ = error_tx
-                                .send(RTCFileError {
-                                    file_id: "unknown".to_string(),
-                                    error: "Received binary data without a header".to_string(),
-                                })
-                                .await;
-                        }
                     }
-                }
-            }
+                },
+            )
+            .await?;
 
             Ok(())
         })
@@ -1044,6 +961,174 @@ pub async fn accept_offer(
 
     let _ = status_tx.send(RTCStatus::Finished).await;
     peer_connection.close().await?;
+
+    Ok(())
+}
+
+async fn receive_files_stream<SendTextFn, SendTextFut, FlushFn, FlushFut>(
+    receive_rx: &mut mpsc::Receiver<DataChannelMessage>,
+    file_list: &[FileDto],
+    file_tokens: &HashMap<String, String>,
+    error_tx: &mpsc::Sender<RTCFileError>,
+    receiving_tx: &mpsc::Sender<RTCFile>,
+    user_error_tx: &mut mpsc::Receiver<RTCSendFileResponse>,
+    mut send_text: SendTextFn,
+    mut flush_before_break: FlushFn,
+) -> Result<()>
+where
+    SendTextFn: FnMut(String) -> SendTextFut,
+    SendTextFut: Future<Output = Result<()>>,
+    FlushFn: FnMut() -> FlushFut,
+    FlushFut: Future<Output = ()>,
+{
+    let mut file_state: Option<RTCFileState> = None;
+    while let Some(msg) = receive_rx.recv().await {
+        if msg.is_string {
+            // Finalize previous file (including overflowed ones so user_error_tx and RTCSendFileResponse stay 1:1 aligned!)
+            if let Some(mut finished_state) = file_state.take() {
+                drop(finished_state.binary_tx.take());
+
+                let transfer_err = if let Some(overflow_err) = finished_state.overflow_error {
+                    Some(overflow_err)
+                } else if finished_state.received_bytes != finished_state.size {
+                    let err_msg = format!(
+                        "Incomplete file transfer: received {} of {} bytes",
+                        finished_state.received_bytes, finished_state.size
+                    );
+                    let _ = error_tx
+                        .send(RTCFileError {
+                            file_id: finished_state.file_id.clone(),
+                            error: err_msg.clone(),
+                        })
+                        .await;
+                    Some(err_msg)
+                } else {
+                    None
+                };
+
+                let user_err = match user_error_tx.recv().await {
+                    Some(result) => {
+                        if result.success {
+                            None
+                        } else {
+                            Some(result.error.unwrap_or_else(|| "Unknown error".to_string()))
+                        }
+                    }
+                    None => Some("Failed to receive file result".to_string()),
+                };
+                let error = transfer_err.or(user_err);
+
+                send_text(serde_json::to_string(&RTCSendFileResponse {
+                    id: finished_state.file_id,
+                    success: error.is_none(),
+                    error,
+                })?)
+                .await?;
+            }
+
+            if is_delimiter(&msg) {
+                flush_before_break().await;
+                break;
+            }
+
+            let header: RTCSendFileHeaderRequest = serde_json::from_slice(&msg.data)?;
+            match file_tokens.get(&header.id) {
+                Some(entry) => {
+                    if header.token != *entry {
+                        let _ = error_tx
+                            .send(RTCFileError {
+                                file_id: header.id,
+                                error: "Invalid token".to_string(),
+                            })
+                            .await;
+                        continue;
+                    }
+                }
+                None => {
+                    let _ = error_tx
+                        .send(RTCFileError {
+                            file_id: header.id,
+                            error: "File not found".to_string(),
+                        })
+                        .await;
+                    continue;
+                }
+            }
+
+            let (tx, rx) = mpsc::channel::<Bytes>(64); // Bounded 1 MiB (64 * 16 KiB) pipeline buffer
+
+            let size = {
+                let entry = file_list.iter().find(|f| f.id == header.id);
+                match entry {
+                    Some(file) => file.size,
+                    None => {
+                        let _ = error_tx
+                            .send(RTCFileError {
+                                file_id: header.id,
+                                error: "Expected size to be available".to_string(),
+                            })
+                            .await;
+                        continue;
+                    }
+                }
+            };
+
+            file_state = Some(RTCFileState {
+                file_id: header.id.clone(),
+                size,
+                received_bytes: 0,
+                overflow_error: None,
+                binary_tx: Some(tx),
+            });
+
+            let _ = receiving_tx
+                .send(RTCFile {
+                    file_id: header.id.clone(),
+                    binary_rx: rx,
+                })
+                .await;
+        } else {
+            // publish binary data
+            match &mut file_state {
+                Some(state) => {
+                    if state.overflow_error.is_some() {
+                        // Drop trailing chunks of an already-aborted oversized file until next header/delimiter
+                        continue;
+                    }
+                    let next_bytes = state.received_bytes.saturating_add(msg.data.len() as u64);
+                    if next_bytes > state.size {
+                        // Close consumer stream immediately, record error, but keep file_state alive
+                        // so user_error_tx is drained and RTCSendFileResponse is sent on next boundary!
+                        state.binary_tx = None;
+                        let err_msg = format!(
+                            "Received more bytes ({next_bytes}) than declared ({})",
+                            state.size
+                        );
+                        state.overflow_error = Some(err_msg.clone());
+                        let _ = error_tx
+                            .send(RTCFileError {
+                                file_id: state.file_id.clone(),
+                                error: err_msg,
+                            })
+                            .await;
+                        continue;
+                    }
+                    state.received_bytes = next_bytes;
+                    if let Some(tx) = &state.binary_tx {
+                        tx.send(msg.data).await?;
+                    }
+                }
+                None => {
+                    let _ = error_tx
+                        .send(RTCFileError {
+                            file_id: "unknown".to_string(),
+                            error: "Received binary data without a header".to_string(),
+                        })
+                        .await;
+                }
+            }
+        }
+    }
 
     Ok(())
 }
@@ -1132,7 +1217,7 @@ async fn handle_pin<T>(
             .await?;
 
         let bytes = match receive_in_chunks {
-            true => receive_string_from_chunks(receive_rx).await,
+            true => receive_string_from_chunks(receive_rx).await?,
             false => {
                 let Some(init_status) = receive_rx.recv().await else {
                     return Err(anyhow::anyhow!("Failed to receive initial message"));
@@ -1237,14 +1322,26 @@ fn encode_sdp(s: &str) -> String {
     base64::encode(&compressed)
 }
 
+const MAX_SDP_DECOMPRESSED_BYTES: usize = 256 * 1024; // 256 KiB ceiling against zlib bombs
+const MAX_CONTROL_MESSAGE_BYTES: usize = 16 * 1024 * 1024; // 16 MiB ceiling for chunked JSON control frames
+const MAX_BUFFERED_AMOUNT: usize = 1024 * 1024; // 1 MiB SCTP send buffer high-water mark
+const LOW_WATER_AMOUNT: usize = 256 * 1024; // 256 KiB SCTP send buffer resume mark
+
 fn decode_sdp(s: &str) -> Result<String> {
     let decoded_data =
         base64::decode(s).map_err(|e| anyhow::anyhow!("Base64 decode of SDP failed: {e}"))?;
-    let mut d = ZlibDecoder::new(&*decoded_data);
-    let mut result = String::new();
-    d.read_to_string(&mut result)
+    let d = ZlibDecoder::new(&*decoded_data);
+    let mut limited = d.take((MAX_SDP_DECOMPRESSED_BYTES + 1) as u64);
+    let mut buf = Vec::new();
+    limited
+        .read_to_end(&mut buf)
         .map_err(|e| anyhow::anyhow!("Failed to decompress SDP: {e}"))?;
-    Ok(result)
+    if buf.len() > MAX_SDP_DECOMPRESSED_BYTES {
+        return Err(anyhow::anyhow!(
+            "Decompressed SDP exceeds maximum allowed size ({MAX_SDP_DECOMPRESSED_BYTES} bytes)"
+        ));
+    }
+    String::from_utf8(buf).map_err(|e| anyhow::anyhow!("Invalid UTF-8 in decompressed SDP: {e}"))
 }
 
 async fn send_delimiter(data_channel: &Arc<RTCDataChannel>) -> Result<()> {
@@ -1259,7 +1356,15 @@ fn is_delimiter(msg: &DataChannelMessage) -> bool {
 
 async fn wait_buffer_empty(data_channel: &Arc<RTCDataChannel>) {
     while data_channel.buffered_amount().await != 0 {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+async fn wait_buffer_below_high_water(data_channel: &Arc<RTCDataChannel>) {
+    if data_channel.buffered_amount().await >= MAX_BUFFERED_AMOUNT {
+        while data_channel.buffered_amount().await > LOW_WATER_AMOUNT {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
     }
 }
 
@@ -1318,17 +1423,25 @@ where
     process_in_chunks(data_channel, rx, callback).await
 }
 
-async fn receive_string_from_chunks(receive_rx: &mut mpsc::Receiver<DataChannelMessage>) -> Bytes {
+async fn receive_string_from_chunks(
+    receive_rx: &mut mpsc::Receiver<DataChannelMessage>,
+) -> Result<Bytes> {
     let mut buffer = BytesMut::new();
     while let Some(msg) = receive_rx.recv().await {
         if msg.is_string {
             break;
         }
 
+        if buffer.len().saturating_add(msg.data.len()) > MAX_CONTROL_MESSAGE_BYTES {
+            return Err(anyhow::anyhow!(
+                "Control message exceeds maximum allowed size ({MAX_CONTROL_MESSAGE_BYTES} bytes)"
+            ));
+        }
+
         buffer.extend_from_slice(&msg.data);
     }
 
-    buffer.freeze()
+    Ok(buffer.freeze())
 }
 
 fn to_receive_stream(
@@ -1402,5 +1515,207 @@ mod tests {
         let decoded: RTCFileListResponse = serde_json::from_str(&encoded).unwrap();
 
         assert_eq!(response, decoded);
+    }
+
+    #[test]
+    fn encode_and_decode_sdp_roundtrip_and_rejects_zlib_bomb() {
+        let valid_sdp = "v=0\r\no=- 12345 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n";
+        let encoded = encode_sdp(valid_sdp);
+        let decoded = decode_sdp(&encoded).expect("valid SDP should decode");
+        assert_eq!(decoded, valid_sdp);
+
+        // Construct a highly compressible 2 MiB payload (> 256 KiB limit)
+        let bomb_plain = "A".repeat(2 * 1024 * 1024);
+        let bomb_encoded = encode_sdp(&bomb_plain);
+        assert!(
+            bomb_encoded.len() < 16 * 1024,
+            "compressed bomb is tiny on the wire"
+        );
+        let err = decode_sdp(&bomb_encoded).expect_err("must reject oversized decompressed SDP");
+        assert!(err.to_string().contains("exceeds maximum allowed size"));
+    }
+
+    #[tokio::test]
+    async fn receive_string_from_chunks_rejects_oversized_payload() {
+        let (tx, mut rx) = mpsc::channel(4);
+        tokio::spawn(async move {
+            let chunk = Bytes::from(vec![b'x'; 4 * 1024 * 1024]);
+            for _ in 0..5 {
+                if tx
+                    .send(DataChannelMessage {
+                        is_string: false,
+                        data: chunk.clone(),
+                    })
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+
+        let err = receive_string_from_chunks(&mut rx)
+            .await
+            .expect_err("must reject unbounded binary control stream");
+        assert!(err.to_string().contains("exceeds maximum allowed size"));
+    }
+
+    #[tokio::test]
+    async fn receive_files_stream_keeps_protocol_frames_aligned_on_overflow_truncation_and_valid_files() {
+        let file_list = vec![
+            FileDto {
+                id: "f_overflow".to_string(),
+                file_name: "over.bin".to_string(),
+                size: 4,
+                file_type: "application/octet-stream".to_string(),
+                sha256: None,
+                preview: None,
+                metadata: None,
+            },
+            FileDto {
+                id: "f_truncated".to_string(),
+                file_name: "trunc.bin".to_string(),
+                size: 10,
+                file_type: "application/octet-stream".to_string(),
+                sha256: None,
+                preview: None,
+                metadata: None,
+            },
+            FileDto {
+                id: "f_ok".to_string(),
+                file_name: "ok.bin".to_string(),
+                size: 6,
+                file_type: "application/octet-stream".to_string(),
+                sha256: None,
+                preview: None,
+                metadata: None,
+            },
+        ];
+        let mut file_tokens = HashMap::new();
+        file_tokens.insert("f_overflow".to_string(), "tok1".to_string());
+        file_tokens.insert("f_truncated".to_string(), "tok2".to_string());
+        file_tokens.insert("f_ok".to_string(), "tok3".to_string());
+
+        let (msg_tx, mut msg_rx) = mpsc::channel::<DataChannelMessage>(32);
+        let (error_tx, mut error_rx) = mpsc::channel::<RTCFileError>(16);
+        let (receiving_tx, mut receiving_rx) = mpsc::channel::<RTCFile>(4);
+        // Capacity 1 matches app/rust/src/api/webrtc.rs! Would deadlock if overflow skipped draining!
+        let (user_status_tx, mut user_status_rx) = mpsc::channel::<RTCSendFileResponse>(1);
+
+        // Consumer task mimicking app/rust & core/src/main.rs
+        let consumer = tokio::spawn(async move {
+            let mut consumed = Vec::new();
+            while let Some(mut rtc_file) = receiving_rx.recv().await {
+                let mut buf = Vec::new();
+                while let Some(chunk) = rtc_file.binary_rx.recv().await {
+                    buf.extend_from_slice(&chunk);
+                }
+                consumed.push((rtc_file.file_id.clone(), buf));
+                user_status_tx
+                    .send(RTCSendFileResponse {
+                        id: rtc_file.file_id,
+                        success: true,
+                        error: None,
+                    })
+                    .await
+                    .expect("consumer status send must not deadlock");
+            }
+            consumed
+        });
+
+        // Producer task:
+        // 1) f_overflow: declared 4 bytes, sends 3 + 3 + 3 = 9 bytes
+        // 2) f_truncated: declared 10 bytes, sends only 4 bytes
+        // 3) f_ok: declared 6 bytes, sends 6 bytes
+        // 4) delimiter "0"
+        tokio::spawn(async move {
+            let send_hdr = |id: &str, tok: &str| DataChannelMessage {
+                is_string: true,
+                data: Bytes::from(
+                    serde_json::to_vec(&RTCSendFileHeaderRequest {
+                        id: id.to_string(),
+                        token: tok.to_string(),
+                    })
+                    .unwrap(),
+                ),
+            };
+            let send_bin = |b: &'static [u8]| DataChannelMessage {
+                is_string: false,
+                data: Bytes::from_static(b),
+            };
+
+            msg_tx.send(send_hdr("f_overflow", "tok1")).await.unwrap();
+            msg_tx.send(send_bin(b"123")).await.unwrap();
+            msg_tx.send(send_bin(b"456")).await.unwrap(); // triggers overflow at 6 > 4
+            msg_tx.send(send_bin(b"789")).await.unwrap(); // trailing chunk ignored cleanly
+
+            msg_tx.send(send_hdr("f_truncated", "tok2")).await.unwrap();
+            msg_tx.send(send_bin(b"abcd")).await.unwrap(); // only 4 of 10 bytes
+
+            msg_tx.send(send_hdr("f_ok", "tok3")).await.unwrap();
+            msg_tx.send(send_bin(b"hello!")).await.unwrap(); // exact 6 bytes
+
+            msg_tx
+                .send(DataChannelMessage {
+                    is_string: true,
+                    data: Bytes::from_static(b"0"),
+                })
+                .await
+                .unwrap();
+        });
+
+        let mut sent_responses: Vec<RTCSendFileResponse> = Vec::new();
+        receive_files_stream(
+            &mut msg_rx,
+            &file_list,
+            &file_tokens,
+            &error_tx,
+            &receiving_tx,
+            &mut user_status_rx,
+            |json_str| {
+                sent_responses.push(serde_json::from_str(&json_str).unwrap());
+                async { Ok(()) }
+            },
+            || async {},
+        )
+        .await
+        .expect("receive_files_stream should complete cleanly without deadlock");
+
+        drop(receiving_tx);
+        let consumed = consumer.await.unwrap();
+        assert_eq!(consumed.len(), 3);
+        assert_eq!(consumed[0], ("f_overflow".to_string(), b"123".to_vec()));
+        assert_eq!(consumed[1], ("f_truncated".to_string(), b"abcd".to_vec()));
+        assert_eq!(consumed[2], ("f_ok".to_string(), b"hello!".to_vec()));
+
+        // Verify all 3 responses were emitted in exact 1:1 file order!
+        assert_eq!(sent_responses.len(), 3);
+        assert_eq!(sent_responses[0].id, "f_overflow");
+        assert!(!sent_responses[0].success);
+        assert!(sent_responses[0]
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("more bytes"));
+
+        assert_eq!(sent_responses[1].id, "f_truncated");
+        assert!(!sent_responses[1].success);
+        assert!(sent_responses[1]
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("Incomplete file transfer"));
+
+        assert_eq!(sent_responses[2].id, "f_ok");
+        assert!(sent_responses[2].success);
+        assert!(sent_responses[2].error.is_none());
+
+        // Verify error_tx received both f_overflow and f_truncated notifications
+        drop(error_tx);
+        let mut reported_errors = Vec::new();
+        while let Some(err) = error_rx.recv().await {
+            reported_errors.push(err.file_id);
+        }
+        assert_eq!(reported_errors, vec!["f_overflow", "f_truncated"]);
     }
 }

@@ -80,8 +80,27 @@ class WebShareClient {
         throw HttpException('Download failed (${response.statusCode})', uri: uri);
       }
 
+      final expectedLength = response.contentLength;
+      var receivedBytes = 0;
       await for (final chunk in response) {
-        yield Uint8List.fromList(chunk);
+        if (chunk.isEmpty) {
+          continue;
+        }
+        receivedBytes += chunk.length;
+        if (expectedLength >= 0 && receivedBytes > expectedLength) {
+          throw HttpException(
+            'Download exceeded Content-Length ($receivedBytes > $expectedLength)',
+            uri: uri,
+          );
+        }
+        yield chunk is Uint8List ? chunk : Uint8List.fromList(chunk);
+      }
+
+      if (expectedLength >= 0 && receivedBytes != expectedLength) {
+        throw HttpException(
+          'Incomplete download: received $receivedBytes of $expectedLength bytes',
+          uri: uri,
+        );
       }
     } finally {
       client.close(force: true);

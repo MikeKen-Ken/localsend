@@ -11,7 +11,8 @@ int getFileSpeed({
   required int bytes,
 }) {
   final deltaTime = end - start;
-  return (_millisecondsPerSecond * bytes) ~/ deltaTime;
+  final effectiveDelta = deltaTime <= 0 ? 1 : deltaTime;
+  return (_millisecondsPerSecond * bytes) ~/ effectiveDelta;
 }
 
 String getRemainingTime({

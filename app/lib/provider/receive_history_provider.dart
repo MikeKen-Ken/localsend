@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:common/model/device.dart';
 import 'package:common/model/file_type.dart';
 import 'package:localsend_app/model/persistence/receive_history_entry.dart';
@@ -5,6 +7,7 @@ import 'package:localsend_app/provider/persistence_provider.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
 const _maxHistoryEntries = 30;
+const _historyPersistDebounce = Duration(milliseconds: 250);
 
 /// This provider stores the history of received files.
 /// It automatically saves the history to the device's storage.
@@ -14,14 +17,53 @@ final receiveHistoryProvider = ReduxProvider<ReceiveHistoryService, List<Receive
 
 class ReceiveHistoryService extends ReduxNotifier<List<ReceiveHistoryEntry>> {
   final PersistenceService _persistence;
+  Timer? _debounceTimer;
+  bool _dirty = false;
 
   ReceiveHistoryService(this._persistence);
 
   @override
   List<ReceiveHistoryEntry> init() => _persistence.getReceiveHistory();
+
+  void _scheduleCoalescedPersist() {
+    _dirty = true;
+    if (_debounceTimer?.isActive ?? false) {
+      return;
+    }
+    _debounceTimer = Timer(_historyPersistDebounce, () {
+      _debounceTimer = null;
+      if (_dirty) {
+        _dirty = false;
+        // ignore: discarded_futures
+        _persistence.setReceiveHistory(state);
+      }
+    });
+  }
+
+  Future<void> _flushPendingPersist(List<ReceiveHistoryEntry> snapshot) async {
+    _debounceTimer?.cancel();
+    _debounceTimer = null;
+    _dirty = false;
+    await _persistence.setReceiveHistory(snapshot);
+  }
+
+  @override
+  void dispose() {
+    _debounceTimer?.cancel();
+    _debounceTimer = null;
+    if (_dirty) {
+      _dirty = false;
+      // Flush pending history entries on service teardown so abrupt exit doesn't drop records
+      // ignore: discarded_futures
+      _persistence.setReceiveHistory(state);
+    }
+    super.dispose();
+  }
 }
 
 /// Adds a history entry.
+/// When [persistImmediately] is false (used in high-concurrency batch file transfers),
+/// in-memory state updates immediately while disk writes are coalesced off the HTTP critical path.
 class AddHistoryEntryAction extends AsyncReduxAction<ReceiveHistoryService, List<ReceiveHistoryEntry>> {
   final String entryId;
   final String fileName;
@@ -36,6 +78,7 @@ class AddHistoryEntryAction extends AsyncReduxAction<ReceiveHistoryService, List
   final DeviceType? senderDeviceType;
   final bool isOutgoing;
   final DateTime timestamp;
+  final bool persistImmediately;
 
   AddHistoryEntryAction({
     required this.entryId,
@@ -51,6 +94,7 @@ class AddHistoryEntryAction extends AsyncReduxAction<ReceiveHistoryService, List
     this.senderDeviceType,
     this.isOutgoing = false,
     required this.timestamp,
+    this.persistImmediately = true,
   });
 
   @override
@@ -77,8 +121,24 @@ class AddHistoryEntryAction extends AsyncReduxAction<ReceiveHistoryService, List
       ),
       ...state,
     ].take(_maxHistoryEntries).toList();
-    await notifier._persistence.setReceiveHistory(updated);
+
+    if (persistImmediately) {
+      await notifier._flushPendingPersist(updated);
+    } else {
+      notifier._scheduleCoalescedPersist();
+    }
     return updated;
+  }
+}
+
+/// Flushes any coalesced history entries to persistent storage immediately.
+class FlushReceiveHistoryAction extends AsyncReduxAction<ReceiveHistoryService, List<ReceiveHistoryEntry>> {
+  @override
+  Future<List<ReceiveHistoryEntry>> reduce() async {
+    if (notifier._dirty) {
+      await notifier._flushPendingPersist(state);
+    }
+    return state;
   }
 }
 
@@ -95,7 +155,7 @@ class RemoveHistoryEntryAction extends AsyncReduxAction<ReceiveHistoryService, L
       return state;
     }
     final updated = [...state]..removeAt(index);
-    await notifier._persistence.setReceiveHistory(updated);
+    await notifier._flushPendingPersist(updated);
     return updated;
   }
 }
@@ -104,7 +164,7 @@ class RemoveHistoryEntryAction extends AsyncReduxAction<ReceiveHistoryService, L
 class RemoveAllHistoryEntriesAction extends AsyncReduxAction<ReceiveHistoryService, List<ReceiveHistoryEntry>> {
   @override
   Future<List<ReceiveHistoryEntry>> reduce() async {
-    await notifier._persistence.setReceiveHistory([]);
+    await notifier._flushPendingPersist([]);
     return [];
   }
 }

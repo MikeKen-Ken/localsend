@@ -56,6 +56,7 @@ class ProgressPage extends StatefulWidget {
 class _ProgressPageState extends State<ProgressPage> with Refena {
   int _totalBytes = double.maxFinite.toInt();
   int _lastRemainingTimeUpdate = 0; // millis since epoch
+  int _lastTaskbarUpdate = 0; // millis since epoch
   String? _remainingTime;
   List<FileDto> _files = []; // also contains declined files (files without token)
   Set<String> _selectedFiles = {};
@@ -277,9 +278,9 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
   @override
   Widget build(BuildContext context) {
     final progressNotifier = ref.watch(progressProvider);
-    final currBytes = _files.fold<int>(
-      0,
-      (prev, curr) => prev + ((progressNotifier.getProgress(sessionId: widget.sessionId, fileId: curr.id) * curr.size).round()),
+    final currBytes = progressNotifier.getTotalTransferredBytes(
+      sessionId: widget.sessionId,
+      files: _files,
     );
 
     final receiveSession = ref.watch(serverProvider.select((s) => s?.session));
@@ -296,8 +297,12 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
     final status = commonSessionState.status;
 
     if (status == SessionStatus.sending) {
-      // ignore: discarded_futures
-      TaskbarHelper.setProgressBar(currBytes, _totalBytes);
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      if (nowMs - _lastTaskbarUpdate >= 100 || currBytes >= _totalBytes) {
+        _lastTaskbarUpdate = nowMs;
+        // ignore: discarded_futures
+        TaskbarHelper.setProgressBar(currBytes, _totalBytes);
+      }
     } else if (status != _lastStatus) {
       _lastStatus = status;
       // ignore: discarded_futures

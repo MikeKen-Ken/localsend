@@ -3,6 +3,11 @@ name = "localsend"
 version = "0.1.0"
 edition = "2021"
 
+[[bin]]
+name = "localsend"
+path = "src/main.rs"
+required-features = ["full"]
+
 [dependencies]
 anyhow = "1.0.100"
 base64 = "0.22.1"

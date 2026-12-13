@@ -65,6 +65,38 @@ abstract class UriContentStreamResolver {
 
 UriContentStreamResolver? _uriContentStreamResolver;
 
+const _uploadReadChunkSize = 1024 * 1024; // 1 MiB streaming chunk size (16x fewer syscalls/FFI hops than 64 KiB default)
+const _singleReadThreshold = 256 * 1024; // Files <= 256 KiB are read in a single async operation
+const _progressReportIntervalMs = 80; // Throttle cross-isolate progress events (~12.5 Hz)
+
+Stream<Uint8List> _openOptimizedFileStream(String path, int expectedSize, CustomCancelToken cancelToken) async* {
+  final file = File(path);
+  if (expectedSize >= 0 && expectedSize <= _singleReadThreshold) {
+    final bytes = await file.readAsBytes();
+    if (bytes.isNotEmpty) {
+      yield bytes;
+    }
+    return;
+  }
+
+  final raf = await file.open(mode: FileMode.read);
+  var canceled = false;
+  cancelToken.addListener(() {
+    canceled = true;
+  });
+  try {
+    while (!canceled) {
+      final chunk = await raf.read(_uploadReadChunkSize);
+      if (chunk.isEmpty) {
+        break;
+      }
+      yield chunk;
+    }
+  } finally {
+    await raf.close();
+  }
+}
+
 @internal
 Future<void> setupHttpUploadIsolate(
   Stream<SendToIsolateData<IsolateTask<BaseHttpUploadTask>>> receiveFromMain,
@@ -90,26 +122,33 @@ Future<void> setupHttpUploadIsolate(
           uploadTask = task;
           break;
         case HttpUploadCancelTask task:
-          final cancelToken = ref.read(_cancelTokenProvider)[task.taskId];
+          final cancelToken = ref.read(_cancelTokenProvider).remove(task.taskId);
           cancelToken?.cancel();
-          ref.read(_cancelTokenProvider).remove(task.taskId);
           return;
       }
 
-      final Stream<List<int>>? fileStream = uploadTask.filePath != null
-          ? _uriContentStreamResolver != null && uploadTask.filePath!.startsWith('content://')
-              ? _uriContentStreamResolver!.resolve(Uri.parse(uploadTask.filePath!))
-              : File(uploadTask.filePath!).openRead()
-          : null;
+      final cancelToken = CustomCancelToken();
+      ref.read(_cancelTokenProvider)[task.id] = cancelToken;
 
-      final (streamController, subscription) = fileStream?.digested() ?? (null, null);
+      final bool isContentUri =
+          uploadTask.filePath != null && _uriContentStreamResolver != null && uploadTask.filePath!.startsWith('content://');
+      final (contentController, contentSubscription) =
+          isContentUri ? _uriContentStreamResolver!.resolve(Uri.parse(uploadTask.filePath!)).digested() : (null, null);
+
+      final Stream<List<int>> payloadStream;
+      if (isContentUri) {
+        payloadStream = contentController!.stream;
+      } else if (uploadTask.filePath != null) {
+        payloadStream = _openOptimizedFileStream(uploadTask.filePath!, uploadTask.fileSize, cancelToken);
+      } else {
+        payloadStream = Stream.fromIterable([uploadTask.fileBytes!]);
+      }
+
+      final progressTimer = Stopwatch()..start();
 
       try {
-        final cancelToken = CustomCancelToken();
-        ref.read(_cancelTokenProvider).putIfAbsent(task.id, () => cancelToken);
-
         await ref.read(httpUploadProvider).upload(
-              stream: streamController?.stream ?? Stream.fromIterable([uploadTask.fileBytes!]),
+              stream: payloadStream,
               contentLength: uploadTask.fileSize,
               contentType: uploadTask.mime,
               target: uploadTask.device,
@@ -117,10 +156,15 @@ Future<void> setupHttpUploadIsolate(
               fileId: uploadTask.fileId,
               token: uploadTask.remoteFileToken,
               onSendProgress: (progress) {
-                sendToMain(IsolateTaskStreamResult.event(
-                  id: task.id,
-                  data: progress,
-                ));
+                // Skip redundant 1.0 event since IsolateTaskStreamResult.done immediately follows
+                // and triggers final 100% progress on the main isolate.
+                if (progress < 1.0 && progressTimer.elapsedMilliseconds >= _progressReportIntervalMs) {
+                  progressTimer.reset();
+                  sendToMain(IsolateTaskStreamResult.event(
+                    id: task.id,
+                    data: progress,
+                  ));
+                }
               },
               cancelToken: cancelToken,
             );
@@ -134,13 +178,15 @@ Future<void> setupHttpUploadIsolate(
           error: e.toString(),
         ));
       } finally {
+        ref.read(_cancelTokenProvider).remove(task.id);
+
         // Close the stream if it is still open
         // ignore: unawaited_futures
-        streamController?.close();
+        contentController?.close();
 
         // Cancel the subscription if it is still open
         // ignore: unawaited_futures
-        subscription?.cancel();
+        contentSubscription?.cancel();
       }
     },
   );
