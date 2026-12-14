@@ -1,3 +1,12 @@
+## 1.19.0
+
+- feat(web): add bidirectional Web Workspace with live clipboard sync, drag-and-drop sharing, and mobile-responsive UI
+- feat(transfer): add 8 MiB chunked resumable browser uploads (`.pulsedrop.part`), zero-temp-disk streaming `STORE + ZIP64` folder downloads, and HTTP `206 Partial Content` / `HEAD` range support
+- feat(transfer): add sidecar SHA-256 verification on receive, web download counters, and live transfer rate display
+- feat(network): add Rust `hyper + tokio-rustls` same-port HTTP/HTTPS dual-protocol gateway, IPv6 dual-stack listening, and public IPv6 auth gate (token / 6-digit code / PIN)
+- feat(network): filter virtual adapters (WSL2/Hyper-V/VMware/Docker/VirtualBox/Npcap), improve Windows Mobile Hotspot priority, and add multi-IP selector in QR share dialog
+- feat(windows): add read-only Windows Firewall status detection, per-executable one-click allow, and reversible rule cleanup
+
 ## 1.18.2
 
 - perf(transfer): increase upload isolate pool to 4 with pipelined workers, 1 MiB chunked file streaming, and 1 MiB coalesced file writes
