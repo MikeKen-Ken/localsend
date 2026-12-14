@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:common/api_route_builder.dart';
 import 'package:common/constants.dart';
@@ -25,13 +27,25 @@ import 'package:localsend_app/provider/network/server/controller/short_code_cont
 import 'package:localsend_app/provider/network/server/server_utils.dart';
 import 'package:localsend_app/provider/receive_history_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
+import 'package:localsend_app/util/http_range_helper.dart';
 import 'package:localsend_app/util/short_code_guard.dart';
 import 'package:localsend_app/util/simple_server.dart';
+import 'package:localsend_app/util/streaming_zip_writer.dart';
 import 'package:uri_content/uri_content.dart';
 import 'package:uuid/uuid.dart';
 
 const _uuid = Uuid();
 const quickShareExpiry = Duration(minutes: 10);
+const webShareDownloadZipRoute = '/api/localsend/v2/download-zip';
+
+/// Enforces Q9=A: external public IP clients (e.g. public IPv6) cannot access
+/// unprotected classic Web Send shares that have neither shareToken nor PIN.
+bool isPublicClassicShareBlocked(WebSendState? webSendState, HttpRequest request) {
+  if (webSendState == null) {
+    return false;
+  }
+  return webSendState.shareToken == null && webSendState.pin == null && request.isExternalPublicClient;
+}
 
 /// Handles all requests for sending files.
 class SendController {
@@ -45,7 +59,7 @@ class SendController {
   String _routeAlias = '';
   String _routeFingerprint = '';
 
-  WebSendState? get _webSendState => server.getState().webSendState;
+  WebSendState? get _webSendState => server.getStateOrNull()?.webSendState;
 
   bool _isWebShareActive() {
     final state = _webSendState;
@@ -104,11 +118,38 @@ class SendController {
     );
   }
 
-  void clearWebSend() {
-    _stopHttpShareServer();
+  Future<bool> _verifySendPinAtomically(HttpRequest request) {
+    return checkPinWithAtomicUpdate(
+      pin: _webSendState?.pin,
+      readPinAttempts: () => _webSendState?.pinAttempts ?? const {},
+      updatePinAttempts: (updater) {
+        server.setState(
+          (oldState) => oldState?.copyWith(
+            webSendState: oldState.webSendState?.copyWith(
+              pinAttempts: updater(oldState.webSendState!.pinAttempts),
+            ),
+          ),
+        );
+      },
+      request: request,
+    );
+  }
+
+  Future<void> clearWebSend() async {
+    final current = _webSendState;
     server.setState(
       (oldState) => oldState?.copyWith(webSendState: null),
     );
+    if (current != null) {
+      for (final session in current.sessions.values) {
+        final controller = session.responseHandler;
+        if (controller != null && !controller.isClosed) {
+          controller.add(false);
+          await controller.close();
+        }
+      }
+    }
+    await _stopHttpShareServer();
   }
 
   Future<void> _stopHttpShareServer() async {
@@ -122,7 +163,7 @@ class SendController {
 
   Future<void> _startHttpShareServer() async {
     final state = server.getStateOrNull();
-    if (state == null || !state.https || _httpShareServer != null) {
+    if (state == null || !state.https || state.dualProtocolEnabled || _httpShareServer != null) {
       return;
     }
 
@@ -150,7 +191,7 @@ class SendController {
           scope: ShortCodeScope.sendOnly,
         );
 
-        final httpServer = await HttpServer.bind('0.0.0.0', port);
+        final httpServer = await bindDualStackHttpServer(port: port);
         _httpShareServer = SimpleServer.start(server: httpServer, routes: router);
         httpSharePort = port;
         return;
@@ -193,7 +234,7 @@ class SendController {
           return await request.respondAsset(403, Assets.web.error403);
         }
 
-        if (!_isWebShareActive()) {
+        if (!_isWebShareActive() || isPublicClassicShareBlocked(_webSendState, request)) {
           return await request.respondAsset(403, Assets.web.error403);
         }
 
@@ -202,11 +243,14 @@ class SendController {
     }
 
     router.get('/main.js', (HttpRequest request) async {
-      if (_webSendState == null) {
+      final webSendState = _webSendState;
+      if (webSendState == null) {
         return await request.respondAsset(403, Assets.web.error403);
       }
 
-      if (!_isWebShareActive()) {
+      if (!_isWebShareActive() ||
+          !_isShareTokenValid(request.uri.queryParameters['token']) ||
+          isPublicClassicShareBlocked(webSendState, request)) {
         return await request.respondAsset(403, Assets.web.error403);
       }
 
@@ -219,7 +263,9 @@ class SendController {
         return await request.respondJson(403, message: 'Web send not initialized.');
       }
 
-      if (!_isWebShareActive()) {
+      if (!_isWebShareActive() ||
+          !_isShareTokenValid(request.uri.queryParameters['token']) ||
+          isPublicClassicShareBlocked(webSendState, request)) {
         return await request.respondJson(403, message: 'Web send expired or invalid.');
       }
 
@@ -241,6 +287,7 @@ class SendController {
           'avatarUrl': resolveAvatarUrlForRequest(server, request),
           'remainingUses': remainingUses,
           'maxUses': maxUses,
+          'downloadAllZip': t.web.downloadAllZip,
           'usesStatus': maxUses == null
               ? t.web.usesStatusUnlimited
               : t.web.usesStatusLimited(remaining: remainingUses ?? 0, total: maxUses),
@@ -249,16 +296,29 @@ class SendController {
     });
 
     router.post(ApiRoute.prepareDownload.v2, (HttpRequest request) async {
-      final state = server.getState();
-      if (state.webSendState == null) {
+      final state = server.getStateOrNull();
+      final webSendState = state?.webSendState;
+      if (webSendState == null) {
         return request.respondJson(403, message: 'Web send not initialized.');
+      }
+
+      if (!_isWebShareActive() ||
+          !_isShareTokenValid(request.uri.queryParameters['token']) ||
+          isPublicClassicShareBlocked(webSendState, request)) {
+        return request.respondJson(403, message: 'Web send expired, invalid, or requires token/PIN for public access.');
+      }
+
+      final pinCorrect = await _verifySendPinAtomically(request);
+      if (!pinCorrect) {
+        return;
       }
 
       final requestSessionId = request.uri.queryParameters['sessionId'];
       if (requestSessionId != null) {
         // Check if the user already has permission
-        final session = server.getState().webSendState?.sessions[requestSessionId];
-        if (session != null && session.responseHandler == null && session.ip == request.ip) {
+        final latestWebSend = server.getStateOrNull()?.webSendState;
+        final session = latestWebSend?.sessions[requestSessionId];
+        if (latestWebSend != null && session != null && session.responseHandler == null && session.ip == request.ip) {
           final deviceInfo = server.ref.read(deviceInfoProvider);
           final avatarUrl = resolveAvatarUrlForRequest(server, request);
           return await request.respondJson(
@@ -275,32 +335,18 @@ class SendController {
               ),
               sessionId: session.sessionId,
               files: {
-                for (final entry in state.webSendState!.files.entries) entry.key: entry.value.file,
+                for (final entry in latestWebSend.files.entries) entry.key: entry.value.file,
               },
             ).toJson(),
           );
         }
       }
 
-      if (!_isWebShareActive() || !_isShareTokenValid(request.uri.queryParameters['token'])) {
-        return request.respondJson(403, message: 'Web send expired or invalid.');
-      }
-
-      final pinCorrect = await checkPin(
-        server: server,
-        pin: state.webSendState!.pin,
-        pinAttempts: state.webSendState!.pinAttempts,
-        request: request,
-      );
-      if (!pinCorrect) {
-        return;
-      }
-
       final streamController = StreamController<bool>();
-      final sessionId = request.ip;
+      final sessionId = _uuid.v4();
       server.setState(
-        (oldState) => oldState!.copyWith(
-          webSendState: oldState.webSendState!.copyWith(
+        (oldState) => oldState?.copyWith(
+          webSendState: oldState.webSendState?.copyWith(
             sessions: {
               ...oldState.webSendState!.sessions,
               sessionId: WebSendSession(
@@ -314,12 +360,15 @@ class SendController {
         ),
       );
 
-      final accepted = state.webSendState?.autoAccept == true || await streamController.stream.first;
+      final accepted = webSendState.autoAccept == true || await streamController.stream.first;
+      if (server.getStateOrNull()?.webSendState == null) {
+        return await request.respondJson(403, message: 'Web send closed.');
+      }
       if (!accepted) {
         // user rejected the file transfer
         server.setState(
-          (oldState) => oldState!.copyWith(
-            webSendState: oldState.webSendState!.copyWith(
+          (oldState) => oldState?.copyWith(
+            webSendState: oldState.webSendState?.copyWith(
               sessions: {
                 for (final entry in oldState.webSendState!.sessions.entries)
                   if (entry.key != sessionId) entry.key: entry.value, // remove session
@@ -331,8 +380,8 @@ class SendController {
       }
 
       server.setState(
-        (oldState) => oldState!.copyWith(
-          webSendState: oldState.webSendState!.updateSession(
+        (oldState) => oldState?.copyWith(
+          webSendState: oldState.webSendState?.updateSession(
             sessionId: sessionId,
             update: (oldSession) {
               return oldSession.copyWith(
@@ -359,81 +408,258 @@ class SendController {
           ),
           sessionId: sessionId,
           files: {
-            for (final entry in state.webSendState!.files.entries) entry.key: entry.value.file,
+            for (final entry in (server.getStateOrNull()?.webSendState ?? webSendState).files.entries)
+              entry.key: entry.value.file,
           },
         ).toJson(),
       );
     });
 
     router.get(ApiRoute.download.v2, (HttpRequest request) async {
-      final sessionId = request.uri.queryParameters['sessionId'];
-      if (sessionId == null) {
-        return await request.respondJson(400, message: 'Missing sessionId.');
-      }
+      await _handleDownload(request, headOnly: false);
+    });
 
-      final session = server.getState().webSendState?.sessions[sessionId];
-      if (session == null || session.responseHandler != null || session.ip != request.ip) {
-        return await request.respondJson(403, message: 'Invalid sessionId.');
-      }
+    router.head(ApiRoute.download.v2, (HttpRequest request) async {
+      await _handleDownload(request, headOnly: true);
+    });
 
-      final fileId = request.uri.queryParameters['fileId'];
-      if (fileId == null) {
-        return await request.respondJson(400, message: 'Missing fileId.');
-      }
-
-      final file = server.getState().webSendState?.files[fileId];
-      if (file == null) {
-        return await request.respondJson(403, message: 'Invalid fileId.');
-      }
-
-      final fileName = file.file.fileName.replaceAll('/', '-'); // File name may be inside directories
-
-      request.response
-        ..statusCode = 200
-        ..headers.set('content-type', 'application/octet-stream')
-        ..headers.set('content-disposition', 'attachment; filename="${Uri.encodeComponent(fileName)}"');
-
-      final isInlineContent = file.bytes != null; // text message, clipboard content
-      if (isInlineContent) {
-        request.response.headers.set('content-length', '${file.bytes!.length}');
-        request.response.add(file.bytes!);
-        await request.response.close();
-        unawaited(_recordSendHistory(file: file, session: session));
-      } else {
-        final path = file.path!;
-        final isContentUri = path.startsWith('content://');
-
-        // Read file size at download time, since the file could have changed since it was selected (#2359, #2043)
-        final fileSize = isContentUri ? await UriContent().getContentLength(Uri.parse(path)) : await File(path).length();
-        request.response.headers.set('content-length', '$fileSize');
-
-        if (isContentUri) {
-          final (streamController, subscription) = UriContent().getContentStream(Uri.parse(path)).digested();
-          try {
-            await request.response.addStream(streamController.stream);
-          } finally {
-            await request.response.close();
-            await subscription.cancel();
-          }
-        } else {
-          await request.response.addStream(_openLargeChunkFileStream(path));
-          await request.response.close();
-        }
-        unawaited(_recordSendHistory(file: file, session: session));
-      }
+    router.get(webShareDownloadZipRoute, (HttpRequest request) async {
+      await _handleDownloadZip(request);
     });
   }
 
-  Stream<List<int>> _openLargeChunkFileStream(String path) async* {
+  void _incrementDownloadCounts(Iterable<String> fileIds) {
+    server.setState((oldState) {
+      final ws = oldState?.webSendState;
+      if (oldState == null || ws == null) {
+        return oldState;
+      }
+      final updated = Map<String, int>.from(ws.downloadCounts);
+      for (final id in fileIds) {
+        updated[id] = (updated[id] ?? 0) + 1;
+      }
+      return oldState.copyWith(
+        webSendState: ws.copyWith(downloadCounts: updated),
+      );
+    });
+  }
+
+  Future<void> _handleDownloadZip(HttpRequest request) async {
+    final sessionId = request.uri.queryParameters['sessionId'];
+    if (sessionId == null) {
+      return await request.respondJson(400, message: 'Missing sessionId.');
+    }
+
+    final webSend = server.getStateOrNull()?.webSendState;
+    final session = webSend?.sessions[sessionId];
+    if (webSend == null ||
+        webSend.isExpired ||
+        isPublicClassicShareBlocked(webSend, request) ||
+        session == null ||
+        session.responseHandler != null ||
+        session.ip != request.ip) {
+      return await request.respondJson(403, message: 'Invalid sessionId.');
+    }
+
+    if (webSend.files.isEmpty) {
+      return await request.respondJson(400, message: 'No files available.');
+    }
+
+    final zipEntries = <StreamingZipEntry>[];
+    final fileIds = <String>[];
+    for (final entry in webSend.files.entries) {
+      final f = entry.value;
+      fileIds.add(entry.key);
+      if (f.bytes != null) {
+        zipEntries.add(
+          StreamingZipEntry.bytes(
+            archivePath: f.file.fileName,
+            bytes: Uint8List.fromList(f.bytes!),
+            lastModified: f.file.metadata?.lastModified,
+          ),
+        );
+      } else if (f.path != null && f.path!.startsWith('content://')) {
+        final uri = Uri.parse(f.path!);
+        final size = await UriContent().getContentLength(uri);
+        zipEntries.add(
+          StreamingZipEntry.stream(
+            archivePath: f.file.fileName,
+            streamFactory: () => UriContent().getContentStream(uri),
+            size: size,
+            lastModified: f.file.metadata?.lastModified,
+          ),
+        );
+      } else if (f.path != null) {
+        final size = await File(f.path!).length();
+        zipEntries.add(
+          StreamingZipEntry.file(
+            archivePath: f.file.fileName,
+            filePath: f.path!,
+            size: size,
+            lastModified: f.file.metadata?.lastModified,
+          ),
+        );
+      }
+    }
+
+    request.response
+      ..statusCode = HttpStatus.ok
+      ..headers.set('content-type', 'application/zip')
+      ..headers.set('content-disposition', 'attachment; filename="PulseDrop-Share.zip"');
+
+    try {
+      await request.response.addStream(streamZipArchive(zipEntries));
+      _incrementDownloadCounts(fileIds);
+      for (final id in fileIds) {
+        final f = webSend.files[id];
+        if (f != null) {
+          unawaited(_recordSendHistory(file: f, session: session));
+        }
+      }
+    } finally {
+      await request.response.close();
+    }
+  }
+
+  Future<void> _handleDownload(HttpRequest request, {required bool headOnly}) async {
+    final sessionId = request.uri.queryParameters['sessionId'];
+    if (sessionId == null) {
+      return await request.respondJson(400, message: 'Missing sessionId.');
+    }
+
+    final webSend = server.getStateOrNull()?.webSendState;
+    final session = webSend?.sessions[sessionId];
+    if (webSend == null ||
+        webSend.isExpired ||
+        isPublicClassicShareBlocked(webSend, request) ||
+        session == null ||
+        session.responseHandler != null ||
+        session.ip != request.ip) {
+      return await request.respondJson(403, message: 'Invalid sessionId.');
+    }
+
+    final fileId = request.uri.queryParameters['fileId'];
+    if (fileId == null) {
+      return await request.respondJson(400, message: 'Missing fileId.');
+    }
+
+    final file = webSend.files[fileId];
+    if (file == null) {
+      return await request.respondJson(403, message: 'Invalid fileId.');
+    }
+
+    final fileName = file.file.fileName.replaceAll('/', '-'); // File name may be inside directories
+    final isInlineContent = file.bytes != null; // text message, clipboard content
+
+    if (!isInlineContent) {
+      final path = file.path!;
+      final isContentUri = path.startsWith('content://');
+      if (isContentUri) {
+        final fileSize = await UriContent().getContentLength(Uri.parse(path));
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..headers.set('content-type', 'application/octet-stream')
+          ..headers.set('content-disposition', 'attachment; filename="${Uri.encodeComponent(fileName)}"')
+          ..headers.set(HttpHeaders.acceptRangesHeader, 'none')
+          ..headers.set('content-length', '$fileSize');
+
+        if (headOnly) {
+          await request.response.close();
+          return;
+        }
+
+        final (streamController, subscription) = UriContent().getContentStream(Uri.parse(path)).digested();
+        try {
+          await request.response.addStream(streamController.stream);
+          _incrementDownloadCounts([fileId]);
+          unawaited(_recordSendHistory(file: file, session: session));
+        } finally {
+          await request.response.close();
+          await subscription.cancel();
+        }
+        return;
+      }
+    }
+
+    // Read file size at download time, since the file could have changed since it was selected (#2359, #2043)
+    final fileSize = isInlineContent ? file.bytes!.length : await File(file.path!).length();
+    final rangeHeaders = request.headers[HttpHeaders.rangeHeader];
+    final singleRangeHeader = (rangeHeaders != null && rangeHeaders.length == 1) ? rangeHeaders.first : null;
+    final rangeResult = parseHttpRangeHeader(singleRangeHeader, fileSize);
+
+    if (rangeResult.status == HttpRangeParseStatus.unsatisfiable) {
+      request.response
+        ..statusCode = HttpStatus.requestedRangeNotSatisfiable
+        ..headers.set(HttpHeaders.acceptRangesHeader, 'bytes')
+        ..headers.set(HttpHeaders.contentRangeHeader, 'bytes */$fileSize');
+      await request.response.close();
+      return;
+    }
+
+    final range = rangeResult.range;
+    request.response
+      ..statusCode = range != null ? HttpStatus.partialContent : HttpStatus.ok
+      ..headers.set('content-type', 'application/octet-stream')
+      ..headers.set('content-disposition', 'attachment; filename="${Uri.encodeComponent(fileName)}"')
+      ..headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+
+    if (range != null) {
+      request.response.headers
+        ..set(HttpHeaders.contentRangeHeader, 'bytes ${range.start}-${range.end}/$fileSize')
+        ..set('content-length', '${range.length}');
+    } else {
+      request.response.headers.set('content-length', '$fileSize');
+    }
+
+    if (headOnly) {
+      await request.response.close();
+      return;
+    }
+
+    try {
+      if (isInlineContent) {
+        final bytes = file.bytes!;
+        final payload = range != null
+            ? Uint8List.sublistView(Uint8List.fromList(bytes), range.start, range.end + 1)
+            : bytes;
+        request.response.add(payload);
+      } else {
+        await request.response.addStream(
+          _openLargeChunkFileStream(
+            file.path!,
+            start: range?.start ?? 0,
+            end: range?.end,
+          ),
+        );
+      }
+      if (range == null || range.start == 0) {
+        _incrementDownloadCounts([fileId]);
+        unawaited(_recordSendHistory(file: file, session: session));
+      }
+    } finally {
+      await request.response.close();
+    }
+  }
+
+  Stream<List<int>> _openLargeChunkFileStream(String path, {int start = 0, int? end}) async* {
     const chunkSize = 1024 * 1024; // 1 MiB
     final raf = await File(path).open(mode: FileMode.read);
     try {
-      while (true) {
-        final chunk = await raf.read(chunkSize);
+      if (start > 0) {
+        await raf.setPosition(start);
+      }
+
+      var remaining = end != null ? (end - start + 1) : null;
+      while (remaining == null || remaining > 0) {
+        final toRead = remaining == null ? chunkSize : min(chunkSize, remaining);
+        final chunk = await raf.read(toRead);
         if (chunk.isEmpty) {
           break;
         }
         yield chunk;
+        if (remaining != null) {
+          remaining -= chunk.length;
+        }
       }
     } finally {
       await raf.close();
@@ -532,8 +758,8 @@ class SendController {
   }
 
   void _respondRequest(String sessionId, bool accepted) {
-    final controller = server.getState().webSendState?.sessions[sessionId]?.responseHandler;
-    if (controller == null) {
+    final controller = server.getStateOrNull()?.webSendState?.sessions[sessionId]?.responseHandler;
+    if (controller == null || controller.isClosed) {
       return;
     }
 

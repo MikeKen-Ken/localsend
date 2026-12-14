@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:common/api_route_builder.dart';
 import 'package:common/model/device.dart';
 import 'package:flutter/foundation.dart';
+import 'package:localsend_app/util/ip_helper.dart';
 import 'package:path_provider/path_provider.dart';
 
 const _avatarFileName = 'avatar.png';
@@ -236,12 +237,13 @@ abstract final class AvatarService {
       return avatarUrl.trim();
     }
 
+    final cleanIp = stripIpv6ZoneId(ip);
     final port = device.port > 0 ? device.port : uri.port;
     final scheme = device.https ? 'https' : 'http';
 
     return Uri(
       scheme: scheme,
-      host: ip,
+      host: cleanIp,
       port: port,
       path: uri.path,
       query: uri.hasQuery ? uri.query : null,
@@ -255,7 +257,7 @@ abstract final class AvatarService {
     int? revision,
   }) {
     final scheme = https ? 'https' : 'http';
-    final url = '$scheme://$ip:$port${ApiRoute.avatar.v2}';
+    final url = '$scheme://${formatHostPort(ip, port)}${ApiRoute.avatar.v2}';
     if (revision != null && revision > 0) {
       return '$url?v=$revision';
     }

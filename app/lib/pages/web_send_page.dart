@@ -7,6 +7,7 @@ import 'package:localsend_app/model/cross_file.dart';
 import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
+import 'package:localsend_app/util/ip_helper.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
 import 'package:localsend_app/widget/custom_basic_appbar.dart';
@@ -152,7 +153,7 @@ class _WebSendPageState extends State<WebSendPage> with Refena {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         ...networkState.localIps.map((ip) {
-                          final url = '${_encrypted ? 'https' : 'http'}://$ip:${serverState.port}';
+                          final url = '${_encrypted ? 'https' : 'http'}://${formatHostPort(ip, serverState.port)}';
                           final queryParams = <String, String>{
                             if (webSendState.shareToken != null) 'token': webSendState.shareToken!,
                             if (webSendState.pin != null) 'pin': webSendState.pin!,
@@ -164,9 +165,15 @@ class _WebSendPageState extends State<WebSendPage> with Refena {
                             padding: const EdgeInsets.all(5),
                             child: Row(
                               children: [
-                                SelectableText(
-                                  url,
-                                  style: Theme.of(context).textTheme.bodyMedium,
+                                Expanded(
+                                  child: SingleChildScrollView(
+                                    scrollDirection: Axis.horizontal,
+                                    child: SelectableText(
+                                      url,
+                                      maxLines: 1,
+                                      style: Theme.of(context).textTheme.bodyMedium,
+                                    ),
+                                  ),
                                 ),
                                 const SizedBox(width: 5),
                                 InkWell(
@@ -220,6 +227,21 @@ class _WebSendPageState extends State<WebSendPage> with Refena {
                         }),
                       ],
                     ),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Text(t.webSharePage.sharedFiles, style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: 8),
+                Card(
+                  child: Column(
+                    children: webSendState.files.entries.map((entry) {
+                      final count = webSendState.downloadCounts[entry.key] ?? 0;
+                      return ListTile(
+                        dense: true,
+                        title: Text(entry.value.file.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        trailing: Text(t.webSharePage.downloadedCount(n: count)),
+                      );
+                    }).toList(),
                   ),
                 ),
                 const SizedBox(height: 20),

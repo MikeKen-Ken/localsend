@@ -12,6 +12,7 @@ import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/network/server/controller/web_receive_controller.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/util/file_size_helper.dart';
+import 'package:localsend_app/util/ip_helper.dart';
 import 'package:localsend_app/util/native/open_file.dart';
 import 'package:localsend_app/util/native/open_folder.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
@@ -165,7 +166,7 @@ class _WebReceivePageState extends State<WebReceivePage> with Refena {
             }
 
             final httpReceivePort = ref.notifier(serverProvider).httpReceivePort;
-            final useBrowserHttp = httpReceivePort != null;
+            final useBrowserHttp = httpReceivePort != null || serverState.dualProtocolEnabled;
             final effectivePort = httpReceivePort ?? serverState.port;
             final effectiveHttps = useBrowserHttp ? false : serverState.https;
 
@@ -288,7 +289,7 @@ class WebReceiveBody extends StatelessWidget {
     final scheme = https ? 'https' : 'http';
     return Uri(
       scheme: scheme,
-      host: ip,
+      host: stripIpv6ZoneId(ip),
       port: port,
       path: webReceivePageRoute,
       queryParameters: {'token': token},
@@ -317,9 +318,10 @@ class WebReceiveBody extends StatelessWidget {
             https: effectiveHttps,
             token: webReceiveState.shareToken,
           );
-    final shortAddress = selectedIp == null
+    final hostPort = selectedIp == null ? null : formatHostPort(selectedIp, effectivePort);
+    final shortAddress = hostPort == null
         ? null
-        : (effectiveHttps ? 'https://$selectedIp:$effectivePort' : '$selectedIp:$effectivePort');
+        : (effectiveHttps ? 'https://$hostPort' : hostPort);
 
     final sessions = webReceiveState.sessions.values.toList()
       ..sort((a, b) {
@@ -595,8 +597,11 @@ class _ConnectionCard extends StatelessWidget {
                   spacing: 8,
                   runSpacing: 6,
                   children: localIps.asMap().entries.map((entry) {
+                    final label = isWindowsHotspotIp(entry.value)
+                        ? '${entry.value} (${t.dialogs.qr.hotspotTag})'
+                        : (isGlobalUnicastIpv6(entry.value) ? '${entry.value} (IPv6)' : entry.value);
                     return ChoiceChip(
-                      label: Text(entry.value),
+                      label: Text(label),
                       selected: entry.key == selectedIpIndex,
                       onSelected: (_) => onSelectIp(entry.key),
                     );

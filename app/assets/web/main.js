@@ -116,12 +116,17 @@ function makeRequest(url, method, callback) {
 }
 
 function fetchI18n(then) {
-  makeRequest('/i18n.json', 'GET', function (response) {
+  var i18nUrl = queryToken ? appendQueryParam('/i18n.json', 'token', queryToken) : '/i18n.json';
+  makeRequest(i18nUrl, 'GET', function (response) {
     if (response.status === 200) {
       i18n = JSON.parse(response.responseText);
       renderSenderInfo(i18n);
       then();
+      return;
     }
+    document.getElementById('status-text').innerText = response.status === 403
+      ? 'Share link expired or unauthorized.'
+      : ('Error: ' + response.status);
   });
 }
 
@@ -187,7 +192,8 @@ function handleSuccess(response) {
 }
 
 function refreshUsesStatus() {
-  makeRequest('/i18n.json', 'GET', function (response) {
+  var i18nUrl = queryToken ? appendQueryParam('/i18n.json', 'token', queryToken) : '/i18n.json';
+  makeRequest(i18nUrl, 'GET', function (response) {
     if (response.status !== 200) {
       return;
     }
@@ -211,8 +217,16 @@ function handleFilesDisplay(files, sessionId) {
   }
 
   if (fileKeys.length === 1) {
+    document.getElementById('zip-wrap').style.display = 'none';
     document.getElementById('single-file').innerHTML = html;
   } else {
+    var zipWrap = document.getElementById('zip-wrap');
+    var zipBtn = document.getElementById('zip-download-btn');
+    if (fileKeys.length > 1 && zipWrap && zipBtn) {
+      zipBtn.innerText = i18n.downloadAllZip || 'Download all (ZIP)';
+      zipBtn.href = BASE_URL + '/download-zip?sessionId=' + encodeURIComponent(sessionId);
+      zipWrap.style.display = 'block';
+    }
     document.getElementById('file-list').innerHTML = html;
   }
 }

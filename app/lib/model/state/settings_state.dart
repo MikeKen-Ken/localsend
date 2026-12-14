@@ -34,6 +34,7 @@ class SettingsState with SettingsStateMappable {
   final String? deviceModel;
   final String? avatarUrl;
   final bool shareViaLinkAutoAccept;
+  final bool autoCopyTextFromFavorites;
   final int discoveryTimeout;
   final bool advancedSettings;
 
@@ -63,6 +64,7 @@ class SettingsState with SettingsStateMappable {
     required this.deviceModel,
     required this.avatarUrl,
     required this.shareViaLinkAutoAccept,
+    this.autoCopyTextFromFavorites = false,
     required this.discoveryTimeout,
     required this.advancedSettings,
   });

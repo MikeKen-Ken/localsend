@@ -80,6 +80,17 @@ class FileInfoDialog extends StatelessWidget {
                       SelectableText(entry.timestampString),
                     ],
                   ),
+                  if (entry.sha256 != null && entry.sha256!.isNotEmpty)
+                    TableRow(
+                      children: [
+                        Text(t.dialogs.fileInfo.sha256),
+                        const SizedBox(width: 10),
+                        SelectableText(
+                          entry.sha256!,
+                          style: const TextStyle(fontFamily: 'RobotoMono', fontSize: 12),
+                        ),
+                      ],
+                    ),
                 ],
               ),
               if (entry.isMessage)

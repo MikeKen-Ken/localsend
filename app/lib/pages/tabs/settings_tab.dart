@@ -176,6 +176,13 @@ class SettingsTab extends StatelessWidget {
                         },
                       ),
                       _BooleanEntry(
+                        label: t.settingsTab.receive.autoCopyTextFromFavorites,
+                        value: vm.settings.autoCopyTextFromFavorites,
+                        onChanged: (b) async {
+                          await ref.notifier(settingsProvider).setAutoCopyTextFromFavorites(b);
+                        },
+                      ),
+                      _BooleanEntry(
                         label: t.settingsTab.receive.requirePin,
                         value: vm.settings.receivePin != null,
                         onChanged: (b) async {

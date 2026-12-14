@@ -6,6 +6,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:localsend_app/model/state/network_state.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
+import 'package:localsend_app/util/ip_helper.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:logging/logging.dart';
 import 'package:network_info_plus/network_info_plus.dart' as plugin;
@@ -101,7 +102,8 @@ Future<List<String>> _getIp({
           ))
           .map((interface) => interface.addresses.map((a) => a.address).toList())
           .expand((ip) => ip)
-          .where((ip) => !ip.contains(':')) // ignore IPv6 for now
+          .where((addr) => !addr.contains(':') || isGlobalUnicastIpv6(addr))
+          .map((addr) => addr.contains(':') ? stripIpv6ZoneId(addr) : addr)
           .toList();
 
   final addresses = rankIpAddresses(nativeResult, ip);
@@ -120,6 +122,9 @@ List<String> rankIpAddresses(List<String> nativeResult, String? thirdPartyResult
   final primary = _resolvePrimaryIp(thirdPartyResult, nativeResult);
   return merged._rankIpAddresses(primary);
 }
+
+/// True for Windows Mobile Hotspot default gateway IP (`192.168.137.1`).
+bool isWindowsHotspotIp(String ip) => ip == '192.168.137.1';
 
 /// True for typical home/office WiFi addresses (192.168.x.x, excluding gateway and Android hotspot).
 bool isPreferredHomeWifiIp(String ip) {
@@ -147,6 +152,14 @@ bool isPreferredHomeWifiIp(String ip) {
 
 /// Higher score = more suitable for LAN sharing (QR code, device discovery).
 int lanIpPreferenceScore(String ip) {
+  if (isGlobalUnicastIpv6(ip)) {
+    return 5;
+  }
+
+  if (isWindowsHotspotIp(ip)) {
+    return 25;
+  }
+
   if (ip.endsWith('.1')) {
     return 0;
   }
@@ -181,7 +194,7 @@ int lanIpPreferenceScore(String ip) {
 }
 
 String? _resolvePrimaryIp(String wifiIp, List<String> nativeResult) {
-  if (wifiIp.endsWith('.1')) {
+  if (wifiIp.endsWith('.1') && !isWindowsHotspotIp(wifiIp)) {
     return null;
   }
 

@@ -6,6 +6,7 @@ import 'package:localsend_app/features/avatar/avatar_service.dart';
 import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/network/server/server_utils.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
+import 'package:localsend_app/util/simple_server.dart';
 
 String? resolveAvatarUrlForRequest(ServerUtils server, HttpRequest request) {
   final settings = server.ref.read(settingsProvider);
@@ -16,9 +17,13 @@ String? resolveAvatarUrlForRequest(ServerUtils server, HttpRequest request) {
 
   // HttpRequest.uri often omits host/port/scheme; use the socket the request arrived on.
   final localIps = server.ref.read(localIpProvider).localIps;
-  final localPort = request.connectionInfo?.localPort ?? state.port;
+  final localPort = state.dualProtocolEnabled
+      ? state.port
+      : (request.connectionInfo?.localPort ?? state.port);
   final localIp = _resolveLocalIpForConnection(request, localIps);
-  final https = state.https && localPort == state.port;
+  final https = state.dualProtocolEnabled
+      ? request.isSecureOrigin
+      : (state.https && localPort == state.port);
 
   return AvatarService.resolveAvatarUrl(
     externalAvatarUrl: settings.avatarUrl,
@@ -42,9 +47,12 @@ String? _resolveLocalIpForConnection(HttpRequest request, List<String> localIps)
     return localIps.first;
   }
 
-  final remoteIp = request.connectionInfo?.remoteAddress.address;
-  if (remoteIp == null || remoteIp.contains(':')) {
+  final remoteIp = request.connectionInfo != null ? request.ip : null;
+  if (remoteIp == null) {
     return localIps.firstOrNull;
+  }
+  if (remoteIp.contains(':')) {
+    return localIps.firstWhereOrNull((ip) => ip.contains(':')) ?? localIps.firstOrNull;
   }
 
   final remotePrefix = remoteIp.split('.').take(3).join('.');

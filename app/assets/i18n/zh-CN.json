@@ -45,6 +45,8 @@
   "receiveTab": {
     "title": "接收",
     "receiveViaLink": "通过链接接收",
+    "webWorkspace": "网页双向空间",
+    "webWorkspaceRunning": "双向空间运行中",
     "infoBox": {
       "ip": "IP：",
       "port": "端口：",
@@ -121,6 +123,7 @@
       "title": "接收",
       "quickSave": "@:general.quickSave",
       "quickSaveFromFavorites": "@:general.quickSaveFromFavorites",
+      "autoCopyTextFromFavorites": "收藏设备文本自动写入剪贴板",
       "requirePin": "@:webSharePage.requirePin",
       "destination": "保存目录",
       "downloads": "(下载)",
@@ -186,7 +189,18 @@
     "firewall": {
       "symptom": "此设备可以发送文件至其他设备，但其它设备无法发送文件到此设备。",
       "solution": "这最可能是由防火墙规则设定引起的。你可以通过在端口 {port} 上允许（UDP 和 TCP 的）传入请求来解决这个问题。",
-      "openFirewall": "打开防火墙"
+      "openFirewall": "打开防火墙",
+      "statusAllowed": "防火墙已放行（覆盖全端口）",
+      "statusNotConfigured": "防火墙尚未放行",
+      "statusUnknown": "防火墙状态未知",
+      "allowApp": "一键放行应用（全端口）",
+      "removeRule": "移除规则",
+      "refreshStatus": "重新检测",
+      "programRuleHint": "按程序路径放行 PulseDrop，可同时覆盖主端口及网页收发使用的临时 HTTP 端口。",
+      "badgeAllowed": "防火墙已放行",
+      "badgeNotConfigured": "防火墙未放行",
+      "dialogTitle": "Windows 防火墙状态",
+      "executableLabel": "当前程序路径"
     },
     "noDiscovery": {
       "symptom": "此设备未能发现其他设备。",
@@ -203,6 +217,7 @@
     "deleteHistory": "删除历史记录",
     "empty": "无历史记录。",
     "sentTo": "发送至 {alias}",
+    "sha256Copied": "已复制 SHA-256",
     "entryActions": {
       "open": "打开文件",
       "showInFolder": "在文件管理器中显示",
@@ -289,7 +304,45 @@
     "requirePin": "启用 PIN 密码",
     "pinHint": "PIN 为 “{pin}”",
     "encryptionHint": "PulseDrop 使用自签名证书。您需要在浏览器中允许它。",
-    "pendingRequests": "待处理请求：{n}"
+    "pendingRequests": "待处理请求：{n}",
+    "sharedFiles": "分享的文件",
+    "downloadedCount": "已下载 {n} 次"
+  },
+  "webWorkspacePage": {
+    "title": "网页双向空间",
+    "loading": "正在启动网页双向空间……",
+    "error": "无法启动网页双向空间。",
+    "hint": "手机无需安装 App，扫一次码即可双向互传文件、文件夹并实时同步剪贴板。",
+    "connectedCount": "已连接 {n} 台",
+    "resetLink": "重置链接",
+    "linkResetToast": "双向空间链接已重置",
+    "stopWorkspace": "停止服务",
+    "keepRunning": "后台保持",
+    "stopAndClose": "停止并关闭",
+    "closeDialogTitle": "双向空间仍在运行",
+    "closeDialogContent": "要在后台保持当前双向会话运行，还是立即停止并关闭链接？",
+    "tabShare": "分享到手机",
+    "tabReceived": "已接收文件",
+    "tabClipboard": "剪贴板互传",
+    "addFiles": "选择文件",
+    "addFolder": "选择文件夹",
+    "pasteClipboard": "粘贴截图/文本 (Ctrl+V)",
+    "clearList": "清空",
+    "dropHint": "拖入文件/文件夹，或直接按 Ctrl+V 分享截图与文本",
+    "noSharedFiles": "尚未添加分享文件。",
+    "noReceivedFiles": "尚未接收到文件。",
+    "noClipboardEntries": "尚无剪贴板互传记录。",
+    "openReceiveFolder": "打开接收目录",
+    "autoAcceptUploads": "自动接收上传",
+    "autoCopyClipboard": "自动写入电脑剪贴板",
+    "pushCurrentClipboard": "推送当前剪贴板",
+    "clipboardPlaceholder": "输入文本或链接发送到手机……",
+    "sendClipboard": "发送",
+    "fromPhone": "来自手机",
+    "fromHost": "来自电脑",
+    "openLink": "打开链接",
+    "pinProtect": "启用 PIN 密码",
+    "trafficStats": "↑ {up}  ↓ {down}"
   },
   "webReceivePage": {
     "title": "通过链接接收",
@@ -556,7 +609,8 @@
       "size": "大小：",
       "sender": "发送者：",
       "recipient": "接收者：",
-      "time": "时间："
+      "time": "时间：",
+      "sha256": "SHA-256："
     },
     "fileNameInput": {
       "title": "输入文件名",
@@ -603,6 +657,8 @@
       "useLimitFive": "5 次",
       "useLimitUnlimited": "不限次数",
       "hint": "扫描二维码或复制下方链接即可下载，仅限同一局域网内使用。",
+      "selectIp": "选择网卡地址",
+      "hotspotTag": "热点",
       "httpsBrowserWarning": "已启用 HTTPS，浏览器打开链接时可能提示证书不受信任。请在设置中关闭 HTTPS，或改用 PulseDrop 应用扫码下载。",
       "error": "无法开始分享，请检查网络连接。",
       "scanTitle": "扫描二维码",
@@ -704,7 +760,8 @@
     "size": "大小",
     "filesFrom": "来自 {alias} 的文件",
     "usesStatusLimited": "剩余 {remaining}/{total} 次扫码",
-    "usesStatusUnlimited": "扫码次数：不限"
+    "usesStatusUnlimited": "扫码次数：不限",
+    "downloadAllZip": "一键打包下载 (ZIP)"
   },
   "assetPicker": {
     "@info": "Android 和 iPhone 媒体选择工具的翻译",
@@ -743,7 +800,7 @@
     "preview": "预览",
     "whitelist": "白名单",
     "blacklist": "黑名单",
-    "excludeVpnInterfaces": "排除常用 VPN IP",
-    "excludeVpnInterfacesHint": "内置网段：198.18.0.0/15（Clash / Mihomo fake-ip）、100.64.0.0/10（Tailscale 等）、10.8.0.0/16（OpenVPN 默认池）"
+    "excludeVpnInterfaces": "排除常用 VPN 与虚拟网卡",
+    "excludeVpnInterfacesHint": "内置过滤：198.18.0.0/15（Clash / Mihomo fake-ip）、100.64.0.0/10（Tailscale 等）、10.8.0.0/16（OpenVPN），以及 WSL2 / Hyper-V / VMware / VirtualBox / Docker / Npcap 虚拟适配器"
   }
 }

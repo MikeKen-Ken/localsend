@@ -1,19 +1,24 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:bitsdojo_window/bitsdojo_window.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/features/avatar/avatar_provider.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/pages/qr_scan_page.dart';
 import 'package:localsend_app/pages/receive_history_page.dart';
 import 'package:localsend_app/pages/tabs/receive_tab_vm.dart';
 import 'package:localsend_app/pages/web_receive_page.dart';
+import 'package:localsend_app/pages/web_workspace_page.dart';
 import 'package:localsend_app/provider/animation_provider.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/tv_provider.dart';
+import 'package:localsend_app/provider/windows_firewall_provider.dart';
 import 'package:localsend_app/util/ip_helper.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
+import 'package:localsend_app/util/native/windows_firewall_helper.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
 import 'package:localsend_app/widget/column_list_view.dart';
 import 'package:localsend_app/widget/custom_icon_button.dart';
@@ -214,12 +219,37 @@ class ReceiveTab extends StatelessWidget {
                             ],
                           ),
                           const SizedBox(height: 14),
-                          FilledButton.tonalIcon(
-                            onPressed: () async {
-                              await context.push(() => const WebReceivePage());
-                            },
-                            icon: const Icon(Icons.link),
-                            label: Text(t.receiveTab.receiveViaLink),
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 10,
+                            alignment: WrapAlignment.center,
+                            children: [
+                              FilledButton.tonalIcon(
+                                onPressed: () async {
+                                  await context.push(() => const WebReceivePage());
+                                },
+                                icon: const Icon(Icons.link),
+                                label: Text(t.receiveTab.receiveViaLink),
+                              ),
+                              if (vm.serverState?.webWorkspaceState != null)
+                                FilledButton.icon(
+                                  key: const ValueKey('receive-tab-web-workspace-btn'),
+                                  onPressed: () async {
+                                    await context.push(() => const WebWorkspacePage());
+                                  },
+                                  icon: const Icon(Icons.sync_alt_rounded),
+                                  label: Text(t.receiveTab.webWorkspaceRunning),
+                                )
+                              else
+                                FilledButton.tonalIcon(
+                                  key: const ValueKey('receive-tab-web-workspace-btn'),
+                                  onPressed: () async {
+                                    await context.push(() => const WebWorkspacePage());
+                                  },
+                                  icon: const Icon(Icons.sync_alt_rounded),
+                                  label: Text(t.receiveTab.webWorkspace),
+                                ),
+                            ],
                           ),
                         ],
                       ),
@@ -232,16 +262,31 @@ class ReceiveTab extends StatelessWidget {
           ),
         ),
         Align(
-          alignment: Alignment.topRight,
+          alignment: Alignment.topCenter,
           child: Padding(
             padding: const EdgeInsets.all(20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                _CornerButtons(
-                  showAdvanced: vm.showAdvanced,
-                  toggleAdvanced: vm.toggleAdvanced,
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    if (checkPlatform([TargetPlatform.windows]))
+                      const Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: _WindowsFirewallBadge(),
+                        ),
+                      )
+                    else
+                      const Spacer(),
+                    const SizedBox(width: 8),
+                    _CornerButtons(
+                      showAdvanced: vm.showAdvanced,
+                      toggleAdvanced: vm.toggleAdvanced,
+                    ),
+                  ],
                 ),
                 _InfoBox(vm),
               ],
@@ -316,66 +361,72 @@ class _InfoBox extends StatelessWidget {
           ? Card(
               child: Padding(
                 padding: const EdgeInsets.all(15),
-                child: Table(
-                  columnWidths: const {
-                    0: IntrinsicColumnWidth(),
-                    1: IntrinsicColumnWidth(),
-                    2: IntrinsicColumnWidth(),
-                  },
-                  children: [
-                    TableRow(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Table(
+                      columnWidths: const {
+                        0: IntrinsicColumnWidth(),
+                        1: IntrinsicColumnWidth(),
+                        2: IntrinsicColumnWidth(),
+                      },
                       children: [
-                        Text(t.receiveTab.infoBox.alias),
-                        const SizedBox(width: 10),
-                        SelectableText(vm.serverState?.alias ?? '-'),
-                      ],
-                    ),
-                    TableRow(
-                      children: [
-                        Text(t.receiveTab.infoBox.ip),
-                        const SizedBox(width: 10),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                        TableRow(
                           children: [
-                            if (vm.localIps.isEmpty) Text(t.general.unknown),
-                            ...vm.localIps.map(
-                              (ip) => Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  SelectableText(ip),
-                                  const SizedBox(width: 4),
-                                  InkWell(
-                                    borderRadius: BorderRadius.circular(6),
-                                    onTap: () async {
-                                      await Clipboard.setData(ClipboardData(text: ip));
-                                      if (context.mounted) {
-                                        context.showSnackBar(t.general.copiedToClipboard);
-                                      }
-                                    },
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(2),
-                                      child: Icon(
-                                        Icons.copy_rounded,
-                                        size: 14,
-                                        color: Theme.of(context).colorScheme.primary,
+                            Text(t.receiveTab.infoBox.alias),
+                            const SizedBox(width: 10),
+                            SelectableText(vm.serverState?.alias ?? '-'),
+                          ],
+                        ),
+                        TableRow(
+                          children: [
+                            Text(t.receiveTab.infoBox.ip),
+                            const SizedBox(width: 10),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (vm.localIps.isEmpty) Text(t.general.unknown),
+                                ...vm.localIps.map(
+                                  (ip) => Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      SelectableText(ip),
+                                      const SizedBox(width: 4),
+                                      InkWell(
+                                        borderRadius: BorderRadius.circular(6),
+                                        onTap: () async {
+                                          await Clipboard.setData(ClipboardData(text: ip));
+                                          if (context.mounted) {
+                                            context.showSnackBar(t.general.copiedToClipboard);
+                                          }
+                                        },
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(2),
+                                          child: Icon(
+                                            Icons.copy_rounded,
+                                            size: 14,
+                                            color: Theme.of(context).colorScheme.primary,
+                                          ),
+                                        ),
                                       ),
-                                    ),
+                                    ],
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
+                          ],
+                        ),
+                        TableRow(
+                          children: [
+                            Text(t.receiveTab.infoBox.port),
+                            const SizedBox(width: 10),
+                            SelectableText(vm.serverState?.port.toString() ?? '-'),
                           ],
                         ),
                       ],
                     ),
-                    TableRow(
-                      children: [
-                        Text(t.receiveTab.infoBox.port),
-                        const SizedBox(width: 10),
-                        SelectableText(vm.serverState?.port.toString() ?? '-'),
-                      ],
-                    ),
-                  ],
+                  ),
                 ),
               ),
             )
@@ -482,6 +533,163 @@ class _OnlinePulseRingState extends State<_OnlinePulseRing> with SingleTickerPro
           ),
         ),
       ),
+    );
+  }
+}
+
+class _WindowsFirewallBadge extends StatelessWidget {
+  const _WindowsFirewallBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    final firewallState = context.watch(windowsFirewallProvider);
+    if (firewallState.status == WindowsFirewallStatus.unsupported) {
+      return const SizedBox.shrink();
+    }
+
+    final colorScheme = Theme.of(context).colorScheme;
+    final (icon, color, label) = switch (firewallState.status) {
+      WindowsFirewallStatus.allowed => (
+          Icons.verified_user_outlined,
+          Colors.green,
+          t.troubleshootPage.firewall.badgeAllowed,
+        ),
+      WindowsFirewallStatus.notConfigured => (
+          Icons.gpp_maybe_outlined,
+          colorScheme.warning,
+          t.troubleshootPage.firewall.badgeNotConfigured,
+        ),
+      _ => (
+          Icons.shield_outlined,
+          colorScheme.onSurfaceVariant,
+          t.troubleshootPage.firewall.statusUnknown,
+        ),
+    };
+
+    return Tooltip(
+      message: t.troubleshootPage.firewall.dialogTitle,
+      child: InkWell(
+        key: const ValueKey('windows-firewall-badge'),
+        borderRadius: BorderRadius.circular(999),
+        onTap: () => _showFirewallDialog(context),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: color.withValues(alpha: 0.3)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (firewallState.isBusy)
+                SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: color),
+                )
+              else
+                Icon(icon, size: 15, color: color),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  overflow: TextOverflow.ellipsis,
+                  maxLines: 1,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: color,
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showFirewallDialog(BuildContext context) async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return Consumer(
+          builder: (context, ref) {
+            final state = ref.watch(windowsFirewallProvider);
+            final exePath = state.executablePath ?? Platform.resolvedExecutable;
+            return AlertDialog(
+              title: Text(t.troubleshootPage.firewall.dialogTitle),
+              content: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      switch (state.status) {
+                        WindowsFirewallStatus.allowed => t.troubleshootPage.firewall.statusAllowed,
+                        WindowsFirewallStatus.notConfigured => t.troubleshootPage.firewall.statusNotConfigured,
+                        _ => t.troubleshootPage.firewall.statusUnknown,
+                      },
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      t.troubleshootPage.firewall.programRuleHint,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      '${t.troubleshootPage.firewall.executableLabel}:',
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
+                    const SizedBox(height: 4),
+                    SelectableText(
+                      exePath,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(fontFamily: 'RobotoMono'),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: state.isBusy
+                      ? null
+                      : () async {
+                          await ref.notifier(windowsFirewallProvider).refresh();
+                        },
+                  child: Text(t.troubleshootPage.firewall.refreshStatus),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    await Process.run('wf', [], runInShell: true);
+                  },
+                  child: Text(t.troubleshootPage.firewall.openFirewall),
+                ),
+                if (state.status == WindowsFirewallStatus.allowed)
+                  OutlinedButton(
+                    key: const ValueKey('dialog-remove-firewall-btn'),
+                    onPressed: state.isBusy
+                        ? null
+                        : () async {
+                            await ref.notifier(windowsFirewallProvider).removeRules();
+                          },
+                    child: Text(t.troubleshootPage.firewall.removeRule),
+                  ),
+                FilledButton(
+                  key: const ValueKey('dialog-allow-firewall-btn'),
+                  onPressed: state.isBusy
+                      ? null
+                      : () async {
+                          await ref.notifier(windowsFirewallProvider).allowApp();
+                        },
+                  child: Text(t.troubleshootPage.firewall.allowApp),
+                ),
+              ],
+            );
+          },
+        );
+      },
     );
   }
 }

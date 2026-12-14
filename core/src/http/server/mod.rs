@@ -1,6 +1,7 @@
 mod client_cert_verifier;
 mod collect_to_json;
 mod controller;
+pub mod dual_gateway;
 mod error;
 mod response;
 

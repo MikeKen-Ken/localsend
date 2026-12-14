@@ -86,6 +86,12 @@ class ReceiveHistoryEntryMapper extends ClassMapperBase<ReceiveHistoryEntry> {
     def: false,
     hook: IsOutgoingHook(),
   );
+  static String? _$sha256(ReceiveHistoryEntry v) => v.sha256;
+  static const Field<ReceiveHistoryEntry, String> _f$sha256 = Field(
+    'sha256',
+    _$sha256,
+    opt: true,
+  );
   static DateTime _$timestamp(ReceiveHistoryEntry v) => v.timestamp;
   static const Field<ReceiveHistoryEntry, DateTime> _f$timestamp = Field(
     'timestamp',
@@ -112,6 +118,7 @@ class ReceiveHistoryEntryMapper extends ClassMapperBase<ReceiveHistoryEntry> {
     #senderAvatarUrl: _f$senderAvatarUrl,
     #senderDeviceType: _f$senderDeviceType,
     #isOutgoing: _f$isOutgoing,
+    #sha256: _f$sha256,
     #timestamp: _f$timestamp,
     #timestampString: _f$timestampString,
   };
@@ -130,6 +137,7 @@ class ReceiveHistoryEntryMapper extends ClassMapperBase<ReceiveHistoryEntry> {
       senderAvatarUrl: data.dec(_f$senderAvatarUrl),
       senderDeviceType: data.dec(_f$senderDeviceType),
       isOutgoing: data.dec(_f$isOutgoing),
+      sha256: data.dec(_f$sha256),
       timestamp: data.dec(_f$timestamp),
     );
   }
@@ -217,6 +225,7 @@ abstract class ReceiveHistoryEntryCopyWith<
     String? senderAvatarUrl,
     DeviceType? senderDeviceType,
     bool? isOutgoing,
+    String? sha256,
     DateTime? timestamp,
   });
   ReceiveHistoryEntryCopyWith<$R2, $In, $Out2> $chain<$R2, $Out2>(
@@ -246,6 +255,7 @@ class _ReceiveHistoryEntryCopyWithImpl<$R, $Out>
     Object? senderAvatarUrl = $none,
     Object? senderDeviceType = $none,
     bool? isOutgoing,
+    Object? sha256 = $none,
     DateTime? timestamp,
   }) => $apply(
     FieldCopyWithData({
@@ -261,6 +271,7 @@ class _ReceiveHistoryEntryCopyWithImpl<$R, $Out>
       if (senderAvatarUrl != $none) #senderAvatarUrl: senderAvatarUrl,
       if (senderDeviceType != $none) #senderDeviceType: senderDeviceType,
       if (isOutgoing != null) #isOutgoing: isOutgoing,
+      if (sha256 != $none) #sha256: sha256,
       if (timestamp != null) #timestamp: timestamp,
     }),
   );
@@ -281,6 +292,7 @@ class _ReceiveHistoryEntryCopyWithImpl<$R, $Out>
     senderAvatarUrl: data.get(#senderAvatarUrl, or: $value.senderAvatarUrl),
     senderDeviceType: data.get(#senderDeviceType, or: $value.senderDeviceType),
     isOutgoing: data.get(#isOutgoing, or: $value.isOutgoing),
+    sha256: data.get(#sha256, or: $value.sha256),
     timestamp: data.get(#timestamp, or: $value.timestamp),
   );
 

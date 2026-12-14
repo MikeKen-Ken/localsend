@@ -70,6 +70,8 @@ class TranslationsZhCn extends Translations {
   @override
   late final _TranslationsWebSharePageZhCn webSharePage = _TranslationsWebSharePageZhCn._(_root);
   @override
+  late final _TranslationsWebWorkspacePageZhCn webWorkspacePage = _TranslationsWebWorkspacePageZhCn._(_root);
+  @override
   late final _TranslationsWebReceivePageZhCn webReceivePage = _TranslationsWebReceivePageZhCn._(_root);
   @override
   late final _TranslationsWebCodePageZhCn webCodePage = _TranslationsWebCodePageZhCn._(_root);
@@ -196,6 +198,10 @@ class _TranslationsReceiveTabZhCn extends TranslationsReceiveTabEn {
   @override
   String get receiveViaLink => '通过链接接收';
   @override
+  String get webWorkspace => '网页双向空间';
+  @override
+  String get webWorkspaceRunning => '双向空间运行中';
+  @override
   late final _TranslationsReceiveTabInfoBoxZhCn infoBox = _TranslationsReceiveTabInfoBoxZhCn._(_root);
   @override
   late final _TranslationsReceiveTabQuickSaveZhCn quickSave = _TranslationsReceiveTabQuickSaveZhCn._(_root);
@@ -307,6 +313,8 @@ class _TranslationsReceiveHistoryPageZhCn extends TranslationsReceiveHistoryPage
   String get empty => '无历史记录。';
   @override
   String sentTo({required Object alias}) => '发送至 ${alias}';
+  @override
+  String get sha256Copied => '已复制 SHA-256';
   @override
   late final _TranslationsReceiveHistoryPageEntryActionsZhCn entryActions = _TranslationsReceiveHistoryPageEntryActionsZhCn._(_root);
 }
@@ -452,6 +460,87 @@ class _TranslationsWebSharePageZhCn extends TranslationsWebSharePageEn {
   String get encryptionHint => 'PulseDrop 使用自签名证书。您需要在浏览器中允许它。';
   @override
   String pendingRequests({required Object n}) => '待处理请求：${n}';
+  @override
+  String get sharedFiles => '分享的文件';
+  @override
+  String downloadedCount({required Object n}) => '已下载 ${n} 次';
+}
+
+// Path: webWorkspacePage
+class _TranslationsWebWorkspacePageZhCn extends TranslationsWebWorkspacePageEn {
+  _TranslationsWebWorkspacePageZhCn._(TranslationsZhCn root) : this._root = root, super.internal(root);
+
+  final TranslationsZhCn _root; // ignore: unused_field
+
+  // Translations
+  @override
+  String get title => '网页双向空间';
+  @override
+  String get loading => '正在启动网页双向空间……';
+  @override
+  String get error => '无法启动网页双向空间。';
+  @override
+  String get hint => '手机无需安装 App，扫一次码即可双向互传文件、文件夹并实时同步剪贴板。';
+  @override
+  String connectedCount({required Object n}) => '已连接 ${n} 台';
+  @override
+  String get resetLink => '重置链接';
+  @override
+  String get linkResetToast => '双向空间链接已重置';
+  @override
+  String get stopWorkspace => '停止服务';
+  @override
+  String get keepRunning => '后台保持';
+  @override
+  String get stopAndClose => '停止并关闭';
+  @override
+  String get closeDialogTitle => '双向空间仍在运行';
+  @override
+  String get closeDialogContent => '要在后台保持当前双向会话运行，还是立即停止并关闭链接？';
+  @override
+  String get tabShare => '分享到手机';
+  @override
+  String get tabReceived => '已接收文件';
+  @override
+  String get tabClipboard => '剪贴板互传';
+  @override
+  String get addFiles => '选择文件';
+  @override
+  String get addFolder => '选择文件夹';
+  @override
+  String get pasteClipboard => '粘贴截图/文本 (Ctrl+V)';
+  @override
+  String get clearList => '清空';
+  @override
+  String get dropHint => '拖入文件/文件夹，或直接按 Ctrl+V 分享截图与文本';
+  @override
+  String get noSharedFiles => '尚未添加分享文件。';
+  @override
+  String get noReceivedFiles => '尚未接收到文件。';
+  @override
+  String get noClipboardEntries => '尚无剪贴板互传记录。';
+  @override
+  String get openReceiveFolder => '打开接收目录';
+  @override
+  String get autoAcceptUploads => '自动接收上传';
+  @override
+  String get autoCopyClipboard => '自动写入电脑剪贴板';
+  @override
+  String get pushCurrentClipboard => '推送当前剪贴板';
+  @override
+  String get clipboardPlaceholder => '输入文本或链接发送到手机……';
+  @override
+  String get sendClipboard => '发送';
+  @override
+  String get fromPhone => '来自手机';
+  @override
+  String get fromHost => '来自电脑';
+  @override
+  String get openLink => '打开链接';
+  @override
+  String get pinProtect => '启用 PIN 密码';
+  @override
+  String trafficStats({required Object up, required Object down}) => '↑ ${up}  ↓ ${down}';
 }
 
 // Path: webReceivePage
@@ -885,6 +974,8 @@ class _TranslationsWebZhCn extends TranslationsWebEn {
   String usesStatusLimited({required Object remaining, required Object total}) => '剩余 ${remaining}/${total} 次扫码';
   @override
   String get usesStatusUnlimited => '扫码次数：不限';
+  @override
+  String get downloadAllZip => '一键打包下载 (ZIP)';
 }
 
 // Path: assetPicker
@@ -970,9 +1061,10 @@ class _TranslationsNetworkInterfacesPageZhCn extends TranslationsNetworkInterfac
   @override
   String get blacklist => '黑名单';
   @override
-  String get excludeVpnInterfaces => '排除常用 VPN IP';
+  String get excludeVpnInterfaces => '排除常用 VPN 与虚拟网卡';
   @override
-  String get excludeVpnInterfacesHint => '内置网段：198.18.0.0/15（Clash / Mihomo fake-ip）、100.64.0.0/10（Tailscale 等）、10.8.0.0/16（OpenVPN 默认池）';
+  String get excludeVpnInterfacesHint =>
+      '内置过滤：198.18.0.0/15（Clash / Mihomo fake-ip）、100.64.0.0/10（Tailscale 等）、10.8.0.0/16（OpenVPN），以及 WSL2 / Hyper-V / VMware / VirtualBox / Docker / Npcap 虚拟适配器';
 }
 
 // Path: receiveTab.infoBox
@@ -1107,6 +1199,8 @@ class _TranslationsSettingsTabReceiveZhCn extends TranslationsSettingsTabReceive
   @override
   String get quickSaveFromFavorites => _root.general.quickSaveFromFavorites;
   @override
+  String get autoCopyTextFromFavorites => '收藏设备文本自动写入剪贴板';
+  @override
   String get requirePin => _root.webSharePage.requirePin;
   @override
   String get destination => '保存目录';
@@ -1212,6 +1306,28 @@ class _TranslationsTroubleshootPageFirewallZhCn extends TranslationsTroubleshoot
   String solution({required Object port}) => '这最可能是由防火墙规则设定引起的。你可以通过在端口 ${port} 上允许（UDP 和 TCP 的）传入请求来解决这个问题。';
   @override
   String get openFirewall => '打开防火墙';
+  @override
+  String get statusAllowed => '防火墙已放行（覆盖全端口）';
+  @override
+  String get statusNotConfigured => '防火墙尚未放行';
+  @override
+  String get statusUnknown => '防火墙状态未知';
+  @override
+  String get allowApp => '一键放行应用（全端口）';
+  @override
+  String get removeRule => '移除规则';
+  @override
+  String get refreshStatus => '重新检测';
+  @override
+  String get programRuleHint => '按程序路径放行 PulseDrop，可同时覆盖主端口及网页收发使用的临时 HTTP 端口。';
+  @override
+  String get badgeAllowed => '防火墙已放行';
+  @override
+  String get badgeNotConfigured => '防火墙未放行';
+  @override
+  String get dialogTitle => 'Windows 防火墙状态';
+  @override
+  String get executableLabel => '当前程序路径';
 }
 
 // Path: troubleshootPage.noDiscovery
@@ -1559,6 +1675,8 @@ class _TranslationsDialogsFileInfoZhCn extends TranslationsDialogsFileInfoEn {
   String get recipient => '接收者：';
   @override
   String get time => '时间：';
+  @override
+  String get sha256 => 'SHA-256：';
 }
 
 // Path: dialogs.fileNameInput
@@ -1691,6 +1809,10 @@ class _TranslationsDialogsQrZhCn extends TranslationsDialogsQrEn {
   String get useLimitUnlimited => '不限次数';
   @override
   String get hint => '扫描二维码或复制下方链接即可下载，仅限同一局域网内使用。';
+  @override
+  String get selectIp => '选择网卡地址';
+  @override
+  String get hotspotTag => '热点';
   @override
   String get httpsBrowserWarning => '已启用 HTTPS，浏览器打开链接时可能提示证书不受信任。请在设置中关闭 HTTPS，或改用 PulseDrop 应用扫码下载。';
   @override

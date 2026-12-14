@@ -92,6 +92,7 @@ const _deviceType = 'ls_device_type';
 const _deviceModel = 'ls_device_model';
 const _avatarUrl = 'ls_avatar_url';
 const _shareViaLinkAutoAccept = 'ls_share_via_link_auto_accept';
+const _autoCopyTextFromFavorites = 'ls_auto_copy_text_from_favorites';
 const _qrShareMaxUses = 'ls_qr_share_max_uses';
 const _advancedSettingsKey = 'ls_advanced_settings';
 
@@ -401,6 +402,14 @@ class PersistenceService {
 
   Future<void> setShareViaLinkAutoAccept(bool shareViaLinkAutoAccept) async {
     await _prefs.setBool(_shareViaLinkAutoAccept, shareViaLinkAutoAccept);
+  }
+
+  bool getAutoCopyTextFromFavorites() {
+    return _prefs.getBool(_autoCopyTextFromFavorites) ?? false;
+  }
+
+  Future<void> setAutoCopyTextFromFavorites(bool autoCopy) async {
+    await _prefs.setBool(_autoCopyTextFromFavorites, autoCopy);
   }
 
   int getQrShareMaxUses() {

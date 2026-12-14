@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:localsend_app/util/native/file_saver.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -187,6 +188,64 @@ void main() {
         ),
         throwsA(anything),
       );
+    });
+
+    test('computes side-channel SHA-256, verifies expectedSha256 match, and deletes mismatched file', () async {
+      final largePayload = Uint8List.fromList(List<int>.generate(400 * 1024 + 7, (i) => (i * 29 + 11) & 0xFF));
+      final expectedHash = sha256.convert(largePayload).toString();
+
+      String? reportedHash;
+      final (_, okPath) = await saveFile(
+        destinationDirectory: tempDir.path,
+        fileName: 'verified.bin',
+        saveToGallery: false,
+        isImage: false,
+        expectedSize: largePayload.length,
+        expectedSha256: expectedHash.toUpperCase(),
+        onSha256Computed: (h) => reportedHash = h,
+        stream: Stream.fromIterable([
+          Uint8List.sublistView(largePayload, 0, 200 * 1024),
+          Uint8List.sublistView(largePayload, 200 * 1024),
+        ]),
+        onProgress: (_) {},
+        createdDirectories: {},
+      );
+      expect(reportedHash, expectedHash);
+      expect(File(okPath!).existsSync(), isTrue);
+
+      // Small-file atomic path also computes and verifies SHA-256
+      final smallPayload = Uint8List.fromList([10, 20, 30, 40]);
+      final smallHash = sha256.convert(smallPayload).toString();
+      String? smallReported;
+      await saveFile(
+        destinationDirectory: tempDir.path,
+        fileName: 'small_ok.bin',
+        saveToGallery: false,
+        isImage: false,
+        expectedSize: smallPayload.length,
+        onSha256Computed: (h) => smallReported = h,
+        stream: Stream.value(smallPayload),
+        onProgress: (_) {},
+        createdDirectories: {},
+      );
+      expect(smallReported, smallHash);
+
+      // Mismatch deletes partial/target file and throws
+      await expectLater(
+        () => saveFile(
+          destinationDirectory: tempDir.path,
+          fileName: 'corrupted.bin',
+          saveToGallery: false,
+          isImage: false,
+          expectedSize: largePayload.length,
+          expectedSha256: 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+          stream: Stream.value(largePayload),
+          onProgress: (_) {},
+          createdDirectories: {},
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(File(p.join(tempDir.path, 'corrupted.bin')).existsSync(), isFalse);
     });
   });
 }

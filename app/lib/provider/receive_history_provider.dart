@@ -77,6 +77,7 @@ class AddHistoryEntryAction extends AsyncReduxAction<ReceiveHistoryService, List
   final String? senderAvatarUrl;
   final DeviceType? senderDeviceType;
   final bool isOutgoing;
+  final String? sha256;
   final DateTime timestamp;
   final bool persistImmediately;
 
@@ -93,6 +94,7 @@ class AddHistoryEntryAction extends AsyncReduxAction<ReceiveHistoryService, List
     this.senderAvatarUrl,
     this.senderDeviceType,
     this.isOutgoing = false,
+    this.sha256,
     required this.timestamp,
     this.persistImmediately = true,
   });
@@ -117,6 +119,7 @@ class AddHistoryEntryAction extends AsyncReduxAction<ReceiveHistoryService, List
         senderAvatarUrl: senderAvatarUrl,
         senderDeviceType: senderDeviceType,
         isOutgoing: isOutgoing,
+        sha256: sha256,
         timestamp: timestamp,
       ),
       ...state,

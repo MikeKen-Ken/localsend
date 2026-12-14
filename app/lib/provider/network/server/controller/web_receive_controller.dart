@@ -20,6 +20,7 @@ import 'package:localsend_app/provider/network/server/controller/short_code_cont
 import 'package:localsend_app/provider/network/server/server_utils.dart';
 import 'package:localsend_app/provider/receive_history_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
+import 'package:localsend_app/util/chunked_upload_store.dart';
 import 'package:localsend_app/util/file_path_helper.dart';
 import 'package:localsend_app/util/native/directories.dart';
 import 'package:localsend_app/util/native/file_saver.dart';
@@ -44,6 +45,9 @@ const webReceiveScriptRoute = '/web-receive-app.js';
 const webReceiveInfoRoute = '/api/localsend/v2/web-receive/info';
 const webReceivePrepareUploadRoute = '/api/localsend/v2/web-receive/prepare-upload';
 const webReceiveUploadRoute = '/api/localsend/v2/web-receive/upload';
+const webReceiveUploadStatusRoute = '/api/localsend/v2/web-receive/upload-status';
+const webReceiveUploadChunkRoute = '/api/localsend/v2/web-receive/upload-chunk';
+const webReceiveUploadFinishRoute = '/api/localsend/v2/web-receive/upload-finish';
 const webReceiveCancelRoute = '/api/localsend/v2/web-receive/cancel';
 
 class _WebReceiveAbortedException implements Exception {
@@ -92,6 +96,8 @@ class WebReceiveController {
   SimpleServer? _httpReceiveServer;
   int? httpReceivePort;
 
+  final ChunkedUploadStore _chunkedStore = ChunkedUploadStore();
+
   String _routeAlias = '';
   String? _destinationDirectoryOverride;
 
@@ -123,7 +129,7 @@ class WebReceiveController {
 
   Future<void> _startHttpReceiveServer() async {
     final state = server.getStateOrNull();
-    if (state == null || !state.https || _httpReceiveServer != null) {
+    if (state == null || !state.https || state.dualProtocolEnabled || _httpReceiveServer != null) {
       return;
     }
 
@@ -150,7 +156,7 @@ class WebReceiveController {
           scope: ShortCodeScope.receiveOnly,
         );
 
-        final httpServer = await HttpServer.bind('0.0.0.0', port);
+        final httpServer = await bindDualStackHttpServer(port: port);
         _httpReceiveServer = SimpleServer.start(server: httpServer, routes: router);
         httpReceivePort = port;
         return;
@@ -248,6 +254,18 @@ class WebReceiveController {
       await _handleUpload(request);
     });
 
+    router.get(webReceiveUploadStatusRoute, (HttpRequest request) async {
+      await _handleUploadStatus(request);
+    });
+
+    router.post(webReceiveUploadChunkRoute, (HttpRequest request) async {
+      await _handleUploadChunk(request);
+    });
+
+    router.post(webReceiveUploadFinishRoute, (HttpRequest request) async {
+      await _handleUploadFinish(request);
+    });
+
     router.post(webReceiveCancelRoute, (HttpRequest request) async {
       await _handleCancel(request);
     });
@@ -314,14 +332,14 @@ class WebReceiveController {
       return await request.respondJson(403, body: {'message': 'Use limit reached.', 'reason': 'consumed'});
     }
 
-    final pinAttempts = Map<String, int>.from(initialState.pinAttempts);
-    final pinCorrect = await checkPin(
-      server: server,
+    final pinCorrect = await checkPinWithAtomicUpdate(
       pin: initialState.pin,
-      pinAttempts: pinAttempts,
+      readPinAttempts: () => _webReceiveState?.pinAttempts ?? const {},
+      updatePinAttempts: (updater) {
+        _updateWebReceiveState((s) => s.copyWith(pinAttempts: updater(s.pinAttempts)));
+      },
       request: request,
     );
-    _updateWebReceiveState((s) => s.copyWith(pinAttempts: pinAttempts));
     if (!pinCorrect) {
       return;
     }
@@ -602,6 +620,7 @@ class WebReceiveController {
 
     String? filePath;
     bool savedToGallery = false;
+    String? computedSha256;
     try {
       final guardedStream = _guardUploadStream(
         source: request,
@@ -616,6 +635,7 @@ class WebReceiveController {
         isImage: receivingFile.fileType == FileType.image,
         stream: guardedStream,
         expectedSize: receivingFile.size >= 0 ? receivingFile.size : null,
+        onSha256Computed: (digest) => computedSha256 = digest,
         onProgress: (savedBytes) {
           _updateSessionFile(
             sessionId,
@@ -636,6 +656,7 @@ class WebReceiveController {
           path: filePath,
           savedToGallery: savedToGallery,
           errorMessage: null,
+          sha256: computedSha256,
         ),
       );
 
@@ -653,6 +674,7 @@ class WebReceiveController {
                 fileSize: receivingFile.size,
                 senderAlias: session.deviceInfo,
                 senderDeviceType: DeviceType.web,
+                sha256: computedSha256,
                 timestamp: DateTime.now().toUtc(),
                 persistImmediately: false,
               ),
@@ -701,6 +723,274 @@ class WebReceiveController {
     }
   }
 
+  Future<({WebReceiveSession session, WebReceiveFile file, String uploadId})?> _validateChunkedRequest(
+    HttpRequest request,
+  ) async {
+    final token = request.uri.queryParameters['token'];
+    final sessionId = request.uri.queryParameters['sessionId'];
+    final fileId = request.uri.queryParameters['fileId'];
+    final fileToken = request.uri.queryParameters['fileToken'];
+
+    if (token == null || sessionId == null || fileId == null || fileToken == null) {
+      await request.respondJson(400, message: 'Missing parameters.');
+      return null;
+    }
+
+    final state = _webReceiveState;
+    if (state == null || state.shareToken != token) {
+      await request.respondJson(403, message: 'Web receive is disabled or invalid.');
+      return null;
+    }
+    if (state.isExpired) {
+      await request.respondJson(403, message: 'This receive link has expired.');
+      return null;
+    }
+
+    final session = state.sessions[sessionId];
+    if (session == null || session.ip != request.ip) {
+      await request.respondJson(403, message: 'Invalid session.');
+      return null;
+    }
+    if (session.status != SessionStatus.sending && session.status != SessionStatus.finishedWithErrors) {
+      await request.respondJson(409, message: 'Session is not accepting uploads.');
+      return null;
+    }
+
+    final receivingFile = session.files[fileId];
+    if (receivingFile == null ||
+        receivingFile.uploadToken != fileToken ||
+        (receivingFile.status != FileStatus.queue && receivingFile.status != FileStatus.sending)) {
+      await request.respondJson(403, message: 'Invalid file token.');
+      return null;
+    }
+
+    return (session: session, file: receivingFile, uploadId: '${sessionId}_$fileId');
+  }
+
+  Future<ChunkedUploadSessionSnapshot> _ensureChunkedUploadInitialized({
+    required WebReceiveSession session,
+    required WebReceiveFile file,
+    required String uploadId,
+  }) async {
+    final existing = _chunkedStore.getStatus(uploadId);
+    if (existing != null) {
+      return existing;
+    }
+
+    final settings = server.ref.read(settingsProvider);
+    final saveToGallery = checkPlatformWithGallery() && settings.saveToGallery;
+    final shouldSaveToGallery = saveToGallery && (file.fileType == FileType.image || file.fileType == FileType.video);
+
+    return _chunkedStore.initUpload(
+      uploadId: uploadId,
+      destinationDirectory: session.destinationDirectory,
+      fileName: file.fileName,
+      expectedSize: file.size,
+      saveToGallery: shouldSaveToGallery,
+      isImage: file.fileType == FileType.image,
+      androidSdkInt: server.ref.read(deviceInfoProvider).androidSdkInt,
+      onProgress: (savedBytes) {
+        _updateSessionFile(
+          session.sessionId,
+          file.id,
+          (f) => f.copyWith(status: FileStatus.sending, savedBytes: savedBytes, errorMessage: null),
+        );
+      },
+    );
+  }
+
+  Future<void> _handleUploadStatus(HttpRequest request) async {
+    final validated = await _validateChunkedRequest(request);
+    if (validated == null) {
+      return;
+    }
+    try {
+      final snapshot = await _ensureChunkedUploadInitialized(
+        session: validated.session,
+        file: validated.file,
+        uploadId: validated.uploadId,
+      );
+      await request.respondJson(
+        200,
+        body: {
+          'receivedBytes': snapshot.receivedBytes,
+          'expectedSize': snapshot.expectedSize,
+          'chunkSize': kDefaultWebUploadChunkSize,
+        },
+      );
+    } on ChunkedUploadBusyException catch (e) {
+      await request.respondJson(409, message: e.toString());
+    }
+  }
+
+  Future<void> _handleUploadChunk(HttpRequest request) async {
+    final validated = await _validateChunkedRequest(request);
+    if (validated == null) {
+      return;
+    }
+    final rawOffset = request.uri.queryParameters['offset'] ?? '0';
+    final offset = int.tryParse(rawOffset);
+    if (offset == null || offset < 0) {
+      return await request.respondJson(400, message: 'Invalid offset.');
+    }
+
+    final chunkBytes = await request.readBytesBoundedOrRespond413(kDefaultWebUploadChunkSize);
+    if (chunkBytes == null) {
+      return;
+    }
+
+    try {
+      await _ensureChunkedUploadInitialized(
+        session: validated.session,
+        file: validated.file,
+        uploadId: validated.uploadId,
+      );
+
+      if (validated.file.status == FileStatus.queue) {
+        _updateSessionFile(
+          validated.session.sessionId,
+          validated.file.id,
+          (f) => f.copyWith(status: FileStatus.sending, errorMessage: null),
+        );
+      }
+
+      final receivedBytes = await _chunkedStore.appendChunk(
+        uploadId: validated.uploadId,
+        offset: offset,
+        bytes: chunkBytes,
+      );
+      return await request.respondJson(200, body: {'receivedBytes': receivedBytes});
+    } on ChunkedUploadBusyException catch (e) {
+      return await request.respondJson(409, message: e.toString());
+    } on ChunkedUploadNotFoundException catch (e) {
+      return await request.respondJson(404, message: e.toString());
+    } on ChunkedUploadOffsetException catch (e) {
+      return await request.respondJson(
+        409,
+        body: {
+          'message': e.toString(),
+          'receivedBytes': e.expectedOffset,
+        },
+      );
+    } on ChunkedUploadSizeException catch (e) {
+      return await request.respondJson(400, message: e.message);
+    }
+  }
+
+  Future<void> _handleUploadFinish(HttpRequest request) async {
+    final validated = await _validateChunkedRequest(request);
+    if (validated == null) {
+      return;
+    }
+
+    String? expectedSha256 = request.uri.queryParameters['sha256'];
+    if (expectedSha256 == null) {
+      try {
+        final bodyStr = await request.readAsString();
+        if (bodyStr.trim().isNotEmpty) {
+          final decoded = jsonDecode(bodyStr);
+          if (decoded is Map && decoded['sha256'] is String) {
+            expectedSha256 = decoded['sha256'] as String;
+          }
+        }
+      } catch (_) {}
+    }
+
+    try {
+      await _ensureChunkedUploadInitialized(
+        session: validated.session,
+        file: validated.file,
+        uploadId: validated.uploadId,
+      );
+
+      final result = await _chunkedStore.finalize(
+        uploadId: validated.uploadId,
+        createdDirectories: validated.session.createdDirectories,
+        expectedSha256: expectedSha256,
+      );
+
+      _updateSessionFile(
+        validated.session.sessionId,
+        validated.file.id,
+        (f) => f.copyWith(
+          status: FileStatus.finished,
+          savedBytes: result.size,
+          path: result.savedToGallery ? null : result.finalPath,
+          savedToGallery: result.savedToGallery,
+          errorMessage: null,
+          sha256: result.sha256,
+        ),
+      );
+
+      unawaited(
+        server.ref
+            .redux(receiveHistoryProvider)
+            .dispatchAsync(
+              AddHistoryEntryAction(
+                entryId: validated.file.id,
+                fileName: validated.file.fileName,
+                fileType: validated.file.fileType,
+                path: result.savedToGallery ? null : result.finalPath,
+                savedToGallery: result.savedToGallery,
+                isMessage: false,
+                fileSize: result.size,
+                senderAlias: validated.session.deviceInfo,
+                senderDeviceType: DeviceType.web,
+                sha256: result.sha256,
+                timestamp: DateTime.now().toUtc(),
+                persistImmediately: false,
+              ),
+            ),
+      );
+
+      _finalizeSessionStatusIfDone(validated.session.sessionId);
+      return await request.respondJson(
+        200,
+        body: {
+          'status': 'ok',
+          'sha256': result.sha256,
+        },
+      );
+    } on ChunkedUploadBusyException catch (e) {
+      return await request.respondJson(409, message: e.toString());
+    } on ChunkedUploadIntegrityException catch (e) {
+      _updateSessionFile(
+        validated.session.sessionId,
+        validated.file.id,
+        (f) => f.copyWith(status: FileStatus.failed, errorMessage: e.toString()),
+      );
+      _finalizeSessionStatusIfDone(validated.session.sessionId);
+      return await request.respondJson(422, message: e.toString());
+    } on ChunkedUploadSizeException catch (e) {
+      _updateSessionFile(
+        validated.session.sessionId,
+        validated.file.id,
+        (f) => f.copyWith(status: FileStatus.failed, errorMessage: e.message),
+      );
+      _finalizeSessionStatusIfDone(validated.session.sessionId);
+      return await request.respondJson(400, message: e.message);
+    } catch (e, st) {
+      _logger.severe('Failed to finalize chunked upload', e, st);
+      _updateSessionFile(
+        validated.session.sessionId,
+        validated.file.id,
+        (f) => f.copyWith(status: FileStatus.failed, errorMessage: e.toString()),
+      );
+      _finalizeSessionStatusIfDone(validated.session.sessionId);
+      return await request.respondJson(500, message: 'Failed to finalize upload.');
+    }
+  }
+
+  Future<void> _abortSessionChunks(String sessionId) async {
+    final session = _webReceiveState?.sessions[sessionId];
+    if (session == null) {
+      return;
+    }
+    for (final fileId in session.files.keys) {
+      await _chunkedStore.abort('${sessionId}_$fileId');
+    }
+  }
+
   Future<void> _handleCancel(HttpRequest request) async {
     final token = request.uri.queryParameters['token'];
     final sessionId = request.uri.queryParameters['sessionId'];
@@ -726,6 +1016,7 @@ class WebReceiveController {
         responseHandler: null,
       ),
     );
+    await _abortSessionChunks(sessionId);
     return await request.respondJson(200, body: {'status': 'canceled'});
   }
 
@@ -761,6 +1052,9 @@ class WebReceiveController {
 
   Future<void> clearWebReceive() async {
     final current = _webReceiveState;
+    server.setState(
+      (oldState) => oldState?.copyWith(webReceiveState: null),
+    );
     if (current != null) {
       for (final session in current.sessions.values) {
         final controller = session.responseHandler;
@@ -771,14 +1065,13 @@ class WebReceiveController {
       }
     }
 
+    await _chunkedStore.cleanupAll();
     _destinationDirectoryOverride = null;
     await _stopHttpReceiveServer();
-    server.setState(
-      (oldState) => oldState?.copyWith(webReceiveState: null),
-    );
   }
 
   void regenerateWebReceiveToken({Duration? expiry}) {
+    unawaited(_chunkedStore.cleanupAll());
     final current = _webReceiveState;
     if (current == null) {
       return;
@@ -892,6 +1185,7 @@ class WebReceiveController {
         responseHandler: null,
       ),
     );
+    unawaited(_abortSessionChunks(sessionId));
   }
 
   void _respondRequest(String sessionId, bool accepted) {

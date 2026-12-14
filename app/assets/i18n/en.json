@@ -45,6 +45,8 @@
   "receiveTab": {
     "title": "Receive",
     "receiveViaLink": "Receive via link",
+    "webWorkspace": "Web Workspace",
+    "webWorkspaceRunning": "Workspace Running",
     "infoBox": {
       "ip": "IP:",
       "port": "Port:",
@@ -121,6 +123,7 @@
       "title": "Receive",
       "quickSave": "@:general.quickSave",
       "quickSaveFromFavorites": "@:general.quickSaveFromFavorites",
+      "autoCopyTextFromFavorites": "Auto-copy text from favorites",
       "requirePin": "@:webSharePage.requirePin",
       "destination": "Save to folder",
       "downloads": "(Downloads)",
@@ -186,7 +189,18 @@
     "firewall": {
       "symptom": "This device can send files to other devices but other devices cannot send files to this device.",
       "solution": "This is most likely a firewall issue. You can solve this by allowing incoming connections (UDP and TCP) on port {port}.",
-      "openFirewall": "Open Firewall"
+      "openFirewall": "Open Firewall",
+      "statusAllowed": "Firewall allowed (all ports)",
+      "statusNotConfigured": "Firewall not allowed yet",
+      "statusUnknown": "Firewall status unavailable",
+      "allowApp": "Allow app (all ports)",
+      "removeRule": "Remove rule",
+      "refreshStatus": "Re-check",
+      "programRuleHint": "Authorizes this PulseDrop executable so both the main port and temporary Web Share/Receive HTTP ports are reachable.",
+      "badgeAllowed": "Firewall allowed",
+      "badgeNotConfigured": "Firewall blocked?",
+      "dialogTitle": "Windows Firewall Status",
+      "executableLabel": "Executable path"
     },
     "noDiscovery": {
       "symptom": "This device cannot discover other devices.",
@@ -203,8 +217,8 @@
     "preview": "Preview",
     "whitelist": "Whitelist",
     "blacklist": "Blacklist",
-    "excludeVpnInterfaces": "Exclude common VPN IPs",
-    "excludeVpnInterfacesHint": "Built-in ranges: 198.18.0.0/15 (Clash / Mihomo fake-ip), 100.64.0.0/10 (Tailscale, etc.), 10.8.0.0/16 (OpenVPN)"
+    "excludeVpnInterfaces": "Exclude common VPN / virtual interfaces",
+    "excludeVpnInterfacesHint": "Built-in filters: 198.18.0.0/15 (Clash / Mihomo fake-ip), 100.64.0.0/10 (Tailscale, etc.), 10.8.0.0/16 (OpenVPN), and WSL2 / Hyper-V / VMware / VirtualBox / Docker / Npcap virtual adapters"
   },
   "receiveHistoryPage": {
     "title": "History",
@@ -212,6 +226,7 @@
     "deleteHistory": "Delete history",
     "empty": "The history is empty.",
     "sentTo": "Sent to {alias}",
+    "sha256Copied": "SHA-256 copied to clipboard",
     "entryActions": {
       "open": "Open file",
       "showInFolder": "Show in folder",
@@ -298,7 +313,45 @@
     "requirePin": "Require PIN",
     "pinHint": "The PIN is \"{pin}\"",
     "encryptionHint": "PulseDrop uses a self-signed certificate. You need to accept it in your browser.",
-    "pendingRequests": "Pending requests: {n}"
+    "pendingRequests": "Pending requests: {n}",
+    "sharedFiles": "Shared files",
+    "downloadedCount": "Downloaded {n}x"
+  },
+  "webWorkspacePage": {
+    "title": "Web Workspace",
+    "loading": "Starting Web Workspace…",
+    "error": "Could not start Web Workspace.",
+    "hint": "Scan once with your phone camera to send/receive files and sync clipboard in both directions without installing an app.",
+    "connectedCount": "{n} connected",
+    "resetLink": "Reset link",
+    "linkResetToast": "Workspace link reset",
+    "stopWorkspace": "Stop Workspace",
+    "keepRunning": "Keep running",
+    "stopAndClose": "Stop & close",
+    "closeDialogTitle": "Web Workspace is running",
+    "closeDialogContent": "Keep the bidirectional session running in the background or stop and close it?",
+    "tabShare": "Share to phone",
+    "tabReceived": "Received",
+    "tabClipboard": "Clipboard",
+    "addFiles": "Add files",
+    "addFolder": "Add folder",
+    "pasteClipboard": "Paste (Ctrl+V)",
+    "clearList": "Clear",
+    "dropHint": "Drop files/folders here or press Ctrl+V to share screenshots & text",
+    "noSharedFiles": "No shared files yet.",
+    "noReceivedFiles": "No received files yet.",
+    "noClipboardEntries": "No clipboard messages yet.",
+    "openReceiveFolder": "Open folder",
+    "autoAcceptUploads": "Auto-accept uploads",
+    "autoCopyClipboard": "Auto-write phone text to PC clipboard",
+    "pushCurrentClipboard": "Push clipboard",
+    "clipboardPlaceholder": "Enter text or URL to send to phone…",
+    "sendClipboard": "Send",
+    "fromPhone": "From phone",
+    "fromHost": "From PC",
+    "openLink": "Open link",
+    "pinProtect": "Require PIN",
+    "trafficStats": "↑ {up}  ↓ {down}"
   },
   "webReceivePage": {
     "title": "Receive via link",
@@ -566,7 +619,8 @@
       "size": "Size:",
       "sender": "Sender:",
       "recipient": "Recipient:",
-      "time": "Time:"
+      "time": "Time:",
+      "sha256": "SHA-256:"
     },
     "fileNameInput": {
       "title": "Enter file name",
@@ -613,6 +667,8 @@
       "useLimitFive": "5 uses",
       "useLimitUnlimited": "Unlimited",
       "hint": "Scan the QR code or copy the link below. Only works on the same local network.",
+      "selectIp": "Network address",
+      "hotspotTag": "Hotspot",
       "httpsBrowserWarning": "HTTPS is enabled. Browsers may warn about an untrusted certificate. Disable HTTPS in settings, or scan with the PulseDrop app instead.",
       "error": "Could not start sharing. Check your network connection.",
       "scanTitle": "Scan QR Code",
@@ -714,7 +770,8 @@
     "size": "Size",
     "filesFrom": "Files from {alias}",
     "usesStatusLimited": "{remaining}/{total} scans remaining",
-    "usesStatusUnlimited": "Scans: unlimited"
+    "usesStatusUnlimited": "Scans: unlimited",
+    "downloadAllZip": "Download all (ZIP)"
   },
   "assetPicker": {
     "@info": "Translations for the Media selection tool for Android and iPhone",

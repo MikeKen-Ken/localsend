@@ -1,0 +1,179 @@
+import 'package:common/model/file_status.dart';
+import 'package:common/model/file_type.dart';
+import 'package:flutter/material.dart';
+// ignore: depend_on_referenced_packages
+import 'package:flutter_test/flutter_test.dart';
+import 'package:localsend_app/config/theme.dart';
+import 'package:localsend_app/gen/strings.g.dart';
+import 'package:localsend_app/model/persistence/color_mode.dart';
+import 'package:localsend_app/model/state/server/web_workspace_state.dart';
+import 'package:localsend_app/pages/web_workspace_page.dart';
+import 'package:localsend_app/util/short_code_guard.dart';
+
+WebWorkspaceState _sampleWorkspaceState({
+  bool autoCopyClipboard = true,
+}) {
+  return WebWorkspaceState(
+    shareToken: 'ws-token-123',
+    shortCode: '654321',
+    shortCodeGuard: const ShortCodeGuardState(),
+    pin: null,
+    pinAttempts: const {},
+    expiresAt: DateTime.now().add(const Duration(hours: 2)),
+    autoCopyClipboard: autoCopyClipboard,
+    autoAcceptUploads: true,
+    destinationDirectory: '/tmp/downloads',
+    sharedFiles: {
+      'sf1': const WebWorkspaceSharedItem(
+        id: 'sf1',
+        fileName: 'photos/holiday.jpg',
+        size: 2048000,
+        fileType: FileType.image,
+        path: '/tmp/holiday.jpg',
+        downloadCount: 3,
+      ),
+    },
+    receivedFiles: {
+      'rf1': WebWorkspaceReceivedItem(
+        id: 'rf1',
+        fileName: 'backup.zip',
+        size: 4096000,
+        fileType: FileType.other,
+        status: FileStatus.finished,
+        savedBytes: 4096000,
+        path: '/tmp/downloads/backup.zip',
+        sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+        senderLabel: 'iPhone 16 Pro',
+        senderIp: '192.168.1.45',
+        timestamp: DateTime(2026, 12, 14, 15, 0),
+      ),
+    },
+    clipboardEntries: [
+      WebWorkspaceClipboardEntry(
+        id: 'c1',
+        text: 'OTP: 889911',
+        fromHost: false,
+        senderLabel: 'iPhone 16 Pro',
+        timestamp: DateTime(2026, 12, 14, 15, 1),
+      ),
+    ],
+    connectedClients: {
+      'cli1': WebWorkspaceClient(
+        clientId: 'cli1',
+        ip: '192.168.1.45',
+        deviceInfo: 'Safari (iOS)',
+        connectedAt: DateTime(2026, 12, 14, 15, 0),
+      ),
+    },
+    totalBytesUp: 4096000,
+    totalBytesDown: 2048000,
+  );
+}
+
+Widget _buildTestApp({
+  required WebWorkspaceState state,
+  int selectedIpIndex = 0,
+  ValueChanged<int>? onSelectIp,
+  ValueChanged<bool>? onToggleAutoCopyClipboard,
+  ValueChanged<String>? onSendClipboardText,
+}) {
+  return TranslationProvider(
+    child: MaterialApp(
+      theme: getTheme(ColorMode.localsend, Brightness.light, null),
+      home: Scaffold(
+        appBar: AppBar(title: Text(t.webWorkspacePage.title)),
+        body: WebWorkspaceBody(
+          state: state,
+          localIps: const ['192.168.1.100', '192.168.137.1'],
+          selectedIpIndex: selectedIpIndex,
+          effectivePort: 53319,
+          effectiveHttps: false,
+          onSelectIp: onSelectIp ?? (_) {},
+          onRotateShortCode: () {},
+          onResetLink: () {},
+          onStopWorkspace: () {},
+          onTogglePin: (_) async {},
+          onToggleAutoAcceptUploads: (_) {},
+          onToggleAutoCopyClipboard: onToggleAutoCopyClipboard ?? (_) {},
+          onAddFiles: () {},
+          onAddFolder: () {},
+          onPasteShare: () {},
+          onClearShared: () {},
+          onRemoveShared: (_) {},
+          onOpenReceiveFolder: () {},
+          onAcceptUpload: (_) {},
+          onDeclineUpload: (_) {},
+          onPushCurrentClipboard: () {},
+          onSendClipboardText: onSendClipboardText ?? (_) {},
+          onClearClipboard: () {},
+        ),
+      ),
+    ),
+  );
+}
+
+void main() {
+  setUp(() {
+    LocaleSettings.setLocaleSync(AppLocale.en);
+  });
+
+  testWidgets('renders wide desktop layout, hotspot selector, shared/received/clipboard tabs without overflow', (tester) async {
+    tester.view.physicalSize = const Size(1100, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    int? tappedIpIndex;
+    bool? toggledAutoCopy;
+    String? sentClipboardText;
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        state: _sampleWorkspaceState(),
+        onSelectIp: (i) => tappedIpIndex = i,
+        onToggleAutoCopyClipboard: (v) => toggledAutoCopy = v,
+        onSendClipboardText: (txt) => sentClipboardText = txt,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('192.168.137.1 (Hotspot)'), findsOneWidget);
+    expect(find.textContaining('Downloaded 3x'), findsOneWidget);
+
+    await tester.tap(find.text('192.168.137.1 (Hotspot)'));
+    await tester.pumpAndSettle();
+    expect(tappedIpIndex, 1);
+
+    // Switch to Received tab and verify SHA-256 badge
+    await tester.tap(find.textContaining(t.webWorkspacePage.tabReceived));
+    await tester.pumpAndSettle();
+    expect(find.text('backup.zip'), findsOneWidget);
+    expect(find.text('SHA-256: e3b0c442…'), findsOneWidget);
+
+    // Switch to Clipboard tab, verify entry, toggle auto-copy, and send text
+    await tester.tap(find.textContaining(t.webWorkspacePage.tabClipboard));
+    await tester.pumpAndSettle();
+    expect(find.text('OTP: 889911'), findsOneWidget);
+
+    await tester.tap(find.text(t.webWorkspacePage.autoCopyClipboard));
+    await tester.pumpAndSettle();
+    expect(toggledAutoCopy, isFalse);
+
+    await tester.enterText(find.byType(TextField), 'https://example.com');
+    await tester.tap(find.text(t.webWorkspacePage.sendClipboard));
+    await tester.pumpAndSettle();
+    expect(sentClipboardText, 'https://example.com');
+  });
+
+  testWidgets('renders mobile narrow layout (390x844) without overflow', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(_buildTestApp(state: _sampleWorkspaceState()));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('workspace-short-code-card')), findsOneWidget);
+  });
+}

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:common/model/device.dart';
 import 'package:common/model/session_status.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/persistence/receive_history_entry.dart';
@@ -15,6 +16,7 @@ import 'package:localsend_app/util/native/directories.dart';
 import 'package:localsend_app/util/native/open_file.dart';
 import 'package:localsend_app/util/native/open_folder.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
+import 'package:localsend_app/util/ui/snackbar.dart';
 import 'package:localsend_app/widget/custom_basic_appbar.dart';
 import 'package:localsend_app/widget/device_avatar.dart';
 import 'package:localsend_app/widget/dialogs/file_info_dialog.dart';
@@ -202,6 +204,30 @@ class ReceiveHistoryPage extends StatelessWidget {
                                   softWrap: false,
                                   style: const TextStyle(color: Colors.grey),
                                 ),
+                                if (entry.sha256 != null && entry.sha256!.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 4),
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(6),
+                                      onTap: () async {
+                                        await Clipboard.setData(ClipboardData(text: entry.sha256!));
+                                        if (context.mounted) {
+                                          context.showSnackBar(t.receiveHistoryPage.sha256Copied);
+                                        }
+                                      },
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          'SHA-256: ${entry.sha256!.length > 8 ? '${entry.sha256!.substring(0, 8)}…' : entry.sha256!}',
+                                          style: Theme.of(context).textTheme.labelSmall?.copyWith(fontFamily: 'RobotoMono'),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                               ],
                             ),
                           ),

@@ -14,13 +14,16 @@ import 'package:localsend_app/provider/network/server/controller/receive_control
 import 'package:localsend_app/provider/network/server/controller/send_controller.dart';
 import 'package:localsend_app/provider/network/server/controller/short_code_controller.dart';
 import 'package:localsend_app/provider/network/server/controller/web_receive_controller.dart';
+import 'package:localsend_app/provider/network/server/controller/web_workspace_controller.dart';
 import 'package:localsend_app/provider/network/server/server_utils.dart';
 import 'package:localsend_app/provider/security_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/util/alias_generator.dart';
+import 'package:localsend_app/util/native/rust_dual_gateway.dart';
 import 'package:localsend_app/util/simple_server.dart';
 import 'package:logging/logging.dart';
 import 'package:refena_flutter/refena_flutter.dart';
+import 'package:uuid/uuid.dart';
 
 final _logger = Logger('Server');
 
@@ -83,11 +86,15 @@ class ServerService extends Notifier<ServerState?> {
   late final _receiveController = ReceiveController(_serverUtils);
   late final _sendController = SendController(_serverUtils);
   late final _webReceiveController = WebReceiveController(_serverUtils);
+  late final _webWorkspaceController = WebWorkspaceController(_serverUtils);
   late final _shortCodeController = ShortCodeController(
     _serverUtils,
     getHttpSharePort: () => _sendController.httpSharePort,
     getHttpReceivePort: () => _webReceiveController.httpReceivePort,
+    getHttpWorkspacePort: () => _webWorkspaceController.httpWorkspacePort,
   );
+
+  RustDualGatewayHandle? _dualGatewayHandle;
 
   ServerService();
 
@@ -106,8 +113,29 @@ class ServerService extends Notifier<ServerState?> {
     );
   }
 
+    var _lifecycleTail = Future<void>.value();
+
+  Future<T> _enqueueLifecycle<T>(Future<T> Function() op) {
+    final completer = Completer<T>();
+    _lifecycleTail = _lifecycleTail.then((_) async {
+      try {
+        completer.complete(await op());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
   /// Starts the server.
   Future<ServerState?> startServer({
+    required String alias,
+    required int port,
+    required bool https,
+  }) =>
+      _enqueueLifecycle(() => _startServerImpl(alias: alias, port: port, https: https));
+
+  Future<ServerState?> _startServerImpl({
     required String alias,
     required int port,
     required bool https,
@@ -146,6 +174,10 @@ class ServerService extends Notifier<ServerState?> {
       router: router,
       alias: alias,
     );
+    _webWorkspaceController.installRoutes(
+      router: router,
+      alias: alias,
+    );
     _shortCodeController.installRoutes(
       router: router,
       alias: alias,
@@ -154,34 +186,70 @@ class ServerService extends Notifier<ServerState?> {
 
     _logger.info('Starting server...');
 
-    final HttpServer httpServer;
+    SimpleServer? server;
+    var boundPort = port;
+    var dualProtocolEnabled = false;
+
     if (https) {
       final securityContext = ref.read(securityProvider);
-      httpServer = await HttpServer.bindSecure(
-        '0.0.0.0',
-        port,
-        SecurityContext()
-          ..usePrivateKeyBytes(securityContext.privateKey.codeUnits)
-          ..useCertificateChainBytes(securityContext.certificate.codeUnits),
+      final proxySecret = const Uuid().v4();
+      final loopbackHttp = await bindDualStackHttpServer(
+        port: 0,
+        addressOverride: InternetAddress.loopbackIPv4,
       );
-      _logger.info('Server started. (Port: $port, HTTPS only)');
-    } else {
-      httpServer = await HttpServer.bind(
-        '0.0.0.0',
-        port,
+      final loopbackSimple = SimpleServer.start(
+        server: loopbackHttp,
+        routes: router,
+        trustedProxySecret: proxySecret,
       );
-      _logger.info('Server started. (Port: $port, HTTP only)');
+
+      final gatewayHandle = RustDualGateway.tryStart(
+        listenPort: port,
+        upstreamPort: loopbackHttp.port,
+        proxySecret: proxySecret,
+        certPem: securityContext.certificate,
+        keyPem: securityContext.privateKey,
+      );
+
+      if (gatewayHandle != null) {
+        _dualGatewayHandle = gatewayHandle;
+        server = loopbackSimple;
+        boundPort = gatewayHandle.boundPort;
+        dualProtocolEnabled = true;
+        _logger.info('Rust dual-protocol gateway started. (Port: $boundPort, HTTP+HTTPS same port, upstream: ${loopbackHttp.port})');
+      } else {
+        await loopbackSimple.close();
+      }
     }
 
-    final server = SimpleServer.start(server: httpServer, routes: router);
+    if (server == null) {
+      final HttpServer httpServer;
+      if (https) {
+        final securityContext = ref.read(securityProvider);
+        httpServer = await bindDualStackHttpServer(
+          port: port,
+          securityContext: SecurityContext()
+            ..usePrivateKeyBytes(securityContext.privateKey.codeUnits)
+            ..useCertificateChainBytes(securityContext.certificate.codeUnits),
+        );
+        boundPort = httpServer.port;
+        _logger.info('Server started. (Port: $boundPort, HTTPS dual-stack)');
+      } else {
+        httpServer = await bindDualStackHttpServer(port: port);
+        boundPort = httpServer.port;
+        _logger.info('Server started. (Port: $boundPort, HTTP dual-stack)');
+      }
+      server = SimpleServer.start(server: httpServer, routes: router);
+    }
 
     final newServerState = ServerState(
       httpServer: server,
       alias: alias,
-      port: port,
+      port: boundPort,
       https: https,
       session: null,
       webSendState: null,
+      dualProtocolEnabled: dualProtocolEnabled,
       pinAttempts: {},
     );
 
@@ -189,24 +257,34 @@ class ServerService extends Notifier<ServerState?> {
     return newServerState;
   }
 
-  Future<void> stopServer() async {
+  Future<void> stopServer() => _enqueueLifecycle(_stopServerImpl);
+
+  Future<void> _stopServerImpl() async {
     _logger.info('Stopping server...');
+    await _webWorkspaceController.clearWebWorkspace();
     await _webReceiveController.clearWebReceive();
-    _sendController.clearWebSend();
+    await _sendController.clearWebSend();
+    await _dualGatewayHandle?.stop();
+    _dualGatewayHandle = null;
     await state?.httpServer.close();
     state = null;
     _logger.info('Server stopped.');
   }
 
-  Future<ServerState?> restartServerFromSettings() async {
-    await stopServer();
-    return await startServerFromSettings();
-  }
+  Future<ServerState?> restartServerFromSettings() => _enqueueLifecycle(() async {
+        await _stopServerImpl();
+        return await _startServerImpl(
+          alias: ref.read(settingsProvider).alias,
+          port: ref.read(settingsProvider).port,
+          https: ref.read(settingsProvider).https,
+        );
+      });
 
-  Future<ServerState?> restartServer({required String alias, required int port, required bool https}) async {
-    await stopServer();
-    return await startServer(alias: alias, port: port, https: https);
-  }
+  Future<ServerState?> restartServer({required String alias, required int port, required bool https}) =>
+      _enqueueLifecycle(() async {
+        await _stopServerImpl();
+        return await _startServerImpl(alias: alias, port: port, https: https);
+      });
 
   void acceptFileRequest(Map<String, String> fileNameMap) {
     _receiveController.acceptFileRequest(fileNameMap);
@@ -256,7 +334,7 @@ class ServerService extends Notifier<ServerState?> {
 
   /// Clears the web send state without stopping the server.
   void clearWebSend() {
-    _sendController.clearWebSend();
+    unawaited(_sendController.clearWebSend());
   }
 
   /// Updates the web send pin.
@@ -351,6 +429,81 @@ class ServerService extends Notifier<ServerState?> {
 
   void cancelWebReceiveSession(String sessionId) {
     _webReceiveController.cancelWebReceiveSession(sessionId);
+  }
+
+  /// Plain-HTTP port for Web Workspace when main server uses HTTPS.
+  int? get httpWorkspacePort => _webWorkspaceController.httpWorkspacePort;
+
+  Future<void> initializeWebWorkspace({
+    List<CrossFile> initialFiles = const [],
+    Duration? expiry = defaultWebWorkspaceExpiry,
+    bool autoCopyClipboard = true,
+    bool autoAcceptUploads = true,
+    String? pin,
+  }) async {
+    await _webWorkspaceController.initializeWebWorkspace(
+      initialFiles: initialFiles,
+      expiry: expiry,
+      autoCopyClipboard: autoCopyClipboard,
+      autoAcceptUploads: autoAcceptUploads,
+      pin: pin,
+    );
+  }
+
+  Future<void> clearWebWorkspace() async {
+    await _webWorkspaceController.clearWebWorkspace();
+  }
+
+  void addWebWorkspaceSharedFiles(List<CrossFile> files) {
+    _webWorkspaceController.addSharedFiles(files);
+  }
+
+  void removeWebWorkspaceSharedFile(String fileId) {
+    _webWorkspaceController.removeSharedFile(fileId);
+  }
+
+  void clearWebWorkspaceSharedFiles() {
+    _webWorkspaceController.clearSharedFiles();
+  }
+
+  void pushWebWorkspaceClipboard(String text) {
+    _webWorkspaceController.pushHostClipboard(text);
+  }
+
+  void clearWebWorkspaceClipboard() {
+    _webWorkspaceController.clearClipboardEntries();
+  }
+
+  void setWebWorkspaceAutoCopyClipboard(bool enabled) {
+    _webWorkspaceController.setAutoCopyClipboard(enabled);
+  }
+
+  void setWebWorkspaceAutoAcceptUploads(bool enabled) {
+    _webWorkspaceController.setAutoAcceptUploads(enabled);
+  }
+
+  void setWebWorkspacePin(String? pin) {
+    _webWorkspaceController.setPin(pin);
+  }
+
+  void setWebWorkspaceDestinationDir(String directoryPath) {
+    _webWorkspaceController.setDestinationDirectory(directoryPath);
+  }
+
+  void regenerateWebWorkspaceShortCode() {
+    _webWorkspaceController.regenerateShortCode();
+  }
+
+  Future<void> regenerateWebWorkspaceToken({Duration? expiry}) async {
+    await _webWorkspaceController.regenerateToken(expiry: expiry);
+  }
+
+  void acceptWebWorkspaceUpload(String fileId) {
+    _webWorkspaceController.acceptUpload(fileId);
+  }
+
+  void declineWebWorkspaceUpload(String fileId) {
+    _webWorkspaceController.declineUpload(fileId);
   }
 }
 

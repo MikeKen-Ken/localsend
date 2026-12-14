@@ -14,6 +14,7 @@ class WebReceiveFile {
   final String? path;
   final bool savedToGallery;
   final String? errorMessage;
+  final String? sha256;
 
   const WebReceiveFile({
     required this.id,
@@ -26,6 +27,7 @@ class WebReceiveFile {
     this.path,
     this.savedToGallery = false,
     this.errorMessage,
+    this.sha256,
   });
 
   double get progress => size == 0 ? (status == FileStatus.finished ? 1.0 : 0.0) : (savedBytes / size).clamp(0.0, 1.0);
@@ -41,6 +43,7 @@ class WebReceiveFile {
     Object? path = _unset,
     bool? savedToGallery,
     Object? errorMessage = _unset,
+    Object? sha256 = _unset,
   }) {
     return WebReceiveFile(
       id: id ?? this.id,
@@ -53,6 +56,7 @@ class WebReceiveFile {
       path: identical(path, _unset) ? this.path : path as String?,
       savedToGallery: savedToGallery ?? this.savedToGallery,
       errorMessage: identical(errorMessage, _unset) ? this.errorMessage : errorMessage as String?,
+      sha256: identical(sha256, _unset) ? this.sha256 : sha256 as String?,
     );
   }
 }

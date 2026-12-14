@@ -18,6 +18,7 @@ class WebSendState with WebSendStateMappable {
   final ShortCodeGuardState shortCodeGuard;
   final DateTime? expiresAt; // auto-expire time
   final int useCount; // number of successful prepare-download accesses
+  final Map<String, int> downloadCounts; // fileId -> completed downloads
 
   const WebSendState({
     required this.sessions,
@@ -31,6 +32,7 @@ class WebSendState with WebSendStateMappable {
     this.shortCodeGuard = const ShortCodeGuardState(),
     this.expiresAt,
     this.useCount = 0,
+    this.downloadCounts = const {},
   });
 
   bool get isExpired => expiresAt != null && DateTime.now().isAfter(expiresAt!);
@@ -43,6 +45,6 @@ class WebSendState with WebSendStateMappable {
 
   @override
   String toString() {
-    return 'WebSendState(sessions: $sessions, files: <${files.keys}>, autoAccept: $autoAccept, pin: $pin, pinAttempts: $pinAttempts, maxUses: $maxUses, shareToken: $shareToken, shortCode: $shortCode, shortCodeGuard: $shortCodeGuard, expiresAt: $expiresAt, useCount: $useCount)';
+    return 'WebSendState(sessions: $sessions, files: <${files.keys}>, autoAccept: $autoAccept, pin: $pin, pinAttempts: $pinAttempts, maxUses: $maxUses, shareToken: $shareToken, shortCode: $shortCode, shortCodeGuard: $shortCodeGuard, expiresAt: $expiresAt, useCount: $useCount, downloadCounts: $downloadCounts)';
   }
 }

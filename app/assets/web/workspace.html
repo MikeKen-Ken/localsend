@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <title>PulseDrop Workspace</title>
+  <style>
+    :root {
+      --bg: #f4f7fb;
+      --card: #ffffff;
+      --card-soft: #eff6ff;
+      --text: #0f172a;
+      --muted: #52637a;
+      --border: #dbe6f5;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --accent: #06b6d4;
+      --success: #16a34a;
+      --warn: #d97706;
+      --danger: #dc2626;
+      --shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+    }
+
+    html[data-theme="dark"] {
+      --bg: #0b1120;
+      --card: #111c33;
+      --card-soft: #162646;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --border: #233354;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --accent: #22d3ee;
+      --success: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 16px 12px 48px;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 720px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--primary), var(--accent));
+      color: #fff;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+    }
+
+    .brand-title {
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--primary);
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .host-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .avatar {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      object-fit: cover;
+      background: linear-gradient(135deg, var(--primary), var(--accent));
+      color: #fff;
+      font-weight: 700;
+      font-size: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .host-meta {
+      flex: 1;
+      min-width: 160px;
+    }
+
+    .host-name {
+      font-weight: 700;
+      font-size: 16px;
+    }
+
+    .host-sub {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 2px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--card-soft);
+      color: var(--primary);
+      border: 1px solid var(--border);
+    }
+
+    .pill.ok { color: var(--success); }
+    .pill.warn { color: var(--warn); }
+    .pill.err { color: var(--danger); }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+
+    .section-title {
+      font-size: 15px;
+      font-weight: 700;
+      margin: 0;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border: none;
+      border-radius: 10px;
+      padding: 9px 14px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      background: var(--primary);
+      color: #fff;
+      text-decoration: none;
+      transition: opacity 0.15s ease;
+    }
+
+    .btn:disabled { opacity: 0.48; cursor: not-allowed; }
+    .btn:hover:not(:disabled) { opacity: 0.92; }
+
+    .btn-outline {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .btn-sm {
+      padding: 6px 10px;
+      font-size: 12px;
+      border-radius: 8px;
+    }
+
+    .btn-danger {
+      background: var(--danger);
+      color: #fff;
+    }
+
+    .btn-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .dropzone {
+      border: 1.5px dashed var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+      background: var(--card-soft);
+      cursor: pointer;
+      margin-bottom: 10px;
+    }
+
+    .dropzone.dragover {
+      border-color: var(--primary);
+    }
+
+    .input, textarea {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 14px;
+    }
+
+    textarea {
+      min-height: 76px;
+      resize: vertical;
+    }
+
+    .list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .item-row {
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .item-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .item-name {
+      font-weight: 600;
+      font-size: 14px;
+      word-break: break-all;
+      flex: 1;
+    }
+
+    .item-meta {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--border);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--primary), var(--accent));
+      transition: width 0.12s linear;
+    }
+
+    .banner {
+      display: none;
+      padding: 10px 14px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--card);
+    }
+    .banner.show { display: block; }
+    .banner.ok { border-color: var(--success); color: var(--success); }
+    .banner.warn { border-color: var(--warn); color: var(--warn); }
+    .banner.err { border-color: var(--danger); color: var(--danger); }
+
+    .clip-text {
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 13px;
+      margin: 0;
+    }
+
+    .muted-empty {
+      font-size: 13px;
+      color: var(--muted);
+      text-align: center;
+      padding: 10px 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="topbar">
+      <div class="brand">
+        <div class="brand-mark">P</div>
+        <div class="brand-title" id="brand-title">PulseDrop Workspace</div>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="btn btn-outline btn-sm" id="lang-btn">EN</button>
+        <button type="button" class="btn btn-outline btn-sm" id="theme-btn">☀ / ☾</button>
+      </div>
+    </div>
+
+    <div class="banner" id="status-banner"></div>
+
+    <div class="card" id="host-card" style="display:none;">
+      <div class="host-row">
+        <div id="avatar-wrap" class="avatar">P</div>
+        <div class="host-meta">
+          <div class="host-name" id="host-name">PulseDrop</div>
+          <div class="host-sub">
+            <span class="pill" id="sse-badge">Connecting…</span>
+            <span id="expiry-badge" class="pill"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" id="pin-card" style="display:none;">
+      <h3 class="section-title" id="pin-title">PIN Required</h3>
+      <div style="display:flex; gap:8px; margin-top:10px;">
+        <input id="pin-input" class="input" type="password" placeholder="PIN">
+        <button id="pin-submit-btn" class="btn" type="button">Unlock</button>
+      </div>
+    </div>
+
+    <div id="workspace-panels" style="display:none; flex-direction:column; gap:14px;">
+      <!-- 1. Send to PC (8 MB Chunked Resumable Upload) -->
+      <div class="card">
+        <div class="section-head">
+          <h2 class="section-title" id="upload-title">Send to PC</h2>
+          <input id="sender-name-input" class="input" style="max-width:190px; padding:5px 10px; font-size:12px;" placeholder="Device name">
+        </div>
+        <div class="dropzone" id="dropzone">
+          <div id="drop-hint" style="font-size:13px; color:var(--muted); margin-bottom:10px;">Tap below or drop files (8 MB chunked resume)</div>
+          <div class="btn-row" style="justify-content:center;">
+            <button type="button" class="btn btn-sm" id="pick-media-btn">Photos / Videos</button>
+            <button type="button" class="btn btn-outline btn-sm" id="pick-files-btn">Any Files</button>
+          </div>
+          <input id="media-input" type="file" accept="image/*,video/*" multiple style="display:none;">
+          <input id="file-input" type="file" multiple style="display:none;">
+        </div>
+        <div id="upload-controls" class="btn-row" style="display:none; justify-content:space-between; align-items:center;">
+          <span id="upload-summary" style="font-size:12px; color:var(--muted);"></span>
+          <div class="btn-row">
+            <button type="button" class="btn btn-danger btn-sm" id="cancel-upload-btn" style="display:none;">Cancel</button>
+            <button type="button" class="btn btn-outline btn-sm" id="clear-queue-btn">Clear</button>
+            <button type="button" class="btn btn-sm" id="start-upload-btn">Send Files</button>
+          </div>
+        </div>
+        <div id="upload-list" class="list"></div>
+      </div>
+
+      <!-- 2. Shared from PC -->
+      <div class="card">
+        <div class="section-head">
+          <h2 class="section-title" id="shared-title">Files from PC</h2>
+          <a id="download-zip-btn" class="btn btn-sm" style="display:none;" href="#">Download all (ZIP)</a>
+        </div>
+        <div id="shared-list" class="list"></div>
+      </div>
+
+      <!-- 3. Bi-directional Live Clipboard -->
+      <div class="card">
+        <div class="section-head">
+          <h2 class="section-title" id="clip-title">Live Clipboard</h2>
+          <span id="clip-auto-badge" class="pill" style="display:none;"></span>
+        </div>
+        <textarea id="clip-input" placeholder="Paste OTP, URL, or text to push to PC…"></textarea>
+        <div class="btn-row" style="justify-content:flex-end; margin-top:8px;">
+          <button type="button" class="btn btn-sm" id="clip-send-btn">Push to PC</button>
+        </div>
+        <div id="clip-list" class="list"></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var m = /[?&]token=([^&]+)/.exec(window.location.search || '');
+      var s = document.createElement('script');
+      s.src = '/workspace-app.js' + (m ? ('?token=' + m[1]) : '');
+      s.onerror = function () {
+        var b = document.getElementById('status-banner');
+        if (b) {
+          b.className = 'banner err show';
+          b.textContent = 'Failed to load workspace script. Please re-scan the QR code.';
+        }
+      };
+      document.body.appendChild(s);
+    })();
+  </script>
+</body>
+</html>

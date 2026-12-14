@@ -5,7 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:localsend_app/features/avatar/avatar_server_helper.dart';
 import 'package:localsend_app/gen/assets.gen.dart';
 import 'package:localsend_app/gen/strings.g.dart';
+import 'package:localsend_app/provider/network/server/controller/send_controller.dart';
 import 'package:localsend_app/provider/network/server/controller/web_receive_controller.dart';
+import 'package:localsend_app/provider/network/server/controller/web_workspace_controller.dart';
 import 'package:localsend_app/provider/network/server/server_utils.dart';
 import 'package:localsend_app/util/short_code_guard.dart';
 import 'package:localsend_app/util/simple_server.dart';
@@ -18,24 +20,27 @@ enum ShortCodeScope {
   all,
   sendOnly,
   receiveOnly,
+  workspaceOnly,
 }
 
 final _shortPathRegex = RegExp(r'^/(\d{3}-?\d{3})/?$');
 
-enum _TargetKind { send, receive }
+enum _TargetKind { send, receive, workspace }
 
 class _ActiveTargets {
   final bool sendActive;
   final bool receiveActive;
+  final bool workspaceActive;
   final String? inactiveReason; // 'expired' | 'consumed' | 'inactive'
 
   const _ActiveTargets({
     required this.sendActive,
     required this.receiveActive,
+    this.workspaceActive = false,
     this.inactiveReason,
   });
 
-  bool get hasAnyActive => sendActive || receiveActive;
+  bool get hasAnyActive => sendActive || receiveActive || workspaceActive;
 }
 
 /// Handles short-code browser entry (`GET /`, `GET /<6-digit>`) and JSON resolution
@@ -45,6 +50,7 @@ class ShortCodeController {
   final Future<String> Function(String assetPath)? _loadAsset;
   final int? Function()? _getHttpSharePort;
   final int? Function()? _getHttpReceivePort;
+  final int? Function()? _getHttpWorkspacePort;
   final DateTime Function() _nowProvider;
 
   ShortCodeController(
@@ -52,10 +58,12 @@ class ShortCodeController {
     Future<String> Function(String assetPath)? loadAsset,
     int? Function()? getHttpSharePort,
     int? Function()? getHttpReceivePort,
+    int? Function()? getHttpWorkspacePort,
     DateTime Function()? nowProvider,
   })  : _loadAsset = loadAsset,
         _getHttpSharePort = getHttpSharePort,
         _getHttpReceivePort = getHttpReceivePort,
+        _getHttpWorkspacePort = getHttpWorkspacePort,
         _nowProvider = nowProvider ?? DateTime.now;
 
   Future<void> _respondAsset(
@@ -76,8 +84,9 @@ class ShortCodeController {
 
   _ActiveTargets _inspectTargets(ShortCodeScope scope) {
     final state = server.getStateOrNull();
-    final sendState = scope == ShortCodeScope.receiveOnly ? null : state?.webSendState;
-    final receiveState = scope == ShortCodeScope.sendOnly ? null : state?.webReceiveState;
+    final sendState = (scope == ShortCodeScope.all || scope == ShortCodeScope.sendOnly) ? state?.webSendState : null;
+    final receiveState = (scope == ShortCodeScope.all || scope == ShortCodeScope.receiveOnly) ? state?.webReceiveState : null;
+    final workspaceState = (scope == ShortCodeScope.all || scope == ShortCodeScope.workspaceOnly) ? state?.webWorkspaceState : null;
 
     final sendActive = sendState != null &&
         !sendState.isInvalid &&
@@ -86,19 +95,26 @@ class ShortCodeController {
     final receiveActive = receiveState != null &&
         receiveState.isAcceptingNewRequests &&
         receiveState.shortCode.isNotEmpty;
+    final workspaceActive = workspaceState != null &&
+        workspaceState.isAcceptingRequests &&
+        workspaceState.shortCode.isNotEmpty;
 
-    if (sendActive || receiveActive) {
+    if (sendActive || receiveActive || workspaceActive) {
       return _ActiveTargets(
         sendActive: sendActive,
         receiveActive: receiveActive,
+        workspaceActive: workspaceActive,
       );
     }
 
-    final isExpired = (sendState != null && sendState.isExpired) || (receiveState != null && receiveState.isExpired);
+    final isExpired = (sendState != null && sendState.isExpired) ||
+        (receiveState != null && receiveState.isExpired) ||
+        (workspaceState != null && workspaceState.isExpired);
     if (isExpired) {
       return const _ActiveTargets(
         sendActive: false,
         receiveActive: false,
+        workspaceActive: false,
         inactiveReason: 'expired',
       );
     }
@@ -109,6 +125,7 @@ class ShortCodeController {
       return const _ActiveTargets(
         sendActive: false,
         receiveActive: false,
+        workspaceActive: false,
         inactiveReason: 'consumed',
       );
     }
@@ -116,6 +133,7 @@ class ShortCodeController {
     return const _ActiveTargets(
       sendActive: false,
       receiveActive: false,
+      workspaceActive: false,
       inactiveReason: 'inactive',
     );
   }
@@ -153,11 +171,16 @@ class ShortCodeController {
 
   Future<void> _handleRootGet(HttpRequest request, ShortCodeScope scope) async {
     final state = server.getStateOrNull();
-    final sendState = scope == ShortCodeScope.receiveOnly ? null : state?.webSendState;
-    final receiveState = scope == ShortCodeScope.sendOnly ? null : state?.webReceiveState;
+    final sendState = (scope == ShortCodeScope.all || scope == ShortCodeScope.sendOnly) ? state?.webSendState : null;
+    final receiveState = (scope == ShortCodeScope.all || scope == ShortCodeScope.receiveOnly) ? state?.webReceiveState : null;
+    final workspaceState = (scope == ShortCodeScope.all || scope == ShortCodeScope.workspaceOnly) ? state?.webWorkspaceState : null;
 
     if (sendState != null && !sendState.isInvalid) {
       if (sendState.shareToken == null) {
+        if (isPublicClassicShareBlocked(sendState, request)) {
+          await _respondAsset(request, 403, Assets.web.error403);
+          return;
+        }
         // Classic "Share via link" mode without token protection.
         await _respondAsset(request, 200, Assets.web.index);
         return;
@@ -178,7 +201,8 @@ class ShortCodeController {
       return;
     }
 
-    if (receiveState != null && receiveState.isAcceptingNewRequests) {
+    if ((receiveState != null && receiveState.isAcceptingNewRequests) ||
+        (workspaceState != null && workspaceState.isAcceptingRequests)) {
       await _respondAsset(request, 200, webCodePageAsset);
       return;
     }
@@ -204,9 +228,10 @@ class ShortCodeController {
       return;
     }
 
-    final mode = (targets.sendActive && targets.receiveActive)
+    final activeCount = (targets.sendActive ? 1 : 0) + (targets.receiveActive ? 1 : 0) + (targets.workspaceActive ? 1 : 0);
+    final mode = activeCount > 1
         ? 'both'
-        : (targets.sendActive ? 'send' : 'receive');
+        : (targets.sendActive ? 'send' : (targets.receiveActive ? 'receive' : 'workspace'));
 
     await request.respondJson(
       200,
@@ -311,6 +336,22 @@ class ShortCodeController {
       return;
     }
 
+    if (outcome.matchedKind == _TargetKind.workspace) {
+      final token = outcome.token!;
+      await request.respondJson(
+        200,
+        body: {
+          'mode': 'workspace',
+          'token': token,
+          'redirectPath': '$webWorkspacePageRoute?token=${Uri.encodeQueryComponent(token)}',
+          'requirePin': outcome.requirePin,
+          'alias': alias,
+          'httpPort': _getHttpWorkspacePort?.call(),
+        },
+      );
+      return;
+    }
+
     final verifyResult = outcome.verifyResult!;
     switch (verifyResult.status) {
       case ShortCodeVerifyStatus.invalid:
@@ -378,6 +419,15 @@ class ShortCodeController {
       return;
     }
 
+    if (outcome.matchedKind == _TargetKind.workspace) {
+      final location = Uri(
+        path: webWorkspacePageRoute,
+        queryParameters: {'token': outcome.token!},
+      ).toString();
+      await _redirect(request, location);
+      return;
+    }
+
     final verifyResult = outcome.verifyResult!;
     final query = switch (verifyResult.status) {
       ShortCodeVerifyStatus.invalid => {
@@ -419,114 +469,72 @@ class ShortCodeController {
     final state = server.getStateOrNull()!;
     final sendState = targets.sendActive ? state.webSendState! : null;
     final receiveState = targets.receiveActive ? state.webReceiveState! : null;
+    final workspaceState = targets.workspaceActive ? state.webWorkspaceState! : null;
 
-    if (sendState != null && receiveState == null) {
-      final result = sendState.shortCodeGuard.verify(
-        ip: ip,
-        submittedCode: submittedCode,
-        expectedCode: sendState.shortCode!,
-        now: now,
-      );
-      server.setState(
-        (old) => old?.copyWith(
-          webSendState: old.webSendState?.copyWith(shortCodeGuard: result.state),
-        ),
-      );
-      if (result.isMatched) {
-        return _ResolveOutcome(
-          matchedKind: _TargetKind.send,
+    final entries = <({
+      _TargetKind kind,
+      String code,
+      String token,
+      bool requirePin,
+      ShortCodeGuardState guard,
+      void Function(ShortCodeGuardState) saveGuard,
+    })>[
+      if (sendState != null)
+        (
+          kind: _TargetKind.send,
+          code: sendState.shortCode!,
           token: sendState.shareToken!,
           requirePin: sendState.pin != null,
-        );
-      }
-      return _ResolveOutcome(verifyResult: result);
-    }
-
-    if (receiveState != null && sendState == null) {
-      final result = receiveState.shortCodeGuard.verify(
-        ip: ip,
-        submittedCode: submittedCode,
-        expectedCode: receiveState.shortCode,
-        now: now,
-      );
-      server.setState(
-        (old) => old?.copyWith(
-          webReceiveState: old.webReceiveState?.copyWith(shortCodeGuard: result.state),
+          guard: sendState.shortCodeGuard,
+          saveGuard: (g) => server.setState((old) => old?.copyWith(webSendState: old.webSendState?.copyWith(shortCodeGuard: g))),
         ),
-      );
-      if (result.isMatched) {
-        return _ResolveOutcome(
-          matchedKind: _TargetKind.receive,
+      if (receiveState != null)
+        (
+          kind: _TargetKind.receive,
+          code: receiveState.shortCode,
           token: receiveState.shareToken,
           requirePin: receiveState.pin != null,
-        );
+          guard: receiveState.shortCodeGuard,
+          saveGuard: (g) => server.setState((old) => old?.copyWith(webReceiveState: old.webReceiveState?.copyWith(shortCodeGuard: g))),
+        ),
+      if (workspaceState != null)
+        (
+          kind: _TargetKind.workspace,
+          code: workspaceState.shortCode,
+          token: workspaceState.shareToken,
+          requirePin: workspaceState.pin != null,
+          guard: workspaceState.shortCodeGuard,
+          saveGuard: (g) => server.setState((old) => old?.copyWith(webWorkspaceState: old.webWorkspaceState?.copyWith(shortCodeGuard: g))),
+        ),
+    ];
+
+    if (entries.length == 1) {
+      final e = entries.single;
+      final result = e.guard.verify(ip: ip, submittedCode: submittedCode, expectedCode: e.code, now: now);
+      e.saveGuard(result.state);
+      if (result.isMatched) {
+        return _ResolveOutcome(matchedKind: e.kind, token: e.token, requirePin: e.requirePin);
       }
       return _ResolveOutcome(verifyResult: result);
     }
 
-    // Both send and receive sessions are simultaneously active under ShortCodeScope.all.
     final normalized = normalizeShortCode(submittedCode ?? '');
     if (normalized != null) {
-      if (normalized == sendState!.shortCode &&
-          sendState.shortCodeGuard.checkAccess(ip: ip, now: now) == null) {
-        final result = sendState.shortCodeGuard.verify(
-          ip: ip,
-          submittedCode: submittedCode,
-          expectedCode: sendState.shortCode!,
-          now: now,
-        );
-        server.setState(
-          (old) => old?.copyWith(
-            webSendState: old.webSendState?.copyWith(shortCodeGuard: result.state),
-          ),
-        );
-        return _ResolveOutcome(
-          matchedKind: _TargetKind.send,
-          token: sendState.shareToken!,
-          requirePin: sendState.pin != null,
-        );
-      }
-
-      if (normalized == receiveState!.shortCode &&
-          receiveState.shortCodeGuard.checkAccess(ip: ip, now: now) == null) {
-        final result = receiveState.shortCodeGuard.verify(
-          ip: ip,
-          submittedCode: submittedCode,
-          expectedCode: receiveState.shortCode,
-          now: now,
-        );
-        server.setState(
-          (old) => old?.copyWith(
-            webReceiveState: old.webReceiveState?.copyWith(shortCodeGuard: result.state),
-          ),
-        );
-        return _ResolveOutcome(
-          matchedKind: _TargetKind.receive,
-          token: receiveState.shareToken,
-          requirePin: receiveState.pin != null,
-        );
+      for (final e in entries) {
+        if (normalized == e.code && e.guard.checkAccess(ip: ip, now: now) == null) {
+          final result = e.guard.verify(ip: ip, submittedCode: submittedCode, expectedCode: e.code, now: now);
+          e.saveGuard(result.state);
+          return _ResolveOutcome(matchedKind: e.kind, token: e.token, requirePin: e.requirePin);
+        }
       }
     }
 
-    final sendResult = sendState!.shortCodeGuard.verify(
-      ip: ip,
-      submittedCode: submittedCode,
-      expectedCode: sendState.shortCode!,
-      now: now,
-    );
-    final receiveResult = receiveState!.shortCodeGuard.verify(
-      ip: ip,
-      submittedCode: submittedCode,
-      expectedCode: receiveState.shortCode,
-      now: now,
-    );
-    server.setState(
-      (old) => old?.copyWith(
-        webSendState: old.webSendState?.copyWith(shortCodeGuard: sendResult.state),
-        webReceiveState: old.webReceiveState?.copyWith(shortCodeGuard: receiveResult.state),
-      ),
-    );
-    final stricter = _pickStricterFailure(sendResult, receiveResult);
+    ShortCodeVerifyResult? stricter;
+    for (final e in entries) {
+      final result = e.guard.verify(ip: ip, submittedCode: submittedCode, expectedCode: e.code, now: now);
+      e.saveGuard(result.state);
+      stricter = stricter == null ? result : _pickStricterFailure(stricter, result);
+    }
     return _ResolveOutcome(verifyResult: stricter);
   }
 

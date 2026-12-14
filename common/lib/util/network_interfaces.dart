@@ -11,6 +11,29 @@ const builtInVpnIpRanges = [
   '10.8.0.0/16 (OpenVPN default pool)',
 ];
 
+/// Returns true if [interfaceName] belongs to a known virtual/hypervisor adapter
+/// (e.g. WSL2, Hyper-V vEthernet, VMware, VirtualBox, Docker, libvirt, Npcap loopback).
+///
+/// Physical adapters (`Wi-Fi`, `Ethernet`, `以太网`, `en0`, `wlan0`) and
+/// Windows Mobile Hotspot (`Local Area Connection* N`) return false.
+bool isVirtualInterfaceName(String interfaceName) {
+  final lower = interfaceName.trim().toLowerCase();
+  if (lower.isEmpty) {
+    return false;
+  }
+
+  return lower.contains('vethernet') ||
+      lower.contains('hyper-v') ||
+      lower.contains('vmware') ||
+      lower.contains('vmnet') ||
+      lower.contains('virtualbox') ||
+      lower.startsWith('vboxnet') ||
+      lower == 'docker0' ||
+      lower.startsWith('br-') ||
+      lower.startsWith('virbr') ||
+      lower.contains('npcap loopback');
+}
+
 /// Returns a list of network interfaces respecting the whitelist and blacklist.
 Future<List<NetworkInterface>> getNetworkInterfaces({
   required List<String>? whitelist,
@@ -24,6 +47,7 @@ Future<List<NetworkInterface>> getNetworkInterfaces({
       networkWhitelist: whitelist,
       networkBlacklist: blacklist,
       interface: interface.addresses.map((a) => a.address).toList(),
+      interfaceName: interface.name,
       excludeVpnInterfaces: excludeVpnInterfaces,
     )) {
       _logger.info('Ignore network interface ${interface.name} (${interface.addresses.map((a) => a.address).toList()})');
@@ -38,14 +62,17 @@ Future<List<NetworkInterface>> getNetworkInterfaces({
 /// Returns true if the given IP should be ignored.
 /// - When the IP is not in the whitelist (if the whitelist is not null)
 /// - When the IP is in the blacklist (if the blacklist is not null)
-/// - When any address matches a built-in VPN/proxy range (if [excludeVpnInterfaces] is true)
+/// - When any address matches a built-in VPN/proxy range or [interfaceName] is a known
+///   virtual adapter (if [excludeVpnInterfaces] is true)
 bool isNetworkIgnoredRaw({
   required List<String>? networkWhitelist,
   required List<String>? networkBlacklist,
   required List<String> interface,
+  String? interfaceName,
   bool excludeVpnInterfaces = false,
 }) {
-  if (excludeVpnInterfaces && interface.any(isVpnIpAddress)) {
+  if (excludeVpnInterfaces &&
+      (interface.any(isVpnIpAddress) || (interfaceName != null && isVirtualInterfaceName(interfaceName)))) {
     return true;
   }
 

@@ -1,5 +1,6 @@
 (function () {
   var BASE_API = '/api/localsend/v2/web-receive';
+  var CHUNK_SIZE = 8 * 1024 * 1024;
   var token = getQueryParam('token');
 
   var state = {
@@ -108,9 +109,11 @@
     return (state.i18n && state.i18n[key]) ? state.i18n[key] : (fallback || key);
   }
 
-  function lockInterface(reasonMessage) {
+  function lockInterface(reasonMessage, keepBanner) {
     el.mainPanels.style.display = 'none';
-    showBanner('error', reasonMessage);
+    if (!keepBanner) {
+      showBanner('error', reasonMessage);
+    }
     if (state.countdownTimer) {
       clearInterval(state.countdownTimer);
       state.countdownTimer = null;
@@ -176,7 +179,7 @@
     el.expiryBadge.textContent = t('expiresIn', 'Expires in {time}').replace('{time}', formatDuration(remaining));
   }
 
-  function fetchInfo(isRefresh) {
+  function fetchInfo(isRefresh, keepSuccessBanner) {
     var xhr = new XMLHttpRequest();
     xhr.open('GET', buildUrl(BASE_API + '/info'), true);
     xhr.onreadystatechange = function () {
@@ -221,7 +224,7 @@
         : (err.reason === 'consumed'
           ? t('consumedError', 'This link has reached its usage limit.')
           : t('invalidLinkError', 'This link is invalid or has been closed.'));
-      lockInterface(msg);
+      lockInterface(msg, keepSuccessBanner === true && err.reason === 'consumed');
     };
     xhr.send();
   }
@@ -442,7 +445,7 @@
       state.files = [];
       state.activeSessionId = null;
       renderFileList();
-      fetchInfo(true);
+      fetchInfo(true, true);
       return;
     }
 
@@ -459,19 +462,9 @@
       totalBytes += state.files[i].file.size;
     }
 
-    var xhr = new XMLHttpRequest();
-    state.activeXhr = xhr;
-    xhr.open('POST', buildUrl(BASE_API + '/upload', {
-      sessionId: sessionId,
-      fileId: item.id,
-      fileToken: fileToken
-    }), true);
-    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-
-    xhr.upload.onprogress = function (evt) {
-      if (!evt.lengthComputable) return;
-      item.loaded = evt.loaded;
-      var overallLoaded = completedBytes + evt.loaded;
+    function updateProgress(fileLoaded) {
+      item.loaded = fileLoaded;
+      var overallLoaded = completedBytes + fileLoaded;
       var pct = totalBytes > 0 ? Math.min(100, Math.round((overallLoaded / totalBytes) * 100)) : 100;
       var elapsedSec = Math.max(0.1, (Date.now() - startTimeMs) / 1000);
       var speed = overallLoaded / elapsedSec;
@@ -479,12 +472,9 @@
       el.overallSpeed.textContent = formatBytes(speed) + '/s';
       el.overallFill.style.width = pct + '%';
       renderFileList();
-    };
+    }
 
-    xhr.onreadystatechange = function () {
-      if (xhr.readyState !== 4) return;
-      state.activeXhr = null;
-
+    function uploadChunk(offset, retries) {
       if (state.canceled) {
         item.status = 'failed';
         setBusy(false);
@@ -493,21 +483,131 @@
         return;
       }
 
-      if (xhr.status === 200) {
-        item.status = 'finished';
-        item.loaded = item.file.size;
-        uploadNextFile(index + 1, sessionId, fileTokens, startTimeMs, completedBytes + item.file.size);
+      if (offset >= item.file.size) {
+        finalizeFile();
         return;
       }
 
-      item.status = 'failed';
-      setBusy(false);
-      el.overallProgress.className = 'overall-progress';
-      showBanner('error', t('uploadFailed', 'Upload failed') + ' (' + xhr.status + ')');
-      renderFileList();
-    };
+      var end = Math.min(offset + CHUNK_SIZE, item.file.size);
+      var slice = item.file.slice(offset, end);
 
-    xhr.send(item.file);
+      var xhr = new XMLHttpRequest();
+      state.activeXhr = xhr;
+      xhr.open('POST', buildUrl(BASE_API + '/upload-chunk', {
+        sessionId: sessionId,
+        fileId: item.id,
+        fileToken: fileToken,
+        offset: offset
+      }), true);
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+
+      xhr.upload.onprogress = function (evt) {
+        if (!evt.lengthComputable) return;
+        updateProgress(offset + evt.loaded);
+      };
+
+      xhr.onreadystatechange = function () {
+        if (xhr.readyState !== 4) return;
+        state.activeXhr = null;
+
+        if (state.canceled) {
+          item.status = 'failed';
+          setBusy(false);
+          el.overallProgress.className = 'overall-progress';
+          showBanner('warn', t('canceled', 'Upload canceled.'));
+          return;
+        }
+
+        if (xhr.status === 200) {
+          var res = JSON.parse(xhr.responseText || '{}');
+          var nextOffset = typeof res.receivedBytes === 'number' ? res.receivedBytes : end;
+          updateProgress(nextOffset);
+          uploadChunk(nextOffset, 0);
+          return;
+        }
+
+        if (xhr.status === 409 && retries < 3) {
+          try {
+            var conflict = JSON.parse(xhr.responseText || '{}');
+            if (typeof conflict.receivedBytes === 'number') {
+              uploadChunk(conflict.receivedBytes, retries + 1);
+              return;
+            }
+          } catch (e) {}
+        }
+
+        if (retries < 3) {
+          setTimeout(function () {
+            if (state.canceled) return;
+            var sxhr = new XMLHttpRequest();
+            sxhr.open('GET', buildUrl(BASE_API + '/upload-status', {
+              sessionId: sessionId,
+              fileId: item.id,
+              fileToken: fileToken
+            }), true);
+            sxhr.onreadystatechange = function () {
+              if (sxhr.readyState !== 4) return;
+              if (sxhr.status === 200) {
+                var st = JSON.parse(sxhr.responseText || '{}');
+                uploadChunk(st.receivedBytes || 0, retries + 1);
+              } else {
+                item.status = 'failed';
+                setBusy(false);
+                el.overallProgress.className = 'overall-progress';
+                showBanner('error', t('uploadFailed', 'Upload failed') + ' (' + sxhr.status + ')');
+                renderFileList();
+              }
+            };
+            sxhr.send();
+          }, 600);
+          return;
+        }
+
+        item.status = 'failed';
+        setBusy(false);
+        el.overallProgress.className = 'overall-progress';
+        showBanner('error', t('uploadFailed', 'Upload failed') + ' (' + xhr.status + ')');
+        renderFileList();
+      };
+
+      xhr.send(slice);
+    }
+
+    function finalizeFile() {
+      var xhr = new XMLHttpRequest();
+      state.activeXhr = xhr;
+      xhr.open('POST', buildUrl(BASE_API + '/upload-finish', {
+        sessionId: sessionId,
+        fileId: item.id,
+        fileToken: fileToken
+      }), true);
+      xhr.setRequestHeader('Content-Type', 'application/json');
+      xhr.onreadystatechange = function () {
+        if (xhr.readyState !== 4) return;
+        state.activeXhr = null;
+        if (state.canceled) {
+          item.status = 'failed';
+          setBusy(false);
+          el.overallProgress.className = 'overall-progress';
+          showBanner('warn', t('canceled', 'Upload canceled.'));
+          return;
+        }
+        if (xhr.status === 200) {
+          item.status = 'finished';
+          item.loaded = item.file.size;
+          uploadNextFile(index + 1, sessionId, fileTokens, startTimeMs, completedBytes + item.file.size);
+          return;
+        }
+        item.status = 'failed';
+        setBusy(false);
+        el.overallProgress.className = 'overall-progress';
+        showBanner('error', t('uploadFailed', 'Upload failed') + ' (' + xhr.status + ')');
+        renderFileList();
+      };
+      xhr.send('{}');
+    }
+
+    uploadChunk(0, 0);
   }
 
   function cancelUpload() {
@@ -552,7 +652,7 @@
       if (xhr.status === 200) {
         el.messageInput.value = '';
         showBanner('success', t('messageSuccess', 'Text message sent.'));
-        fetchInfo(true);
+        fetchInfo(true, true);
         return;
       }
       handlePrepareFailure(xhr);

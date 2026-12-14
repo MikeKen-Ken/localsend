@@ -85,6 +85,7 @@ class _NetworkInterfacesPageState extends State<NetworkInterfacesPage> {
                       networkWhitelist: settings.networkWhitelist,
                       networkBlacklist: settings.networkBlacklist,
                       interface: e.$2,
+                      interfaceName: e.$1,
                       excludeVpnInterfaces: settings.networkExcludeVpnInterfaces,
                     );
                     final style = ignored

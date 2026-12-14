@@ -73,6 +73,7 @@ class SettingsService extends PureNotifier<SettingsState> {
     deviceModel: _persistence.getDeviceModel(),
     avatarUrl: _persistence.getAvatarUrl(),
     shareViaLinkAutoAccept: _persistence.getShareViaLinkAutoAccept(),
+    autoCopyTextFromFavorites: _persistence.getAutoCopyTextFromFavorites(),
     discoveryTimeout: _persistence.getDiscoveryTimeout(),
     advancedSettings: _persistence.getAdvancedSettingsEnabled(),
   );
@@ -259,6 +260,13 @@ class SettingsService extends PureNotifier<SettingsState> {
 
     state = state.copyWith(
       shareViaLinkAutoAccept: shareViaLinkAutoAccept,
+    );
+  }
+
+  Future<void> setAutoCopyTextFromFavorites(bool autoCopy) async {
+    await _persistence.setAutoCopyTextFromFavorites(autoCopy);
+    state = state.copyWith(
+      autoCopyTextFromFavorites: autoCopy,
     );
   }
 }

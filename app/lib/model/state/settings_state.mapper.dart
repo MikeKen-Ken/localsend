@@ -141,6 +141,14 @@ class SettingsStateMapper extends ClassMapperBase<SettingsState> {
     'shareViaLinkAutoAccept',
     _$shareViaLinkAutoAccept,
   );
+  static bool _$autoCopyTextFromFavorites(SettingsState v) =>
+      v.autoCopyTextFromFavorites;
+  static const Field<SettingsState, bool> _f$autoCopyTextFromFavorites = Field(
+    'autoCopyTextFromFavorites',
+    _$autoCopyTextFromFavorites,
+    opt: true,
+    def: false,
+  );
   static int _$discoveryTimeout(SettingsState v) => v.discoveryTimeout;
   static const Field<SettingsState, int> _f$discoveryTimeout = Field(
     'discoveryTimeout',
@@ -179,6 +187,7 @@ class SettingsStateMapper extends ClassMapperBase<SettingsState> {
     #deviceModel: _f$deviceModel,
     #avatarUrl: _f$avatarUrl,
     #shareViaLinkAutoAccept: _f$shareViaLinkAutoAccept,
+    #autoCopyTextFromFavorites: _f$autoCopyTextFromFavorites,
     #discoveryTimeout: _f$discoveryTimeout,
     #advancedSettings: _f$advancedSettings,
   };
@@ -210,6 +219,7 @@ class SettingsStateMapper extends ClassMapperBase<SettingsState> {
       deviceModel: data.dec(_f$deviceModel),
       avatarUrl: data.dec(_f$avatarUrl),
       shareViaLinkAutoAccept: data.dec(_f$shareViaLinkAutoAccept),
+      autoCopyTextFromFavorites: data.dec(_f$autoCopyTextFromFavorites),
       discoveryTimeout: data.dec(_f$discoveryTimeout),
       advancedSettings: data.dec(_f$advancedSettings),
     );
@@ -307,6 +317,7 @@ abstract class SettingsStateCopyWith<$R, $In extends SettingsState, $Out>
     String? deviceModel,
     String? avatarUrl,
     bool? shareViaLinkAutoAccept,
+    bool? autoCopyTextFromFavorites,
     int? discoveryTimeout,
     bool? advancedSettings,
   });
@@ -366,6 +377,7 @@ class _SettingsStateCopyWithImpl<$R, $Out>
     Object? deviceModel = $none,
     Object? avatarUrl = $none,
     bool? shareViaLinkAutoAccept,
+    bool? autoCopyTextFromFavorites,
     int? discoveryTimeout,
     bool? advancedSettings,
   }) => $apply(
@@ -399,6 +411,8 @@ class _SettingsStateCopyWithImpl<$R, $Out>
       if (avatarUrl != $none) #avatarUrl: avatarUrl,
       if (shareViaLinkAutoAccept != null)
         #shareViaLinkAutoAccept: shareViaLinkAutoAccept,
+      if (autoCopyTextFromFavorites != null)
+        #autoCopyTextFromFavorites: autoCopyTextFromFavorites,
       if (discoveryTimeout != null) #discoveryTimeout: discoveryTimeout,
       if (advancedSettings != null) #advancedSettings: advancedSettings,
     }),
@@ -441,6 +455,10 @@ class _SettingsStateCopyWithImpl<$R, $Out>
     shareViaLinkAutoAccept: data.get(
       #shareViaLinkAutoAccept,
       or: $value.shareViaLinkAutoAccept,
+    ),
+    autoCopyTextFromFavorites: data.get(
+      #autoCopyTextFromFavorites,
+      or: $value.autoCopyTextFromFavorites,
     ),
     discoveryTimeout: data.get(#discoveryTimeout, or: $value.discoveryTimeout),
     advancedSettings: data.get(#advancedSettings, or: $value.advancedSettings),

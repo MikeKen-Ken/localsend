@@ -1,0 +1,680 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive.dart';
+import 'package:common/constants.dart';
+import 'package:common/model/device.dart';
+import 'package:common/model/device_info_result.dart';
+import 'package:common/model/file_status.dart';
+import 'package:common/model/file_type.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/material.dart';
+import 'package:localsend_app/features/avatar/avatar_provider.dart';
+import 'package:localsend_app/model/cross_file.dart';
+import 'package:localsend_app/model/persistence/color_mode.dart';
+import 'package:localsend_app/model/send_mode.dart';
+import 'package:localsend_app/model/state/network_state.dart';
+import 'package:localsend_app/model/state/server/server_state.dart';
+import 'package:localsend_app/model/state/settings_state.dart';
+import 'package:localsend_app/provider/device_info_provider.dart';
+import 'package:localsend_app/provider/local_ip_provider.dart';
+import 'package:localsend_app/provider/network/server/controller/short_code_controller.dart';
+import 'package:localsend_app/provider/network/server/controller/web_workspace_controller.dart';
+import 'package:localsend_app/provider/network/server/server_utils.dart';
+import 'package:localsend_app/provider/receive_history_provider.dart';
+import 'package:localsend_app/provider/settings_provider.dart';
+import 'package:localsend_app/util/short_code_client.dart';
+import 'package:localsend_app/util/simple_server.dart';
+import 'package:mockito/mockito.dart';
+import 'package:refena_flutter/refena_flutter.dart';
+import 'package:test/test.dart';
+
+import '../../mocks.mocks.dart';
+
+class _TestSettingsService extends PureNotifier<SettingsState> implements SettingsService {
+  final SettingsState _initial;
+
+  _TestSettingsService(this._initial);
+
+  @override
+  SettingsState init() => _initial;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _TestLocalIpService extends ReduxNotifier<NetworkState> implements LocalIpService {
+  @override
+  NetworkState init() => const NetworkState(localIps: ['127.0.0.1'], initialized: true);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _TestAvatarLocalService extends Notifier<int> implements AvatarLocalService {
+  @override
+  int init() => 0;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Future<({int statusCode, HttpHeaders headers, List<int> body, String? location})> _httpRequest({
+  required String method,
+  required Uri uri,
+  Object? jsonBody,
+  List<int>? rawBody,
+  String? rangeHeader,
+  bool followRedirects = true,
+}) async {
+  final client = HttpClient();
+  try {
+    final req = await client.openUrl(method, uri);
+    req.followRedirects = followRedirects;
+    if (rangeHeader != null) {
+      req.headers.set(HttpHeaders.rangeHeader, rangeHeader);
+    }
+    if (jsonBody != null) {
+      req.headers.contentType = ContentType.json;
+      req.write(jsonEncode(jsonBody));
+    } else if (rawBody != null) {
+      req.headers.contentType = ContentType.binary;
+      req.add(rawBody);
+    }
+    final res = await req.close();
+    final bytes = <int>[];
+    await for (final chunk in res) {
+      bytes.addAll(chunk);
+    }
+    return (
+      statusCode: res.statusCode,
+      headers: res.headers,
+      body: bytes,
+      location: res.headers.value(HttpHeaders.locationHeader),
+    );
+  } finally {
+    client.close(force: true);
+  }
+}
+
+class _WorkspaceHarness {
+  final Directory tempDir;
+  final RefenaContainer container;
+  final SimpleServer simpleServer;
+  final int port;
+  final WebWorkspaceController workspaceController;
+  final ShortCodeController shortCodeController;
+  final List<String> hostClipboardWrites;
+  ServerState? serverState;
+
+  _WorkspaceHarness._({
+    required this.tempDir,
+    required this.container,
+    required this.simpleServer,
+    required this.port,
+    required this.workspaceController,
+    required this.shortCodeController,
+    required this.hostClipboardWrites,
+    required this.serverState,
+  });
+
+  static Future<_WorkspaceHarness> start({bool https = false}) async {
+    final tempDir = await Directory.systemTemp.createTemp('web_workspace_test_');
+    final mockPersistence = MockPersistenceService();
+    when(mockPersistence.isSaveToHistory()).thenReturn(true);
+    when(mockPersistence.getReceiveHistory()).thenReturn([]);
+
+    final settingsState = SettingsState(
+      showToken: 'show-token',
+      alias: 'HostPC',
+      theme: ThemeMode.system,
+      colorMode: ColorMode.system,
+      locale: null,
+      port: 0,
+      networkWhitelist: null,
+      networkBlacklist: null,
+      networkExcludeVpnInterfaces: true,
+      multicastGroup: defaultMulticastGroup,
+      destination: tempDir.path,
+      saveToGallery: false,
+      saveToHistory: true,
+      quickSave: false,
+      quickSaveFromFavorites: false,
+      receivePin: null,
+      minimizeToTray: false,
+      https: https,
+      sendMode: SendMode.single,
+      saveWindowPlacement: false,
+      enableAnimations: true,
+      deviceType: DeviceType.desktop,
+      deviceModel: 'Windows',
+      avatarUrl: null,
+      shareViaLinkAutoAccept: false,
+      discoveryTimeout: 500,
+      advancedSettings: false,
+    );
+
+    final container = RefenaContainer(
+      overrides: [
+        settingsProvider.overrideWithNotifier((_) => _TestSettingsService(settingsState)),
+        deviceInfoProvider.overrideWithBuilder(
+          (_) => DeviceInfoResult(deviceType: DeviceType.desktop, deviceModel: 'Windows', androidSdkInt: null),
+        ),
+        localIpProvider.overrideWithNotifier((_) => _TestLocalIpService()),
+        avatarLocalProvider.overrideWithNotifier((_) => _TestAvatarLocalService()),
+        receiveHistoryProvider.overrideWithNotifier((_) => ReceiveHistoryService(mockPersistence)),
+      ],
+    );
+
+    final clipboardWrites = <String>[];
+    late _WorkspaceHarness harness;
+    late final ServerUtils serverUtils;
+    serverUtils = ServerUtils(
+      refFunc: () => container,
+      getState: () => harness.serverState!,
+      getStateOrNull: () => harness.serverState,
+      setState: (builder) => harness.serverState = builder(harness.serverState),
+    );
+
+    Future<String> loadAsset(String assetPath) async {
+      if (assetPath.endsWith('error-403.html')) return 'ASSET:403';
+      if (assetPath.endsWith('code.html')) return 'ASSET:CODE';
+      if (assetPath.endsWith('workspace.html')) return 'ASSET:WORKSPACE';
+      if (assetPath.endsWith('workspace-app.js')) return 'ASSET:WORKSPACE_JS';
+      return 'ASSET:OTHER';
+    }
+
+    final workspaceController = WebWorkspaceController(
+      serverUtils,
+      loadAsset: loadAsset,
+      writeHostClipboard: (text) async => clipboardWrites.add(text),
+    );
+    final shortCodeController = ShortCodeController(
+      serverUtils,
+      loadAsset: loadAsset,
+      getHttpWorkspacePort: () => workspaceController.httpWorkspacePort,
+    );
+
+    final router = SimpleServerRouteBuilder();
+    workspaceController.installRoutes(router: router, alias: 'HostPC');
+    shortCodeController.installRoutes(router: router, alias: 'HostPC', scope: ShortCodeScope.all);
+
+    final httpServer = await HttpServer.bind('127.0.0.1', 0);
+    final simpleServer = SimpleServer.start(server: httpServer, routes: router);
+
+    harness = _WorkspaceHarness._(
+      tempDir: tempDir,
+      container: container,
+      simpleServer: simpleServer,
+      port: httpServer.port,
+      workspaceController: workspaceController,
+      shortCodeController: shortCodeController,
+      hostClipboardWrites: clipboardWrites,
+      serverState: ServerState(
+        httpServer: simpleServer,
+        alias: 'HostPC',
+        port: httpServer.port,
+        https: https,
+        session: null,
+        webSendState: null,
+        webReceiveState: null,
+        webWorkspaceState: null,
+        pinAttempts: const {},
+      ),
+    );
+
+    return harness;
+  }
+
+  Uri uri(String path, [Map<String, String>? query]) {
+    return Uri(scheme: 'http', host: '127.0.0.1', port: port, path: path, queryParameters: query);
+  }
+
+  Future<void> dispose() async {
+    await workspaceController.clearWebWorkspace();
+    await simpleServer.close();
+    container.disposeContainer();
+    if (await tempDir.exists()) {
+      await tempDir.delete(recursive: true);
+    }
+  }
+}
+
+void main() {
+  group('WebWorkspaceController integration', () {
+    test('resolves 6-digit short code to /workspace and enforces PIN lock on info & endpoints', () async {
+      final harness = await _WorkspaceHarness.start();
+      addTearDown(harness.dispose);
+
+      await harness.workspaceController.initializeWebWorkspace(
+        pin: '2580',
+        destinationDirectoryOverride: harness.tempDir.path,
+      );
+      final ws = harness.serverState!.webWorkspaceState!;
+
+      // Short code path redirects to /workspace?token=...
+      final redirect = await _httpRequest(
+        method: 'GET',
+        uri: harness.uri('/${ws.shortCode}'),
+        followRedirects: false,
+      );
+      expect(redirect.statusCode, 302);
+      expect(redirect.location, '$webWorkspacePageRoute?token=${ws.shareToken}');
+
+      // Info without PIN returns locked:true
+      final lockedInfo = await _httpRequest(
+        method: 'GET',
+        uri: harness.uri(webWorkspaceInfoRoute, {'token': ws.shareToken}),
+      );
+      expect(lockedInfo.statusCode, 200);
+      expect((jsonDecode(utf8.decode(lockedInfo.body)) as Map<String, dynamic>)['locked'], isTrue);
+
+      // Clipboard without PIN rejected with 401
+      final unauthClip = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceClipboardRoute, {'token': ws.shareToken}),
+        jsonBody: {'text': 'hello'},
+      );
+      expect(unauthClip.statusCode, 401);
+
+      // Info with right PIN returns full unlocked snapshot
+      final unlockedInfo = await _httpRequest(
+        method: 'GET',
+        uri: harness.uri(webWorkspaceInfoRoute, {'token': ws.shareToken, 'pin': '2580'}),
+      );
+      expect(unlockedInfo.statusCode, 200);
+      expect((jsonDecode(utf8.decode(unlockedInfo.body)) as Map<String, dynamic>)['locked'], isFalse);
+    });
+
+    test('supports Range 206 download, folder ZIP download, chunked upload with resume & SHA-256', () async {
+      final harness = await _WorkspaceHarness.start();
+      addTearDown(harness.dispose);
+
+      final shareBytes = List<int>.generate(1024, (i) => (i * 7 + 1) & 0xFF);
+      final shareDiskFile = File('${harness.tempDir.path}${Platform.pathSeparator}shared.bin');
+      await shareDiskFile.writeAsBytes(shareBytes);
+
+      await harness.workspaceController.initializeWebWorkspace(
+        initialFiles: [
+          CrossFile(
+            name: 'photos/shared.bin',
+            fileType: FileType.other,
+            size: shareBytes.length,
+            thumbnail: null,
+            asset: null,
+            path: shareDiskFile.path,
+            bytes: null,
+            lastModified: null,
+            lastAccessed: null,
+          ),
+          CrossFile(
+            name: 'other/note.txt',
+            fileType: FileType.text,
+            size: 5,
+            thumbnail: null,
+            asset: null,
+            path: null,
+            bytes: utf8.encode('hello'),
+            lastModified: null,
+            lastAccessed: null,
+          ),
+        ],
+        destinationDirectoryOverride: harness.tempDir.path,
+      );
+
+      final token = harness.serverState!.webWorkspaceState!.shareToken;
+      final sharedIds = harness.serverState!.webWorkspaceState!.sharedFiles.keys.toList();
+
+      // 206 partial download
+      final partRes = await _httpRequest(
+        method: 'GET',
+        uri: harness.uri(webWorkspaceDownloadRoute, {'token': token, 'fileId': sharedIds.first}),
+        rangeHeader: 'bytes=100-199',
+      );
+      expect(partRes.statusCode, HttpStatus.partialContent);
+      expect(partRes.body, shareBytes.sublist(100, 200));
+
+      // Folder-filtered ZIP download
+      final zipRes = await _httpRequest(
+        method: 'GET',
+        uri: harness.uri(webWorkspaceDownloadZipRoute, {'token': token, 'folder': 'photos'}),
+      );
+      expect(zipRes.statusCode, HttpStatus.ok);
+      final decoded = ZipDecoder().decodeBytes(zipRes.body);
+      expect(decoded.files.map((f) => f.name).toList(), ['photos/shared.bin']);
+      expect(decoded.files.first.content, shareBytes);
+
+      // Chunked upload + resume + SHA-256
+      final uploadPayload = utf8.encode('Workspace-Chunked-Upload-Payload-1234567890');
+      final uploadHash = sha256.convert(uploadPayload).toString();
+      final initRes = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceUploadInitRoute, {'token': token}),
+        jsonBody: {
+          'senderName': 'Pixel 9',
+          'files': [
+            {'fileName': 'camera.jpg', 'size': uploadPayload.length},
+          ],
+        },
+      );
+      expect(initRes.statusCode, 200);
+      final initJson = jsonDecode(utf8.decode(initRes.body)) as Map<String, dynamic>;
+      final fileMap = initJson['files'] as Map<String, dynamic>;
+      final fileId = fileMap.keys.single;
+      final fileToken = fileMap[fileId] as String;
+
+      await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceUploadChunkRoute, {
+          'token': token,
+          'fileId': fileId,
+          'fileToken': fileToken,
+          'offset': '0',
+        }),
+        rawBody: uploadPayload.sublist(0, 15),
+      );
+
+      final statusRes = await _httpRequest(
+        method: 'GET',
+        uri: harness.uri(webWorkspaceUploadStatusRoute, {
+          'token': token,
+          'fileId': fileId,
+          'fileToken': fileToken,
+        }),
+      );
+      expect((jsonDecode(utf8.decode(statusRes.body)) as Map<String, dynamic>)['receivedBytes'], 15);
+
+      await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceUploadChunkRoute, {
+          'token': token,
+          'fileId': fileId,
+          'fileToken': fileToken,
+          'offset': '15',
+        }),
+        rawBody: uploadPayload.sublist(15),
+      );
+
+      final finRes = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceUploadFinishRoute, {
+          'token': token,
+          'fileId': fileId,
+          'fileToken': fileToken,
+        }),
+        jsonBody: {'sha256': uploadHash},
+      );
+      expect(finRes.statusCode, 200);
+
+      final received = harness.serverState!.webWorkspaceState!.receivedFiles[fileId]!;
+      expect(received.status, FileStatus.finished);
+      expect(received.sha256, uploadHash);
+      expect(await File(received.path!).readAsBytes(), uploadPayload);
+    });
+
+    test('streams live SSE events and respects autoCopyClipboard toggle', () async {
+      final harness = await _WorkspaceHarness.start();
+      addTearDown(harness.dispose);
+
+      await harness.workspaceController.initializeWebWorkspace(
+        autoCopyClipboard: true,
+        destinationDirectoryOverride: harness.tempDir.path,
+      );
+      final token = harness.serverState!.webWorkspaceState!.shareToken;
+
+      // Connect SSE client
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final sseReq = await client.getUrl(harness.uri(webWorkspaceEventsRoute, {'token': token}));
+      final sseRes = await sseReq.close();
+      expect(sseRes.statusCode, 200);
+      expect(sseRes.headers.contentType?.mimeType, 'text/event-stream');
+
+      final sseChunks = <String>[];
+      final sseSub = utf8.decoder.bind(sseRes).listen(sseChunks.add);
+      addTearDown(sseSub.cancel);
+
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(sseChunks.join(), contains('event: init'));
+
+      // Host pushes clipboard -> SSE receives clipboard_updated
+      harness.workspaceController.pushHostClipboard('https://pulsedrop.local');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final joined1 = sseChunks.join();
+      expect(joined1, contains('event: clipboard_updated'));
+      expect(joined1, contains('https://pulsedrop.local'));
+
+      // Phone posts clipboard with autoCopyClipboard=true -> writes host clipboard
+      final post1 = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceClipboardRoute, {'token': token}),
+        jsonBody: {'senderName': 'iPhone', 'text': 'OTP: 482910'},
+      );
+      expect(post1.statusCode, 200);
+      expect(harness.hostClipboardWrites, ['OTP: 482910']);
+
+      // Toggle autoCopyClipboard=false -> does not overwrite host clipboard
+      harness.workspaceController.setAutoCopyClipboard(false);
+      final post2 = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceClipboardRoute, {'token': token}),
+        jsonBody: {'senderName': 'iPhone', 'text': 'Second message'},
+      );
+      expect(post2.statusCode, 200);
+      expect(harness.hostClipboardWrites, ['OTP: 482910']);
+
+      // Clear closes SSE cleanly with session_closed
+      await harness.workspaceController.clearWebWorkspace();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(sseChunks.join(), contains('event: session_closed'));
+    });
+
+    test('rejects dangerous URI schemes in clipboard isLink, maps workspace in ShortCodeClient, and handles 400/422/abort/regenerateToken', () async {
+      final harness = await _WorkspaceHarness.start();
+      addTearDown(harness.dispose);
+
+      await harness.workspaceController.initializeWebWorkspace(
+        autoAcceptUploads: true,
+        destinationDirectoryOverride: harness.tempDir.path,
+      );
+      final ws = harness.serverState!.webWorkspaceState!;
+
+      // ShortCodeClient resolves workspace mode & direct link
+      final resolved = await ShortCodeClient().resolveOnHost(
+        scheme: 'http',
+        host: '127.0.0.1',
+        port: harness.port,
+        code: ws.shortCode,
+      );
+      expect(resolved.status, ShortCodeResolveStatus.matched);
+      expect(resolved.mode, ShortCodeTargetMode.workspace);
+      expect(resolved.token, ws.shareToken);
+
+      final parsedLink = ShortCodeClient.tryParseDirectLink(
+        'http://127.0.0.1:${harness.port}/workspace?token=${ws.shareToken}',
+      );
+      expect(parsedLink?.mode, ShortCodeTargetMode.workspace);
+      expect(parsedLink?.token, ws.shareToken);
+
+      // Dangerous clipboard schemes must NOT be marked as isLink
+      await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceClipboardRoute, {'token': ws.shareToken}),
+        jsonBody: {'text': 'javascript:alert(document.domain)'},
+      );
+      await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceClipboardRoute, {'token': ws.shareToken}),
+        jsonBody: {'text': 'data:text/html,<script>alert(1)</script>'},
+      );
+      await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceClipboardRoute, {'token': ws.shareToken}),
+        jsonBody: {'text': 'https://pulsedrop.app/guide'},
+      );
+      final clipEntries = harness.serverState!.webWorkspaceState!.clipboardEntries;
+      expect(clipEntries.firstWhere((e) => e.text.startsWith('javascript:')).isLink, isFalse);
+      expect(clipEntries.firstWhere((e) => e.text.startsWith('data:')).isLink, isFalse);
+      expect(clipEntries.firstWhere((e) => e.text.startsWith('https://')).isLink, isTrue);
+
+      // Incomplete finish returns 400 and marks file status as failed (not stuck in sending)
+      final initRes = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceUploadInitRoute, {'token': ws.shareToken}),
+        jsonBody: {
+          'files': [
+            {'fileName': 'incomplete.bin', 'size': 100},
+            {'fileName': 'to_abort.bin', 'size': 50},
+          ],
+        },
+      );
+      final filesMap = (jsonDecode(utf8.decode(initRes.body)) as Map<String, dynamic>)['files'] as Map<String, dynamic>;
+      final incId = filesMap.keys.first;
+      final incToken = filesMap[incId] as String;
+      final abortId = filesMap.keys.last;
+      final abortToken = filesMap[abortId] as String;
+
+      await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceUploadChunkRoute, {
+          'token': ws.shareToken,
+          'fileId': incId,
+          'fileToken': incToken,
+          'offset': '0',
+        }),
+        rawBody: [1, 2, 3],
+      );
+      final badFinish = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceUploadFinishRoute, {
+          'token': ws.shareToken,
+          'fileId': incId,
+          'fileToken': incToken,
+        }),
+      );
+      expect(badFinish.statusCode, 400);
+      expect(harness.serverState!.webWorkspaceState!.receivedFiles[incId]!.status, FileStatus.failed);
+
+      // Abort second upload cleans up .part and marks failed
+      await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceUploadChunkRoute, {
+          'token': ws.shareToken,
+          'fileId': abortId,
+          'fileToken': abortToken,
+          'offset': '0',
+        }),
+        rawBody: [4, 5, 6],
+      );
+      final abortRes = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceUploadAbortRoute, {
+          'token': ws.shareToken,
+          'fileId': abortId,
+          'fileToken': abortToken,
+        }),
+      );
+      expect(abortRes.statusCode, 200);
+      expect(harness.serverState!.webWorkspaceState!.receivedFiles[abortId]!.status, FileStatus.failed);
+      expect(harness.serverState!.webWorkspaceState!.hasActiveUploads, isFalse);
+
+      // regenerateToken invalidates old token cleanly
+      final oldToken = ws.shareToken;
+      await harness.workspaceController.regenerateToken();
+      expect(harness.serverState!.webWorkspaceState!.shareToken, isNot(oldToken));
+      final oldInfo = await _httpRequest(
+        method: 'GET',
+        uri: harness.uri(webWorkspaceInfoRoute, {'token': oldToken}),
+      );
+      expect(oldInfo.statusCode, 403);
+    });
+
+    test('enforces PIN lockout even when right PIN is later submitted, blocks >8MiB chunks with 413, and workspace.html forwards ?token=', () async {
+      final harness = await _WorkspaceHarness.start();
+      addTearDown(harness.dispose);
+
+      await harness.workspaceController.initializeWebWorkspace(
+        pin: '4321',
+        destinationDirectoryOverride: harness.tempDir.path,
+      );
+      final token = harness.serverState!.webWorkspaceState!.shareToken;
+
+      // 1. workspace.html injects ?token= when loading /workspace-app.js
+      final workspaceHtml = await File('assets/web/workspace.html').readAsString();
+      expect(workspaceHtml, isNot(contains('<script src="/workspace-app.js"></script>')));
+      expect(workspaceHtml, contains('/workspace-app.js'));
+      expect(workspaceHtml, contains('token='));
+
+      // 2. 3 wrong PIN guesses lock out the IP; subsequent RIGHT PIN must still return 429
+      for (var i = 0; i < 3; i++) {
+        final bad = await _httpRequest(
+          method: 'GET',
+          uri: harness.uri(webWorkspaceInfoRoute, {'token': token, 'pin': '000$i'}),
+        );
+        expect(bad.statusCode, i == 2 ? 429 : 401);
+      }
+      final rightAfterLockout = await _httpRequest(
+        method: 'GET',
+        uri: harness.uri(webWorkspaceInfoRoute, {'token': token, 'pin': '4321'}),
+      );
+      expect(rightAfterLockout.statusCode, 429);
+
+      // Reset lockout and test >8 MiB chunk rejection (413)
+      harness.workspaceController.setPin('4321');
+      final initRes = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceUploadInitRoute, {'token': token, 'pin': '4321'}),
+        jsonBody: {
+          'senderName': 'Attacker',
+          'files': [
+            {'fileName': 'huge.bin', 'size': 9 * 1024 * 1024},
+          ],
+        },
+      );
+      expect(initRes.statusCode, 200);
+      final filesMap = (jsonDecode(utf8.decode(initRes.body)) as Map<String, dynamic>)['files'] as Map<String, dynamic>;
+      final fileId = filesMap.keys.single;
+      final fileToken = filesMap[fileId] as String;
+
+      final sock = await Socket.connect('127.0.0.1', harness.port);
+      try {
+        final uri = harness.uri(webWorkspaceUploadChunkRoute, {
+          'token': token,
+          'pin': '4321',
+          'fileId': fileId,
+          'fileToken': fileToken,
+          'offset': '0',
+        });
+        final responseFuture = utf8.decodeStream(sock).timeout(const Duration(seconds: 10));
+        try {
+          sock.write(
+            'POST ${uri.path}?${uri.query} HTTP/1.1\r\n'
+            'Host: 127.0.0.1:${harness.port}\r\n'
+            'Content-Type: application/octet-stream\r\n'
+            'Transfer-Encoding: chunked\r\n'
+            'Connection: close\r\n'
+            '\r\n',
+          );
+          final oneMb = List<int>.filled(1024 * 1024, 0x33);
+          final chunkHeader = utf8.encode('${oneMb.length.toRadixString(16)}\r\n');
+          final chunkTrailer = utf8.encode('\r\n');
+          for (var i = 0; i < 8; i++) {
+            sock.add(chunkHeader);
+            sock.add(oneMb);
+            sock.add(chunkTrailer);
+          }
+          // Send 64 extra bytes + EOF cleanly to exceed 8 MiB
+          sock.write('40\r\n${'A' * 64}\r\n0\r\n\r\n');
+          await sock.flush();
+        } on SocketException catch (_) {
+          // Server may abort connection immediately upon exceeding 8 MiB after writing 413.
+        }
+        final rawResponse = await responseFuture;
+        expect(rawResponse, startsWith('HTTP/1.1 413'));
+      } finally {
+        await sock.close();
+      }
+    });
+  });
+}

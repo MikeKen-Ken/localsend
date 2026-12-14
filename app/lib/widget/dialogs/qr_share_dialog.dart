@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:localsend_app/config/theme.dart';
@@ -9,6 +8,7 @@ import 'package:localsend_app/model/cross_file.dart';
 import 'package:localsend_app/model/state/send/web/web_send_state.dart';
 import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
+import 'package:localsend_app/util/ip_helper.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
 import 'package:localsend_app/widget/short_code_entry_card.dart';
@@ -47,6 +47,7 @@ class _QrShareDialogState extends State<QrShareDialog> with Refena {
   _QrShareState _state = _QrShareState.initializing;
   String? _error;
   Timer? _timer;
+  int _selectedIpIndex = 0;
 
   @override
   void initState() {
@@ -135,7 +136,7 @@ class _QrShareDialogState extends State<QrShareDialog> with Refena {
     final scheme = https ? 'https' : 'http';
     final uri = Uri(
       scheme: scheme,
-      host: ip,
+      host: stripIpv6ZoneId(ip),
       port: port,
       queryParameters: {
         if (webSendState.shareToken != null) 'token': webSendState.shareToken!,
@@ -237,15 +238,17 @@ class _QrShareDialogState extends State<QrShareDialog> with Refena {
         final serverState = context.watch(serverProvider);
         final webSendState = serverState?.webSendState;
         final networkState = context.watch(localIpProvider);
-        final ip = networkState.localIps.firstOrNull;
+        final localIps = networkState.localIps;
+        final safeIpIndex = localIps.isEmpty ? 0 : _selectedIpIndex.clamp(0, localIps.length - 1);
+        final ip = localIps.isEmpty ? null : localIps[safeIpIndex];
 
         if (serverState == null || webSendState == null || ip == null) {
           return Text(t.dialogs.qr.error);
         }
 
         final httpSharePort = ref.notifier(serverProvider).httpSharePort;
-        final useBrowserHttp = httpSharePort != null;
-        final effectivePort = useBrowserHttp ? httpSharePort : serverState.port;
+        final useBrowserHttp = httpSharePort != null || serverState.dualProtocolEnabled;
+        final effectivePort = httpSharePort ?? serverState.port;
         final effectiveHttps = useBrowserHttp ? false : serverState.https;
         final shareUrl = _buildShareUrl(
           ip: ip,
@@ -253,7 +256,8 @@ class _QrShareDialogState extends State<QrShareDialog> with Refena {
           https: effectiveHttps,
           webSendState: webSendState,
         );
-        final shortAddress = effectiveHttps ? 'https://$ip:$effectivePort' : '$ip:$effectivePort';
+        final hostPort = formatHostPort(ip, effectivePort);
+        final shortAddress = effectiveHttps ? 'https://$hostPort' : hostPort;
         final remaining = webSendState.expiresAt!.difference(DateTime.now());
         final qrSize = (MediaQuery.sizeOf(context).height * 0.28).clamp(140.0, 220.0);
 
@@ -286,6 +290,37 @@ class _QrShareDialogState extends State<QrShareDialog> with Refena {
                 color: Theme.of(context).colorScheme.warning,
               ),
             ),
+            if (localIps.length > 1) ...[
+              const SizedBox(height: 10),
+              DropdownButtonFormField<int>(
+                key: const ValueKey('qr-ip-selector'),
+                initialValue: safeIpIndex,
+                isDense: true,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: t.dialogs.qr.selectIp,
+                  border: const OutlineInputBorder(),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                ),
+                items: [
+                  for (var i = 0; i < localIps.length; i++)
+                    DropdownMenuItem<int>(
+                      value: i,
+                      child: Text(
+                        isWindowsHotspotIp(localIps[i])
+                            ? '${localIps[i]} (${t.dialogs.qr.hotspotTag})'
+                            : (isGlobalUnicastIpv6(localIps[i]) ? '${localIps[i]} (IPv6)' : localIps[i]),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (value) {
+                  if (value != null && value != _selectedIpIndex) {
+                    setState(() => _selectedIpIndex = value);
+                  }
+                },
+              ),
+            ],
             if (serverState.https && !useBrowserHttp) ...[
               const SizedBox(height: 8),
               Text(

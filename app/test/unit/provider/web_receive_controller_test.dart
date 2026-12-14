@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+
 import 'package:common/constants.dart';
 import 'package:common/model/device.dart';
 import 'package:common/model/device_info_result.dart';
@@ -558,6 +560,136 @@ void main() {
           ),
         ),
         throwsA(isA<SocketException>()),
+      );
+    });
+
+    test('supports resumable chunked upload, SHA-256 verification, 409 offset recovery, and cleanup on cancel', () async {
+      await controller.initializeWebReceive(
+        autoAccept: true,
+        destinationDirectoryOverride: tempDir.path,
+      );
+      final token = serverState!.webReceiveState!.shareToken;
+
+      final payloadBytes = utf8.encode('Chunked-Payload-Data-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ');
+      final expectedSha = sha256.convert(payloadBytes).toString();
+
+      final prepRes = await _httpRequest(
+        method: 'POST',
+        uri: apiUri(webReceivePrepareUploadRoute, {'token': token}),
+        jsonBody: {
+          'senderName': 'iPhone Safari',
+          'files': [
+            {'id': 'f_chunk', 'fileName': 'clip.bin', 'size': payloadBytes.length},
+            {'id': 'f_abort', 'fileName': 'abort.bin', 'size': 50},
+          ],
+        },
+      );
+      expect(prepRes.$1, 200);
+      final prepJson = jsonDecode(prepRes.$2) as Map<String, dynamic>;
+      final sessionId = prepJson['sessionId'] as String;
+      final fileTokens = prepJson['files'] as Map<String, dynamic>;
+      final fChunkToken = fileTokens['f_chunk'] as String;
+      final fAbortToken = fileTokens['f_abort'] as String;
+
+      // Upload first chunk (20 bytes)
+      final c1 = await _httpRequest(
+        method: 'POST',
+        uri: apiUri(webReceiveUploadChunkRoute, {
+          'token': token,
+          'sessionId': sessionId,
+          'fileId': 'f_chunk',
+          'fileToken': fChunkToken,
+          'offset': '0',
+        }),
+        binaryBody: payloadBytes.sublist(0, 20),
+      );
+      expect(c1.$1, 200);
+
+      // Query status after disconnect
+      final statusRes = await _httpRequest(
+        method: 'GET',
+        uri: apiUri(webReceiveUploadStatusRoute, {
+          'token': token,
+          'sessionId': sessionId,
+          'fileId': 'f_chunk',
+          'fileToken': fChunkToken,
+        }),
+      );
+      expect(statusRes.$1, 200);
+      expect((jsonDecode(statusRes.$2) as Map<String, dynamic>)['receivedBytes'], 20);
+
+      // Wrong offset yields 409 with expected receivedBytes
+      final badOffset = await _httpRequest(
+        method: 'POST',
+        uri: apiUri(webReceiveUploadChunkRoute, {
+          'token': token,
+          'sessionId': sessionId,
+          'fileId': 'f_chunk',
+          'fileToken': fChunkToken,
+          'offset': '10',
+        }),
+        binaryBody: payloadBytes.sublist(10, 25),
+      );
+      expect(badOffset.$1, 409);
+      expect((jsonDecode(badOffset.$2) as Map<String, dynamic>)['receivedBytes'], 20);
+
+      // Resume remaining bytes
+      final c2 = await _httpRequest(
+        method: 'POST',
+        uri: apiUri(webReceiveUploadChunkRoute, {
+          'token': token,
+          'sessionId': sessionId,
+          'fileId': 'f_chunk',
+          'fileToken': fChunkToken,
+          'offset': '20',
+        }),
+        binaryBody: payloadBytes.sublist(20),
+      );
+      expect(c2.$1, 200);
+
+      // Finalize with SHA-256
+      final finishRes = await _httpRequest(
+        method: 'POST',
+        uri: apiUri(webReceiveUploadFinishRoute, {
+          'token': token,
+          'sessionId': sessionId,
+          'fileId': 'f_chunk',
+          'fileToken': fChunkToken,
+        }),
+        jsonBody: {'sha256': expectedSha},
+      );
+      expect(finishRes.$1, 200);
+      final finishJson = jsonDecode(finishRes.$2) as Map<String, dynamic>;
+      expect(finishJson['sha256'], expectedSha);
+
+      final savedFile = serverState!.webReceiveState!.sessions[sessionId]!.files['f_chunk']!;
+      expect(savedFile.status, FileStatus.finished);
+      expect(savedFile.sha256, expectedSha);
+      expect(await File(savedFile.path!).readAsBytes(), payloadBytes);
+      expect(container.read(receiveHistoryProvider).first.sha256, expectedSha);
+
+      // Partial second file cleaned up when session is canceled
+      await _httpRequest(
+        method: 'POST',
+        uri: apiUri(webReceiveUploadChunkRoute, {
+          'token': token,
+          'sessionId': sessionId,
+          'fileId': 'f_abort',
+          'fileToken': fAbortToken,
+          'offset': '0',
+        }),
+        binaryBody: [1, 2, 3, 4, 5],
+      );
+      expect(
+        tempDir.listSync().whereType<File>().any((f) => f.path.endsWith('.pulsedrop.part')),
+        isTrue,
+      );
+
+      controller.cancelWebReceiveSession(sessionId);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(
+        tempDir.listSync().whereType<File>().any((f) => f.path.endsWith('.pulsedrop.part')),
+        isFalse,
       );
     });
   });

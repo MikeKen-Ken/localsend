@@ -63,8 +63,14 @@ class $AssetsWebGen {
   /// File path: assets/web/receive.html
   String get receive => 'assets/web/receive.html';
 
+  /// File path: assets/web/workspace-app.js
+  String get workspaceApp => 'assets/web/workspace-app.js';
+
+  /// File path: assets/web/workspace.html
+  String get workspace => 'assets/web/workspace.html';
+
   /// List of all assets
-  List<String> get values => [code, error403, index, main, receiveApp, receive];
+  List<String> get values => [code, error403, index, main, receiveApp, receive, workspaceApp, workspace];
 }
 
 class Assets {

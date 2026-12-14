@@ -2,6 +2,7 @@ import 'package:dart_mappable/dart_mappable.dart';
 import 'package:localsend_app/model/state/send/web/web_send_state.dart';
 import 'package:localsend_app/model/state/server/receive_session_state.dart';
 import 'package:localsend_app/model/state/server/web_receive_state.dart';
+import 'package:localsend_app/model/state/server/web_workspace_state.dart';
 import 'package:localsend_app/util/simple_server.dart';
 
 part 'server_state.mapper.dart';
@@ -15,6 +16,8 @@ class ServerState with ServerStateMappable {
   final ReceiveSessionState? session;
   final WebSendState? webSendState;
   final WebReceiveState? webReceiveState;
+  final WebWorkspaceState? webWorkspaceState;
+  final bool dualProtocolEnabled;
   final Map<String, int> pinAttempts; // IP address -> attempts (won't be reset on session end)
 
   const ServerState({
@@ -25,11 +28,13 @@ class ServerState with ServerStateMappable {
     required this.session,
     required this.webSendState,
     this.webReceiveState,
+    this.webWorkspaceState,
+    this.dualProtocolEnabled = false,
     required this.pinAttempts,
   });
 
   @override
   String toString() {
-    return 'ServerState(alias: $alias, port: $port, https: $https, session: $session, webSendState: $webSendState, webReceiveState: $webReceiveState, pinAttempts: $pinAttempts)';
+    return 'ServerState(alias: $alias, port: $port, https: $https, dualProtocolEnabled: $dualProtocolEnabled, session: $session, webSendState: $webSendState, webReceiveState: $webReceiveState, webWorkspaceState: $webWorkspaceState, pinAttempts: $pinAttempts)';
   }
 }

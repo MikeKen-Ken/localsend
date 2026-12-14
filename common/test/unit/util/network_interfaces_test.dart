@@ -77,4 +77,57 @@ void main() {
       false,
     );
   });
+
+  test('Should detect common virtual adapter names without blocking physical or hotspot adapters', () {
+    expect(isVirtualInterfaceName('vEthernet (WSL)'), true);
+    expect(isVirtualInterfaceName('vEthernet (WSL (Hyper-V firewall))'), true);
+    expect(isVirtualInterfaceName('vEthernet (Default Switch)'), true);
+    expect(isVirtualInterfaceName('VMware Network Adapter VMnet8'), true);
+    expect(isVirtualInterfaceName('VirtualBox Host-Only Network'), true);
+    expect(isVirtualInterfaceName('vboxnet0'), true);
+    expect(isVirtualInterfaceName('docker0'), true);
+    expect(isVirtualInterfaceName('virbr0'), true);
+    expect(isVirtualInterfaceName('Npcap Loopback Adapter'), true);
+
+    expect(isVirtualInterfaceName('Wi-Fi'), false);
+    expect(isVirtualInterfaceName('WLAN'), false);
+    expect(isVirtualInterfaceName('Ethernet'), false);
+    expect(isVirtualInterfaceName('以太网'), false);
+    expect(isVirtualInterfaceName('Local Area Connection* 12'), false);
+    expect(isVirtualInterfaceName('en0'), false);
+    expect(isVirtualInterfaceName('wlan0'), false);
+  });
+
+  test('Should ignore virtual adapter names only when excludeVpnInterfaces is enabled', () {
+    expect(
+      isNetworkIgnoredRaw(
+        networkWhitelist: null,
+        networkBlacklist: null,
+        interface: ['172.24.16.1'],
+        interfaceName: 'vEthernet (WSL)',
+        excludeVpnInterfaces: true,
+      ),
+      true,
+    );
+    expect(
+      isNetworkIgnoredRaw(
+        networkWhitelist: null,
+        networkBlacklist: null,
+        interface: ['172.24.16.1'],
+        interfaceName: 'vEthernet (WSL)',
+        excludeVpnInterfaces: false,
+      ),
+      false,
+    );
+    expect(
+      isNetworkIgnoredRaw(
+        networkWhitelist: null,
+        networkBlacklist: null,
+        interface: ['192.168.137.1'],
+        interfaceName: 'Local Area Connection* 12',
+        excludeVpnInterfaces: true,
+      ),
+      false,
+    );
+  });
 }

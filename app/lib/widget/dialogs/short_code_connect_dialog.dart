@@ -9,11 +9,13 @@ import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/provider/selection/selected_sending_files_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
+import 'package:localsend_app/util/ip_helper.dart';
 import 'package:localsend_app/util/short_code_client.dart';
 import 'package:localsend_app/util/short_code_guard.dart';
 import 'package:localsend_app/util/web_share_url.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class ShortCodeConnectDialog extends StatefulWidget {
   final ShortCodeClient? client;
@@ -187,6 +189,21 @@ class _ShortCodeConnectDialogState extends State<ShortCodeConnectDialog> with Re
   }
 
   Future<void> _navigateFromDirectLink(ParsedDirectLink link) async {
+    if (link.mode == ShortCodeTargetMode.workspace) {
+      final url = Uri(
+        scheme: link.scheme,
+        host: link.host,
+        port: link.port,
+        path: '/workspace',
+        queryParameters: {
+          'token': link.token,
+          if (link.pin != null) 'pin': link.pin!,
+        },
+      );
+      await launchUrl(url, mode: LaunchMode.externalApplication);
+      return;
+    }
+
     if (link.mode == ShortCodeTargetMode.send) {
       await context.push(
         () => WebShareDownloadPage(
@@ -215,6 +232,19 @@ class _ShortCodeConnectDialogState extends State<ShortCodeConnectDialog> with Re
   }
 
   Future<void> _navigateFromResolved(ShortCodeResolveResult result) async {
+    if (result.mode == ShortCodeTargetMode.workspace) {
+      final useHttp = result.httpPort != null;
+      final url = Uri(
+        scheme: useHttp ? 'http' : result.scheme!,
+        host: stripIpv6ZoneId(result.host!),
+        port: result.httpPort ?? result.port!,
+        path: '/workspace',
+        queryParameters: {'token': result.token!},
+      );
+      await launchUrl(url, mode: LaunchMode.externalApplication);
+      return;
+    }
+
     if (result.mode == ShortCodeTargetMode.send) {
       await context.push(
         () => WebShareDownloadPage(

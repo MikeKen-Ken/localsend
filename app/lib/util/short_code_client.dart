@@ -6,11 +6,13 @@ import 'package:common/constants.dart';
 import 'package:common/model/device.dart';
 import 'package:localsend_app/provider/network/server/controller/short_code_controller.dart';
 import 'package:localsend_app/provider/network/server/controller/web_receive_controller.dart';
+import 'package:localsend_app/provider/network/server/controller/web_workspace_controller.dart';
 import 'package:localsend_app/util/short_code_guard.dart';
 
 enum ShortCodeTargetMode {
   send,
   receive,
+  workspace,
 }
 
 enum ShortCodeResolveStatus {
@@ -140,6 +142,16 @@ class ShortCodeClient {
           pin: pin,
         );
       }
+      if (uri.path == webWorkspacePageRoute) {
+        return ParsedDirectLink(
+          mode: ShortCodeTargetMode.workspace,
+          scheme: uri.scheme,
+          host: uri.host,
+          port: port,
+          token: token,
+          pin: pin,
+        );
+      }
       if (uri.path.isEmpty || uri.path == '/') {
         return ParsedDirectLink(
           mode: ShortCodeTargetMode.send,
@@ -219,7 +231,11 @@ class ShortCodeClient {
 
       if (res.statusCode == 200) {
         final modeStr = json['mode'] as String?;
-        final mode = modeStr == 'receive' ? ShortCodeTargetMode.receive : ShortCodeTargetMode.send;
+        final mode = switch (modeStr) {
+          'receive' => ShortCodeTargetMode.receive,
+          'workspace' => ShortCodeTargetMode.workspace,
+          _ => ShortCodeTargetMode.send,
+        };
         return ShortCodeResolveResult(
           status: ShortCodeResolveStatus.matched,
           mode: mode,

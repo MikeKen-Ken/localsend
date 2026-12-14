@@ -39,5 +39,38 @@ void main() {
         ['192.168.1.100', '10.65.2.125', '192.168.1.1'],
       );
     });
+
+    test('should detect Windows mobile hotspot IP', () {
+      expect(isWindowsHotspotIp('192.168.137.1'), true);
+      expect(isWindowsHotspotIp('192.168.1.1'), false);
+    });
+
+    test('should prefer Windows hotspot 192.168.137.1 over cellular/172.x and regular gateways', () {
+      expect(
+        rankIpAddresses(['10.65.2.125', '172.24.0.2', '192.168.137.1', '192.168.1.1'], null),
+        ['192.168.137.1', '172.24.0.2', '10.65.2.125', '192.168.1.1'],
+      );
+    });
+
+    test('should prefer home Wi-Fi over Windows hotspot when both exist', () {
+      expect(
+        rankIpAddresses(['192.168.137.1', '192.168.1.100'], null),
+        ['192.168.1.100', '192.168.137.1'],
+      );
+    });
+
+    test('should keep Windows hotspot as primary when reported by getWifiIP', () {
+      expect(
+        rankIpAddresses(['192.168.137.1', '10.0.0.5'], '192.168.137.1'),
+        ['192.168.137.1', '10.0.0.5'],
+      );
+    });
+
+    test('should rank public IPv6 after LAN IPv4 addresses and ahead of regular .1 gateways', () {
+      expect(
+        rankIpAddresses(['2409:8a00::1', '192.168.1.1', '192.168.1.50', '10.0.0.8'], null),
+        ['192.168.1.50', '10.0.0.8', '2409:8a00::1', '192.168.1.1'],
+      );
+    });
   });
 }

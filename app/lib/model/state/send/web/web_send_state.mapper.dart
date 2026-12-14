@@ -84,6 +84,13 @@ class WebSendStateMapper extends ClassMapperBase<WebSendState> {
     opt: true,
     def: 0,
   );
+  static Map<String, int> _$downloadCounts(WebSendState v) => v.downloadCounts;
+  static const Field<WebSendState, Map<String, int>> _f$downloadCounts = Field(
+    'downloadCounts',
+    _$downloadCounts,
+    opt: true,
+    def: const {},
+  );
   static bool _$isExpired(WebSendState v) => v.isExpired;
   static const Field<WebSendState, bool> _f$isExpired = Field(
     'isExpired',
@@ -122,6 +129,7 @@ class WebSendStateMapper extends ClassMapperBase<WebSendState> {
     #shortCodeGuard: _f$shortCodeGuard,
     #expiresAt: _f$expiresAt,
     #useCount: _f$useCount,
+    #downloadCounts: _f$downloadCounts,
     #isExpired: _f$isExpired,
     #isUsesExhausted: _f$isUsesExhausted,
     #isInvalid: _f$isInvalid,
@@ -141,6 +149,7 @@ class WebSendStateMapper extends ClassMapperBase<WebSendState> {
       shortCodeGuard: data.dec(_f$shortCodeGuard),
       expiresAt: data.dec(_f$expiresAt),
       useCount: data.dec(_f$useCount),
+      downloadCounts: data.dec(_f$downloadCounts),
     );
   }
 
@@ -223,6 +232,7 @@ abstract class WebSendStateCopyWith<$R, $In extends WebSendState, $Out>
   MapCopyWith<$R, String, int, ObjectCopyWith<$R, int, int>> get pinAttempts;
   ShortCodeGuardStateCopyWith<$R, ShortCodeGuardState, ShortCodeGuardState>
   get shortCodeGuard;
+  MapCopyWith<$R, String, int, ObjectCopyWith<$R, int, int>> get downloadCounts;
   $R call({
     Map<String, WebSendSession>? sessions,
     Map<String, WebSendFile>? files,
@@ -235,6 +245,7 @@ abstract class WebSendStateCopyWith<$R, $In extends WebSendState, $Out>
     ShortCodeGuardState? shortCodeGuard,
     DateTime? expiresAt,
     int? useCount,
+    Map<String, int>? downloadCounts,
   });
   WebSendStateCopyWith<$R2, $In, $Out2> $chain<$R2, $Out2>(Then<$Out2, $R2> t);
 }
@@ -283,6 +294,13 @@ class _WebSendStateCopyWithImpl<$R, $Out>
   get shortCodeGuard =>
       $value.shortCodeGuard.copyWith.$chain((v) => call(shortCodeGuard: v));
   @override
+  MapCopyWith<$R, String, int, ObjectCopyWith<$R, int, int>>
+  get downloadCounts => MapCopyWith(
+    $value.downloadCounts,
+    (v, t) => ObjectCopyWith(v, $identity, t),
+    (v) => call(downloadCounts: v),
+  );
+  @override
   $R call({
     Map<String, WebSendSession>? sessions,
     Map<String, WebSendFile>? files,
@@ -295,6 +313,7 @@ class _WebSendStateCopyWithImpl<$R, $Out>
     ShortCodeGuardState? shortCodeGuard,
     Object? expiresAt = $none,
     int? useCount,
+    Map<String, int>? downloadCounts,
   }) => $apply(
     FieldCopyWithData({
       if (sessions != null) #sessions: sessions,
@@ -308,6 +327,7 @@ class _WebSendStateCopyWithImpl<$R, $Out>
       if (shortCodeGuard != null) #shortCodeGuard: shortCodeGuard,
       if (expiresAt != $none) #expiresAt: expiresAt,
       if (useCount != null) #useCount: useCount,
+      if (downloadCounts != null) #downloadCounts: downloadCounts,
     }),
   );
   @override
@@ -323,6 +343,7 @@ class _WebSendStateCopyWithImpl<$R, $Out>
     shortCodeGuard: data.get(#shortCodeGuard, or: $value.shortCodeGuard),
     expiresAt: data.get(#expiresAt, or: $value.expiresAt),
     useCount: data.get(#useCount, or: $value.useCount),
+    downloadCounts: data.get(#downloadCounts, or: $value.downloadCounts),
   );
 
   @override

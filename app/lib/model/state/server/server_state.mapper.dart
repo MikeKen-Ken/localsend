@@ -50,6 +50,17 @@ class ServerStateMapper extends ClassMapperBase<ServerState> {
     _$webReceiveState,
     opt: true,
   );
+  static WebWorkspaceState? _$webWorkspaceState(ServerState v) =>
+      v.webWorkspaceState;
+  static const Field<ServerState, WebWorkspaceState> _f$webWorkspaceState =
+      Field('webWorkspaceState', _$webWorkspaceState, opt: true);
+  static bool _$dualProtocolEnabled(ServerState v) => v.dualProtocolEnabled;
+  static const Field<ServerState, bool> _f$dualProtocolEnabled = Field(
+    'dualProtocolEnabled',
+    _$dualProtocolEnabled,
+    opt: true,
+    def: false,
+  );
   static Map<String, int> _$pinAttempts(ServerState v) => v.pinAttempts;
   static const Field<ServerState, Map<String, int>> _f$pinAttempts = Field(
     'pinAttempts',
@@ -65,6 +76,8 @@ class ServerStateMapper extends ClassMapperBase<ServerState> {
     #session: _f$session,
     #webSendState: _f$webSendState,
     #webReceiveState: _f$webReceiveState,
+    #webWorkspaceState: _f$webWorkspaceState,
+    #dualProtocolEnabled: _f$dualProtocolEnabled,
     #pinAttempts: _f$pinAttempts,
   };
 
@@ -77,6 +90,8 @@ class ServerStateMapper extends ClassMapperBase<ServerState> {
       session: data.dec(_f$session),
       webSendState: data.dec(_f$webSendState),
       webReceiveState: data.dec(_f$webReceiveState),
+      webWorkspaceState: data.dec(_f$webWorkspaceState),
+      dualProtocolEnabled: data.dec(_f$dualProtocolEnabled),
       pinAttempts: data.dec(_f$pinAttempts),
     );
   }
@@ -153,6 +168,8 @@ abstract class ServerStateCopyWith<$R, $In extends ServerState, $Out>
     ReceiveSessionState? session,
     WebSendState? webSendState,
     WebReceiveState? webReceiveState,
+    WebWorkspaceState? webWorkspaceState,
+    bool? dualProtocolEnabled,
     Map<String, int>? pinAttempts,
   });
   ServerStateCopyWith<$R2, $In, $Out2> $chain<$R2, $Out2>(Then<$Out2, $R2> t);
@@ -188,6 +205,8 @@ class _ServerStateCopyWithImpl<$R, $Out>
     Object? session = $none,
     Object? webSendState = $none,
     Object? webReceiveState = $none,
+    Object? webWorkspaceState = $none,
+    bool? dualProtocolEnabled,
     Map<String, int>? pinAttempts,
   }) => $apply(
     FieldCopyWithData({
@@ -198,6 +217,9 @@ class _ServerStateCopyWithImpl<$R, $Out>
       if (session != $none) #session: session,
       if (webSendState != $none) #webSendState: webSendState,
       if (webReceiveState != $none) #webReceiveState: webReceiveState,
+      if (webWorkspaceState != $none) #webWorkspaceState: webWorkspaceState,
+      if (dualProtocolEnabled != null)
+        #dualProtocolEnabled: dualProtocolEnabled,
       if (pinAttempts != null) #pinAttempts: pinAttempts,
     }),
   );
@@ -210,6 +232,14 @@ class _ServerStateCopyWithImpl<$R, $Out>
     session: data.get(#session, or: $value.session),
     webSendState: data.get(#webSendState, or: $value.webSendState),
     webReceiveState: data.get(#webReceiveState, or: $value.webReceiveState),
+    webWorkspaceState: data.get(
+      #webWorkspaceState,
+      or: $value.webWorkspaceState,
+    ),
+    dualProtocolEnabled: data.get(
+      #dualProtocolEnabled,
+      or: $value.dualProtocolEnabled,
+    ),
     pinAttempts: data.get(#pinAttempts, or: $value.pinAttempts),
   );
 

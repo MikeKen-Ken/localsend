@@ -17,6 +17,7 @@ import 'package:common/model/session_status.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:localsend_app/model/state/send/send_session_state.dart';
 import 'package:localsend_app/model/state/server/receive_session_state.dart';
 import 'package:localsend_app/model/state/server/receiving_file.dart';
@@ -309,6 +310,12 @@ class ReceiveController {
 
       final message = server.getState().session?.message;
       if (message != null) {
+        final isFavoriteSender = server.ref.read(favoritesProvider).any((e) => e.fingerprint == dto.info.fingerprint);
+        if (settings.autoCopyTextFromFavorites && isFavoriteSender) {
+          unawaited(
+            Clipboard.setData(ClipboardData(text: message)).catchError((_) {}),
+          );
+        }
         // Message already received
         await server.ref
             .redux(receiveHistoryProvider)
@@ -510,6 +517,9 @@ class ReceiveController {
       _logger.warning('Wrong fileId: $fileId (expected: ${receivingFile?.file.id})');
       return await request.respondJson(403, message: 'Invalid token');
     }
+    if (receivingFile.status != FileStatus.queue) {
+      return await request.respondJson(409, message: 'File already received or in progress');
+    }
 
     final expectedSize = receivingFile.file.size;
     if (expectedSize >= 0 && request.contentLength >= 0 && request.contentLength != expectedSize) {
@@ -522,7 +532,7 @@ class ReceiveController {
     // if startTime is already recorded, cutting O(N^2) session map allocations in half.
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final isLargeBatchTinyFile = receiveState.files.length > 16 && expectedSize >= 0 && expectedSize <= 256 * 1024;
-    if (!isLargeBatchTinyFile || server.getState().session?.startTime == null || server.getState().session?.status != SessionStatus.sending) {
+    if (!isLargeBatchTinyFile || server.getStateOrNull()?.session?.startTime == null || server.getStateOrNull()?.session?.status != SessionStatus.sending) {
       server.setState(
         (oldState) {
           final currentSession = oldState?.session;
@@ -555,6 +565,7 @@ class ReceiveController {
 
     String? filePath;
     bool savedToGallery = false;
+    String? computedSha256;
     try {
       _logger.info('Saving ${receivingFile.file.fileName}');
 
@@ -565,6 +576,8 @@ class ReceiveController {
         isImage: fileType == FileType.image,
         stream: request,
         expectedSize: expectedSize >= 0 ? expectedSize : null,
+        expectedSha256: receivingFile.file.hash,
+        onSha256Computed: (digest) => computedSha256 = digest,
         onProgress: (savedBytes) {
           if (expectedSize > 0) {
             server.ref
@@ -582,7 +595,8 @@ class ReceiveController {
         androidSdkInt: server.ref.read(deviceInfoProvider).androidSdkInt,
         createdDirectories: receiveState.createdDirectories,
       );
-      if (server.getState().session == null || !allowedStates.contains(server.getState().session!.status)) {
+      final currentSessionAfterSave = server.getStateOrNull()?.session;
+      if (currentSessionAfterSave == null || !allowedStates.contains(currentSessionAfterSave.status)) {
         return await request.respondJson(500, message: 'Server is in invalid state');
       }
       server.setState(
@@ -614,6 +628,7 @@ class ReceiveController {
                 senderFingerprint: receiveState.sender.fingerprint,
                 senderAvatarUrl: receiveState.sender.avatarUrl,
                 senderDeviceType: receiveState.sender.deviceType,
+                sha256: computedSha256,
                 timestamp: DateTime.now().toUtc(),
                 persistImmediately: false,
               ),
@@ -644,7 +659,7 @@ class ReceiveController {
       _logger.severe('Failed to save file', e, st);
     }
 
-    final fileSucceeded = server.getState().session?.files[fileId]?.status == FileStatus.finished;
+    final fileSucceeded = server.getStateOrNull()?.session?.files[fileId]?.status == FileStatus.finished;
     if (fileSucceeded) {
       server.ref
           .notifier(progressProvider)
@@ -656,7 +671,7 @@ class ReceiveController {
           );
     }
 
-    final session = server.getState().session;
+    final session = server.getStateOrNull()?.session;
     if (session == null) {
       return await request.respondJson(500, message: 'Server is in invalid state');
     }

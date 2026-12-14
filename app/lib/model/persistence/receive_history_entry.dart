@@ -37,6 +37,9 @@ class ReceiveHistoryEntry with ReceiveHistoryEntryMappable {
   @MappableField(hook: IsOutgoingHook())
   final bool isOutgoing;
 
+  /// Lowercase SHA-256 hex digest computed during transfer when available.
+  final String? sha256;
+
   final DateTime timestamp;
 
   const ReceiveHistoryEntry({
@@ -52,6 +55,7 @@ class ReceiveHistoryEntry with ReceiveHistoryEntryMappable {
     this.senderAvatarUrl,
     this.senderDeviceType,
     this.isOutgoing = false,
+    this.sha256,
     required this.timestamp,
   });
 

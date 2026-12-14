@@ -344,6 +344,24 @@ class MockPersistenceService extends _i1.Mock
           as _i5.Future<void>);
 
   @override
+  bool getAutoCopyTextFromFavorites() =>
+      (super.noSuchMethod(
+            Invocation.method(#getAutoCopyTextFromFavorites, []),
+            returnValue: false,
+            returnValueForMissingStub: false,
+          )
+          as bool);
+
+  @override
+  _i5.Future<void> setAutoCopyTextFromFavorites(bool? autoCopy) =>
+      (super.noSuchMethod(
+            Invocation.method(#setAutoCopyTextFromFavorites, [autoCopy]),
+            returnValue: _i5.Future<void>.value(),
+            returnValueForMissingStub: _i5.Future<void>.value(),
+          )
+          as _i5.Future<void>);
+
+  @override
   int getQrShareMaxUses() =>
       (super.noSuchMethod(
             Invocation.method(#getQrShareMaxUses, []),

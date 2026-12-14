@@ -63,6 +63,7 @@ class Translations implements BaseTranslations<AppLocale, Translations> {
   late final TranslationsSendPageEn sendPage = TranslationsSendPageEn.internal(_root);
   late final TranslationsProgressPageEn progressPage = TranslationsProgressPageEn.internal(_root);
   late final TranslationsWebSharePageEn webSharePage = TranslationsWebSharePageEn.internal(_root);
+  late final TranslationsWebWorkspacePageEn webWorkspacePage = TranslationsWebWorkspacePageEn.internal(_root);
   late final TranslationsWebReceivePageEn webReceivePage = TranslationsWebReceivePageEn.internal(_root);
   late final TranslationsWebCodePageEn webCodePage = TranslationsWebCodePageEn.internal(_root);
   late final TranslationsAboutPageEn aboutPage = TranslationsAboutPageEn.internal(_root);
@@ -217,6 +218,12 @@ class TranslationsReceiveTabEn {
   /// en: 'Receive via link'
   String get receiveViaLink => 'Receive via link';
 
+  /// en: 'Web Workspace'
+  String get webWorkspace => 'Web Workspace';
+
+  /// en: 'Workspace Running'
+  String get webWorkspaceRunning => 'Workspace Running';
+
   late final TranslationsReceiveTabInfoBoxEn infoBox = TranslationsReceiveTabInfoBoxEn.internal(_root);
   late final TranslationsReceiveTabQuickSaveEn quickSave = TranslationsReceiveTabQuickSaveEn.internal(_root);
 
@@ -347,12 +354,12 @@ class TranslationsNetworkInterfacesPageEn {
   /// en: 'Blacklist'
   String get blacklist => 'Blacklist';
 
-  /// en: 'Exclude common VPN IPs'
-  String get excludeVpnInterfaces => 'Exclude common VPN IPs';
+  /// en: 'Exclude common VPN / virtual interfaces'
+  String get excludeVpnInterfaces => 'Exclude common VPN / virtual interfaces';
 
-  /// en: 'Built-in ranges: 198.18.0.0/15 (Clash / Mihomo fake-ip), 100.64.0.0/10 (Tailscale, etc.), 10.8.0.0/16 (OpenVPN)'
+  /// en: 'Built-in filters: 198.18.0.0/15 (Clash / Mihomo fake-ip), 100.64.0.0/10 (Tailscale, etc.), 10.8.0.0/16 (OpenVPN), and WSL2 / Hyper-V / VMware / VirtualBox / Docker / Npcap virtual adapters'
   String get excludeVpnInterfacesHint =>
-      'Built-in ranges: 198.18.0.0/15 (Clash / Mihomo fake-ip), 100.64.0.0/10 (Tailscale, etc.), 10.8.0.0/16 (OpenVPN)';
+      'Built-in filters: 198.18.0.0/15 (Clash / Mihomo fake-ip), 100.64.0.0/10 (Tailscale, etc.), 10.8.0.0/16 (OpenVPN), and WSL2 / Hyper-V / VMware / VirtualBox / Docker / Npcap virtual adapters';
 }
 
 // Path: receiveHistoryPage
@@ -377,6 +384,9 @@ class TranslationsReceiveHistoryPageEn {
 
   /// en: 'Sent to {alias}'
   String sentTo({required Object alias}) => 'Sent to ${alias}';
+
+  /// en: 'SHA-256 copied to clipboard'
+  String get sha256Copied => 'SHA-256 copied to clipboard';
 
   late final TranslationsReceiveHistoryPageEntryActionsEn entryActions = TranslationsReceiveHistoryPageEntryActionsEn.internal(_root);
 }
@@ -560,6 +570,123 @@ class TranslationsWebSharePageEn {
 
   /// en: 'Pending requests: {n}'
   String pendingRequests({required Object n}) => 'Pending requests: ${n}';
+
+  /// en: 'Shared files'
+  String get sharedFiles => 'Shared files';
+
+  /// en: 'Downloaded {n}x'
+  String downloadedCount({required Object n}) => 'Downloaded ${n}x';
+}
+
+// Path: webWorkspacePage
+class TranslationsWebWorkspacePageEn {
+  TranslationsWebWorkspacePageEn.internal(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Web Workspace'
+  String get title => 'Web Workspace';
+
+  /// en: 'Starting Web Workspace…'
+  String get loading => 'Starting Web Workspace…';
+
+  /// en: 'Could not start Web Workspace.'
+  String get error => 'Could not start Web Workspace.';
+
+  /// en: 'Scan once with your phone camera to send/receive files and sync clipboard in both directions without installing an app.'
+  String get hint => 'Scan once with your phone camera to send/receive files and sync clipboard in both directions without installing an app.';
+
+  /// en: '{n} connected'
+  String connectedCount({required Object n}) => '${n} connected';
+
+  /// en: 'Reset link'
+  String get resetLink => 'Reset link';
+
+  /// en: 'Workspace link reset'
+  String get linkResetToast => 'Workspace link reset';
+
+  /// en: 'Stop Workspace'
+  String get stopWorkspace => 'Stop Workspace';
+
+  /// en: 'Keep running'
+  String get keepRunning => 'Keep running';
+
+  /// en: 'Stop & close'
+  String get stopAndClose => 'Stop & close';
+
+  /// en: 'Web Workspace is running'
+  String get closeDialogTitle => 'Web Workspace is running';
+
+  /// en: 'Keep the bidirectional session running in the background or stop and close it?'
+  String get closeDialogContent => 'Keep the bidirectional session running in the background or stop and close it?';
+
+  /// en: 'Share to phone'
+  String get tabShare => 'Share to phone';
+
+  /// en: 'Received'
+  String get tabReceived => 'Received';
+
+  /// en: 'Clipboard'
+  String get tabClipboard => 'Clipboard';
+
+  /// en: 'Add files'
+  String get addFiles => 'Add files';
+
+  /// en: 'Add folder'
+  String get addFolder => 'Add folder';
+
+  /// en: 'Paste (Ctrl+V)'
+  String get pasteClipboard => 'Paste (Ctrl+V)';
+
+  /// en: 'Clear'
+  String get clearList => 'Clear';
+
+  /// en: 'Drop files/folders here or press Ctrl+V to share screenshots & text'
+  String get dropHint => 'Drop files/folders here or press Ctrl+V to share screenshots & text';
+
+  /// en: 'No shared files yet.'
+  String get noSharedFiles => 'No shared files yet.';
+
+  /// en: 'No received files yet.'
+  String get noReceivedFiles => 'No received files yet.';
+
+  /// en: 'No clipboard messages yet.'
+  String get noClipboardEntries => 'No clipboard messages yet.';
+
+  /// en: 'Open folder'
+  String get openReceiveFolder => 'Open folder';
+
+  /// en: 'Auto-accept uploads'
+  String get autoAcceptUploads => 'Auto-accept uploads';
+
+  /// en: 'Auto-write phone text to PC clipboard'
+  String get autoCopyClipboard => 'Auto-write phone text to PC clipboard';
+
+  /// en: 'Push clipboard'
+  String get pushCurrentClipboard => 'Push clipboard';
+
+  /// en: 'Enter text or URL to send to phone…'
+  String get clipboardPlaceholder => 'Enter text or URL to send to phone…';
+
+  /// en: 'Send'
+  String get sendClipboard => 'Send';
+
+  /// en: 'From phone'
+  String get fromPhone => 'From phone';
+
+  /// en: 'From PC'
+  String get fromHost => 'From PC';
+
+  /// en: 'Open link'
+  String get openLink => 'Open link';
+
+  /// en: 'Require PIN'
+  String get pinProtect => 'Require PIN';
+
+  /// en: '↑ {up} ↓ {down}'
+  String trafficStats({required Object up, required Object down}) => '↑ ${up}  ↓ ${down}';
 }
 
 // Path: webReceivePage
@@ -1068,6 +1195,9 @@ class TranslationsWebEn {
 
   /// en: 'Scans: unlimited'
   String get usesStatusUnlimited => 'Scans: unlimited';
+
+  /// en: 'Download all (ZIP)'
+  String get downloadAllZip => 'Download all (ZIP)';
 }
 
 // Path: assetPicker
@@ -1328,6 +1458,9 @@ class TranslationsSettingsTabReceiveEn {
   /// en: 'Quick Save for "Favorites"'
   String get quickSaveFromFavorites => _root.general.quickSaveFromFavorites;
 
+  /// en: 'Auto-copy text from favorites'
+  String get autoCopyTextFromFavorites => 'Auto-copy text from favorites';
+
   /// en: 'Require PIN'
   String get requirePin => _root.webSharePage.requirePin;
 
@@ -1469,6 +1602,40 @@ class TranslationsTroubleshootPageFirewallEn {
 
   /// en: 'Open Firewall'
   String get openFirewall => 'Open Firewall';
+
+  /// en: 'Firewall allowed (all ports)'
+  String get statusAllowed => 'Firewall allowed (all ports)';
+
+  /// en: 'Firewall not allowed yet'
+  String get statusNotConfigured => 'Firewall not allowed yet';
+
+  /// en: 'Firewall status unavailable'
+  String get statusUnknown => 'Firewall status unavailable';
+
+  /// en: 'Allow app (all ports)'
+  String get allowApp => 'Allow app (all ports)';
+
+  /// en: 'Remove rule'
+  String get removeRule => 'Remove rule';
+
+  /// en: 'Re-check'
+  String get refreshStatus => 'Re-check';
+
+  /// en: 'Authorizes this PulseDrop executable so both the main port and temporary Web Share/Receive HTTP ports are reachable.'
+  String get programRuleHint =>
+      'Authorizes this PulseDrop executable so both the main port and temporary Web Share/Receive HTTP ports are reachable.';
+
+  /// en: 'Firewall allowed'
+  String get badgeAllowed => 'Firewall allowed';
+
+  /// en: 'Firewall blocked?'
+  String get badgeNotConfigured => 'Firewall blocked?';
+
+  /// en: 'Windows Firewall Status'
+  String get dialogTitle => 'Windows Firewall Status';
+
+  /// en: 'Executable path'
+  String get executableLabel => 'Executable path';
 }
 
 // Path: troubleshootPage.noDiscovery
@@ -1905,6 +2072,9 @@ class TranslationsDialogsFileInfoEn {
 
   /// en: 'Time:'
   String get time => 'Time:';
+
+  /// en: 'SHA-256:'
+  String get sha256 => 'SHA-256:';
 }
 
 // Path: dialogs.fileNameInput
@@ -2068,6 +2238,12 @@ class TranslationsDialogsQrEn {
 
   /// en: 'Scan the QR code or copy the link below. Only works on the same local network.'
   String get hint => 'Scan the QR code or copy the link below. Only works on the same local network.';
+
+  /// en: 'Network address'
+  String get selectIp => 'Network address';
+
+  /// en: 'Hotspot'
+  String get hotspotTag => 'Hotspot';
 
   /// en: 'HTTPS is enabled. Browsers may warn about an untrusted certificate. Disable HTTPS in settings, or scan with the PulseDrop app instead.'
   String get httpsBrowserWarning =>
