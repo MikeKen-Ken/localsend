@@ -1,3 +1,9 @@
+## 1.19.1
+
+- fix(ui): add adaptive `LocalIpSelector` (ChoiceChips for ≤3 IPv4s, dropdown for IPv6 or >3 IPs) in Web Receive and Web Workspace
+- fix(ui): keep narrow mobile headers, device pills, tab bars, popup menus, and address input dialogs readable without overflow under multi-IPv6 and large text scaling
+- fix(network): skip IPv6 interfaces during legacy IPv4 `/24` HTTP subnet scanning and IPv4 prefix suggestions
+
 ## 1.19.0
 
 - feat(web): add bidirectional Web Workspace with live clipboard sync, drag-and-drop sharing, and mobile-responsive UI
