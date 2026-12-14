@@ -72,19 +72,25 @@ WebWorkspaceState _sampleWorkspaceState({
 
 Widget _buildTestApp({
   required WebWorkspaceState state,
+  List<String> localIps = const ['192.168.1.100', '192.168.137.1'],
   int selectedIpIndex = 0,
   ValueChanged<int>? onSelectIp,
   ValueChanged<bool>? onToggleAutoCopyClipboard,
   ValueChanged<String>? onSendClipboardText,
+  double textScale = 1.0,
 }) {
   return TranslationProvider(
     child: MaterialApp(
       theme: getTheme(ColorMode.localsend, Brightness.light, null),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
       home: Scaffold(
         appBar: AppBar(title: Text(t.webWorkspacePage.title)),
         body: WebWorkspaceBody(
           state: state,
-          localIps: const ['192.168.1.100', '192.168.137.1'],
+          localIps: localIps,
           selectedIpIndex: selectedIpIndex,
           effectivePort: 53319,
           effectiveHttps: false,
@@ -113,6 +119,10 @@ Widget _buildTestApp({
 }
 
 void main() {
+  setUpAll(() async {
+    await LocaleSettings.setLocale(AppLocale.zhCn);
+  });
+
   setUp(() {
     LocaleSettings.setLocaleSync(AppLocale.en);
   });
@@ -175,5 +185,67 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.byKey(const ValueKey('workspace-short-code-card')), findsOneWidget);
+  });
+
+  testWidgets('renders zh-CN narrow phone (360x800, 1.25x scale) with multi-IPv6 dropdown and unclipped tabs', (tester) async {
+    LocaleSettings.setLocaleSync(AppLocale.zhCn);
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    int? selectedIp;
+    await tester.pumpWidget(
+      _buildTestApp(
+        state: _sampleWorkspaceState(),
+        localIps: const [
+          '192.168.1.108',
+          '2408:8220:151:d7f0:c5a1:3200:debe:6c55',
+          '2408:8220:151:d7f0:3542:4172:d33f:8b6b',
+          '2408:8220:151:d7f0:49fd:2fe5:59f6:705',
+        ],
+        onSelectIp: (idx) => selectedIp = idx,
+        textScale: 1.25,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('workspace-ip-selector')), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const ValueKey('workspace-ip-selector')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('workspace-ip-selector')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.textContaining('debe:6c55').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(selectedIp, 1);
+
+    final tabReceived = find.text('已接收文件 (1)');
+    await tester.ensureVisible(tabReceived);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    for (final label in ['分享到手机 (1)', '已接收文件 (1)', '剪贴板互传 (1)']) {
+      final finder = find.text(label);
+      expect(finder, findsOneWidget);
+      final rect = tester.getRect(finder);
+      expect(rect.left, greaterThanOrEqualTo(0));
+      expect(rect.right, lessThanOrEqualTo(360));
+    }
+
+    await tester.tap(tabReceived);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.takeException(), isNull);
+    expect(find.text('backup.zip'), findsOneWidget);
+
+    await tester.tap(find.text('剪贴板互传 (1)'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.takeException(), isNull);
+    expect(find.text('OTP: 889911'), findsOneWidget);
   });
 }

@@ -124,10 +124,11 @@ class _AddressInputDialogState extends State<AddressInputDialog> with Refena {
 
     return AlertDialog(
       title: Text(t.dialogs.addressInput.title),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
           ToggleButtons(
             isSelected: _selected,
             onPressed: (int index) {
@@ -236,6 +237,7 @@ class _AddressInputDialogState extends State<AddressInputDialog> with Refena {
               ),
             ),
         ],
+        ),
       ),
       actions: [
         TextButton(
@@ -260,6 +262,6 @@ extension on String {
 extension on List<String> {
   List<String> get uniqueIpPrefix {
     final seen = <String>{};
-    return where((s) => seen.add(s.ipPrefix)).toList();
+    return where((s) => !s.contains(':') && seen.add(s.ipPrefix)).toList();
   }
 }

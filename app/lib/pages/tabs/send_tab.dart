@@ -72,9 +72,9 @@ class SendTab extends StatelessWidget {
                 const SizedBox(height: 16),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: _horizontalPadding),
-                  child: _ThisDevicePill(
+                  child: ThisDevicePill(
                     device: myDevice,
-                    visualIds: vm.localIps.map((ip) => '#${ip.visualId}').toSet().join(' '),
+                    visualIds: formatLocalVisualIds(vm.localIps, maxCount: 1),
                     useLocalAvatarFile: hasLocalAvatar,
                     localAvatarRevision: avatarRevision,
                     onTap: () => DeviceProfileSheet.open(context),
@@ -220,8 +220,8 @@ class SendTab extends StatelessWidget {
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          _ScanButton(
-                            ips: vm.localIps,
+                          ScanButton(
+                            ips: vm.localIps.where((ip) => !isIpv6Address(ip)).toList(),
                           ),
                           if (checkPlatformWithCamera() && !ref.watch(tvProvider))
                             Tooltip(
@@ -516,10 +516,12 @@ class _CircularPopupButton<T> extends StatelessWidget {
 }
 
 /// The scan button that uses [_CircularPopupButton].
-class _ScanButton extends StatelessWidget {
+@visibleForTesting
+class ScanButton extends StatelessWidget {
   final List<String> ips;
 
-  const _ScanButton({
+  const ScanButton({
+    super.key,
     required this.ips,
   });
 
@@ -562,11 +564,16 @@ class _ScanButton extends StatelessWidget {
               value: ip,
               padding: const EdgeInsets.only(left: 12, right: 8),
               child: Row(
-                mainAxisSize: MainAxisSize.min,
                 children: [
                   _RotatingSyncIcon(ip),
                   const SizedBox(width: 10),
-                  Text(ip),
+                  Expanded(
+                    child: Text(
+                      ip,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -648,7 +655,13 @@ class _SendModeButton extends StatelessWidget {
                 },
               ),
               const SizedBox(width: 10),
-              Text(t.sendTab.sendModes.single),
+              Flexible(
+                child: Text(
+                  t.sendTab.sendModes.single,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ],
           ),
         ),
@@ -670,7 +683,13 @@ class _SendModeButton extends StatelessWidget {
                 },
               ),
               const SizedBox(width: 10),
-              Text(t.sendTab.sendModes.multiple),
+              Flexible(
+                child: Text(
+                  t.sendTab.sendModes.multiple,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ],
           ),
         ),
@@ -687,7 +706,13 @@ class _SendModeButton extends StatelessWidget {
                 child: Icon(Icons.check_circle),
               ),
               const SizedBox(width: 10),
-              Text(t.sendTab.sendModes.link),
+              Flexible(
+                child: Text(
+                  t.sendTab.sendModes.link,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ],
           ),
         ),
@@ -702,7 +727,13 @@ class _SendModeButton extends StatelessWidget {
                 child: Icon(Icons.help),
               ),
               const SizedBox(width: 10),
-              Text(t.sendTab.sendModeHelp),
+              Flexible(
+                child: Text(
+                  t.sendTab.sendModeHelp,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ],
           ),
         ),
@@ -750,14 +781,16 @@ class _SendModeButton extends StatelessWidget {
   }
 }
 
-class _ThisDevicePill extends StatelessWidget {
+@visibleForTesting
+class ThisDevicePill extends StatelessWidget {
   final Device device;
   final String visualIds;
   final bool useLocalAvatarFile;
   final int localAvatarRevision;
   final VoidCallback onTap;
 
-  const _ThisDevicePill({
+  const ThisDevicePill({
+    super.key,
     required this.device,
     required this.visualIds,
     required this.useLocalAvatarFile,
@@ -800,18 +833,23 @@ class _ThisDevicePill extends StatelessWidget {
               ),
               if (visualIds.isNotEmpty) ...[
                 const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: colorScheme.primaryContainer.withValues(alpha: 0.7),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    visualIds,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: colorScheme.onPrimaryContainer,
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 112),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: colorScheme.primaryContainer.withValues(alpha: 0.7),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      visualIds,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: colorScheme.onPrimaryContainer,
+                      ),
                     ),
                   ),
                 ),

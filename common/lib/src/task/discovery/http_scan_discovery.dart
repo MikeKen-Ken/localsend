@@ -22,6 +22,9 @@ class HttpScanDiscoveryService {
   }) : _targetedDiscoveryService = targetedDiscoveryService;
 
   Stream<Device> getStream({required String networkInterface, required int port, required bool https}) {
+    if (networkInterface.contains(':')) {
+      return const Stream.empty();
+    }
     final ipList = List.generate(256, (i) => '${networkInterface.split('.').take(3).join('.')}.$i').where((ip) => ip != networkInterface).toList();
     _runners[networkInterface]?.stop();
     _runners[networkInterface] = TaskRunner<Device?>(

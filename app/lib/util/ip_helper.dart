@@ -16,6 +16,27 @@ extension StringIpExt on String {
   }
 }
 
+/// Formats local [localIps] into concise `#visualId` labels for header pills and receive status.
+///
+/// Prefers IPv4 addresses when present so multiple global IPv6 privacy addresses do not flood
+/// narrow mobile headers, and caps the displayed count with a `+N` suffix.
+String formatLocalVisualIds(List<String> localIps, {int maxCount = 2}) {
+  if (localIps.isEmpty || maxCount <= 0) {
+    return '';
+  }
+
+  final ipv4 = localIps.where((ip) => !isIpv6Address(ip)).toList();
+  final useIpv4 = ipv4.isNotEmpty;
+  final source = useIpv4 ? ipv4 : localIps;
+  final effectiveMax = useIpv4 ? maxCount : 1;
+
+  final uniqueIds = source.map((ip) => '#${ip.visualId}').toSet().toList();
+  if (uniqueIds.length <= effectiveMax) {
+    return uniqueIds.join(' ');
+  }
+  return '${uniqueIds.take(effectiveMax).join(' ')} +${uniqueIds.length - effectiveMax}';
+}
+
 /// Strips optional `%zoneId` from an IPv6 literal (e.g. `fe80::1%12` -> `fe80::1`).
 String stripIpv6ZoneId(String ip) {
   final zoneIdx = ip.indexOf('%');

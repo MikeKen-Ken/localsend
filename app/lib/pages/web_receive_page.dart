@@ -23,6 +23,7 @@ import 'package:localsend_app/widget/custom_basic_appbar.dart';
 import 'package:localsend_app/widget/dialogs/pin_dialog.dart';
 import 'package:localsend_app/widget/dialogs/qr_dialog.dart';
 import 'package:localsend_app/widget/dialogs/zoom_dialog.dart';
+import 'package:localsend_app/widget/local_ip_selector.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
 import 'package:localsend_app/widget/short_code_entry_card.dart';
 import 'package:path/path.dart' as p;
@@ -593,19 +594,11 @@ class _ConnectionCard extends StatelessWidget {
               Text(t.general.unknown)
             else ...[
               if (localIps.length > 1) ...[
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: localIps.asMap().entries.map((entry) {
-                    final label = isWindowsHotspotIp(entry.value)
-                        ? '${entry.value} (${t.dialogs.qr.hotspotTag})'
-                        : (isGlobalUnicastIpv6(entry.value) ? '${entry.value} (IPv6)' : entry.value);
-                    return ChoiceChip(
-                      label: Text(label),
-                      selected: entry.key == selectedIpIndex,
-                      onSelected: (_) => onSelectIp(entry.key),
-                    );
-                  }).toList(),
+                LocalIpSelector(
+                  dropdownKey: const ValueKey('web-receive-ip-selector'),
+                  localIps: localIps,
+                  selectedIpIndex: selectedIpIndex,
+                  onSelectIp: onSelectIp,
                 ),
                 const SizedBox(height: 10),
               ],

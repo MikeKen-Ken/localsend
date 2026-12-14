@@ -30,6 +30,7 @@ import 'package:localsend_app/widget/custom_basic_appbar.dart';
 import 'package:localsend_app/widget/dialogs/pin_dialog.dart';
 import 'package:localsend_app/widget/dialogs/qr_dialog.dart';
 import 'package:localsend_app/widget/dialogs/zoom_dialog.dart';
+import 'package:localsend_app/widget/local_ip_selector.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
 import 'package:localsend_app/widget/short_code_entry_card.dart';
 import 'package:pasteboard/pasteboard.dart';
@@ -643,19 +644,11 @@ class _ConnectionPanel extends StatelessWidget {
             ],
             const SizedBox(height: 12),
             if (localIps.length > 1) ...[
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: localIps.asMap().entries.map((entry) {
-                  final label = isWindowsHotspotIp(entry.value)
-                      ? '${entry.value} (${t.dialogs.qr.hotspotTag})'
-                      : (isGlobalUnicastIpv6(entry.value) ? '${entry.value} (IPv6)' : entry.value);
-                  return ChoiceChip(
-                    label: Text(label),
-                    selected: entry.key == selectedIpIndex,
-                    onSelected: (_) => onSelectIp(entry.key),
-                  );
-                }).toList(),
+              LocalIpSelector(
+                dropdownKey: const ValueKey('workspace-ip-selector'),
+                localIps: localIps,
+                selectedIpIndex: selectedIpIndex,
+                onSelectIp: onSelectIp,
               ),
               const SizedBox(height: 10),
             ],
@@ -783,13 +776,15 @@ class _WorkspaceTabsPanel extends StatelessWidget {
     return DefaultTabController(
       length: 3,
       child: Card(
+        clipBehavior: Clip.antiAlias,
         child: Column(
           children: [
             TabBar(
+              labelPadding: const EdgeInsets.symmetric(horizontal: 4),
               tabs: [
-                Tab(text: '${t.webWorkspacePage.tabShare} (${state.sharedFiles.length})'),
-                Tab(text: '${t.webWorkspacePage.tabReceived} (${state.receivedFiles.length})'),
-                Tab(text: '${t.webWorkspacePage.tabClipboard} (${state.clipboardEntries.length})'),
+                _WorkspaceTab(label: '${t.webWorkspacePage.tabShare} (${state.sharedFiles.length})'),
+                _WorkspaceTab(label: '${t.webWorkspacePage.tabReceived} (${state.receivedFiles.length})'),
+                _WorkspaceTab(label: '${t.webWorkspacePage.tabClipboard} (${state.clipboardEntries.length})'),
               ],
             ),
             Expanded(
@@ -823,6 +818,22 @@ class _WorkspaceTabsPanel extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _WorkspaceTab extends StatelessWidget {
+  final String label;
+
+  const _WorkspaceTab({required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Tab(
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(label, maxLines: 1),
       ),
     );
   }
@@ -957,7 +968,13 @@ class _ReceivedTab extends StatelessWidget {
                     value: state.autoAcceptUploads,
                     onChanged: (v) => onToggleAutoAcceptUploads(v == true),
                   ),
-                  Text(t.webWorkspacePage.autoAcceptUploads),
+                  Flexible(
+                    child: Text(
+                      t.webWorkspacePage.autoAcceptUploads,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                 ],
               ),
             ],
@@ -1029,8 +1046,10 @@ class _ReceivedTab extends StatelessWidget {
                                 ),
                               ] else if (item.status == FileStatus.finished && item.path != null) ...[
                                 const SizedBox(height: 6),
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.end,
+                                Wrap(
+                                  alignment: WrapAlignment.end,
+                                  spacing: 4,
+                                  runSpacing: 4,
                                   children: [
                                     TextButton(
                                       onPressed: () => openFile(context, item.fileType, item.path!),
@@ -1173,6 +1192,8 @@ class _ClipboardTabState extends State<_ClipboardTab> {
                                   Expanded(
                                     child: Text(
                                       '${e.fromHost ? t.webWorkspacePage.fromHost : t.webWorkspacePage.fromPhone} · ${e.senderLabel}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.grey),
                                     ),
                                   ),

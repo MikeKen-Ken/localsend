@@ -7,6 +7,7 @@ import 'package:localsend_app/provider/favorites_provider.dart';
 import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
+import 'package:localsend_app/util/ip_helper.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
 /// Scans the network via multicast first,
@@ -43,7 +44,7 @@ class StartSmartScan extends AsyncGlobalAction {
     final stillEmpty = ref.read(nearbyDevicesProvider).devices.isEmpty;
     final stillInSendTab = ref.read(homePageControllerProvider).currentTab == HomeTab.send;
     if (forceLegacy || (stillEmpty && stillInSendTab)) {
-      final networkInterfaces = ref.read(localIpProvider).localIps.take(maxInterfaces).toList();
+      final networkInterfaces = ref.read(localIpProvider).localIps.where((ip) => !isIpv6Address(ip)).take(maxInterfaces).toList();
       if (networkInterfaces.isNotEmpty) {
         await dispatchAsync(StartLegacySubnetScan(subnets: networkInterfaces));
       }

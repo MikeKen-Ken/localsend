@@ -21,6 +21,8 @@ class DeviceBadge extends StatelessWidget {
       ),
       child: Text(
         label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: TextStyle(
           color: foregroundColor,
           fontSize: 12,

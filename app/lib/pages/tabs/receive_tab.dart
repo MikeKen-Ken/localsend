@@ -158,7 +158,9 @@ class ReceiveTab extends StatelessWidget {
                           )
                         else
                           Text(
-                            vm.localIps.map((ip) => '#${ip.visualId}').toSet().join(' '),
+                            formatLocalVisualIds(vm.localIps, maxCount: 2),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 22,
                               fontWeight: FontWeight.w500,

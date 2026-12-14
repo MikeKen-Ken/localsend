@@ -45,5 +45,43 @@ void main() {
       expect('2409:8a00::abcd'.visualId, 'abcd');
       expect('2409:8a00::'.visualId, '8a00');
     });
+
+    test('formatLocalVisualIds keeps header labels concise when multiple IPv6s exist', () {
+      expect(formatLocalVisualIds([]), '');
+      expect(formatLocalVisualIds(['192.168.1.108']), '#108');
+      expect(
+        formatLocalVisualIds([
+          '192.168.1.108',
+          '2408:8220:151:d7f0:c5a1:3200:debe:6c55',
+          '2408:8220:151:d7f0:3542:4172:d33f:8b6b',
+          '2408:8220:151:d7f0:49fd:2fe5:59f6:705',
+        ], maxCount: 1),
+        '#108',
+      );
+      expect(
+        formatLocalVisualIds([
+          '192.168.1.108',
+          '192.168.137.1',
+          '10.0.0.5',
+          '2408:8220:151:d7f0:c5a1:3200:debe:6c55',
+        ], maxCount: 2),
+        '#108 #1 +1',
+      );
+      expect(
+        formatLocalVisualIds([
+          '2408:8220:151:d7f0:c5a1:3200:debe:6c55',
+          '2408:8220:151:d7f0:3542:4172:d33f:8b6b',
+          '2408:8220:151:d7f0:49fd:2fe5:59f6:705',
+        ]),
+        '#6c55 +2',
+      );
+      expect(
+        formatLocalVisualIds([
+          '192.168.1.108',
+          '10.0.0.108',
+        ], maxCount: 2),
+        '#108',
+      );
+    });
   });
 }

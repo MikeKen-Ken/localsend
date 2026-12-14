@@ -91,6 +91,8 @@ WebReceiveState _buildSampleState({
 
 Widget _buildTestApp({
   required WebReceiveState state,
+  List<String> localIps = const ['192.168.1.105'],
+  ValueChanged<int>? onSelectIp,
   ValueChanged<String>? onAcceptSession,
   ValueChanged<String>? onDeclineSession,
   VoidCallback? onRotateShortCode,
@@ -102,13 +104,13 @@ Widget _buildTestApp({
         appBar: AppBar(title: Text(t.webReceivePage.title)),
         body: WebReceiveBody(
           webReceiveState: state,
-          localIps: const ['192.168.1.105'],
+          localIps: localIps,
           selectedIpIndex: 0,
           effectivePort: 53318,
           effectiveHttps: false,
           serverHttpsWarning: false,
           selectedExpiry: const Duration(minutes: 10),
-          onSelectIp: (_) {},
+          onSelectIp: onSelectIp ?? (_) {},
           onResetLink: () {},
           onRotateShortCode: onRotateShortCode,
           onStopReceiving: () {},
@@ -291,6 +293,40 @@ void main() {
         await tester.pump();
         expect(tester.takeException(), isNull, reason: 'Overflow or exception at $platform $size');
       }
+    } finally {
+      await tester.binding.setSurfaceSize(null);
+      await state.sessions['s1']?.responseHandler?.close();
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('narrow 360x800 with multi-IPv6 uses dropdown selector without overflow', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final state = _buildSampleState();
+    int? selectedIp;
+    try {
+      await tester.binding.setSurfaceSize(const Size(360, 800));
+      await tester.pumpWidget(
+        _buildTestApp(
+          state: state,
+          localIps: const [
+            '192.168.1.108',
+            '2408:8220:151:d7f0:c5a1:3200:debe:6c55',
+            '2408:8220:151:d7f0:3542:4172:d33f:8b6b',
+          ],
+          onSelectIp: (idx) => selectedIp = idx,
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('web-receive-ip-selector')), findsOneWidget);
+
+      await tester.ensureVisible(find.byKey(const ValueKey('web-receive-ip-selector')));
+      await tester.tap(find.byKey(const ValueKey('web-receive-ip-selector')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('d33f:8b6b').last);
+      await tester.pumpAndSettle();
+      expect(selectedIp, 2);
     } finally {
       await tester.binding.setSurfaceSize(null);
       await state.sessions['s1']?.responseHandler?.close();
