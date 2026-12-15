@@ -1,3 +1,9 @@
+## 1.19.2
+
+- fix(desktop): raise default initial desktop window size to 1120x760 with smooth DPI-aware clamping on compact displays
+- fix(desktop): validate saved window bounds across multi-monitor setups and Windows DWM edge snaps, falling back to centered sizing when off-screen
+- fix(desktop): persist and restore maximized window state cleanly without overwriting normal bounds, and flush bounds on debounced resize/move, shortcut exit, and tray exit
+
 ## 1.19.1
 
 - fix(ui): add adaptive `LocalIpSelector` (ChoiceChips for ≤3 IPv4s, dropdown for IPv6 or >3 IPs) in Web Receive and Web Workspace
