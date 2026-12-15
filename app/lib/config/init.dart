@@ -129,7 +129,7 @@ Future<RefenaContainer> preInit(List<String> args) async {
 
     // initialize size and position
     await WindowManager.instance.ensureInitialized();
-    await WindowDimensionsController(persistenceService).initDimensionsConfiguration();
+    final shouldStartMaximized = await WindowDimensionsController(persistenceService).initDimensionsConfiguration();
     if (args.contains(startHiddenFlag)) {
       // keep this app hidden
       startHidden = true;
@@ -141,7 +141,12 @@ Future<RefenaContainer> preInit(List<String> args) async {
       if (startHidden) {
         unawaited(hideToTray());
       } else {
-        unawaited(showFromTray());
+        unawaited(() async {
+          await showFromTray();
+          if (shouldStartMaximized) {
+            await WindowManager.instance.maximize();
+          }
+        }());
       }
     });
 

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:localsend_app/pages/home_page.dart';
 import 'package:localsend_app/pages/home_page_controller.dart';
+import 'package:localsend_app/provider/window_dimensions_provider.dart';
 import 'package:localsend_app/util/native/file_picker.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/widget/watcher/window_watcher.dart';
@@ -38,7 +39,16 @@ class ShortcutWatcher extends StatelessWidget {
       },
       child: Actions(
         actions: {
-          _ExitAppIntent: CallbackAction(onInvoke: (_) => exit(0)),
+          _ExitAppIntent: CallbackAction(
+            onInvoke: (_) async {
+              if (checkPlatformIsDesktop()) {
+                try {
+                  await context.ref.read(windowDimensionProvider).storeCurrentBounds();
+                } catch (_) {}
+              }
+              exit(0);
+            },
+          ),
           _PopPageIntent: CallbackAction(onInvoke: (_) async => Navigator.of(Routerino.context).maybePop()),
           _PasteIntent: CallbackAction(
             onInvoke: (_) async {

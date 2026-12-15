@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:localsend_app/provider/animation_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
@@ -29,16 +30,14 @@ class WindowWatcher extends StatefulWidget {
   }
 }
 
-class _WindowWatcherState extends State<WindowWatcher> with WindowListener, Refena {
-  static WindowDimensionsController? _dimensionsController;
-  static Stopwatch s = Stopwatch();
-
-  WindowDimensionsController _ensureDimensionsProvider() => ref.watch(windowDimensionProvider);
+class _WindowWatcherState extends State<WindowWatcher> with WindowListener, WidgetsBindingObserver, Refena {
+  WindowDimensionsController? _dimensionsController;
+  Timer? _saveDebounceTimer;
+  bool _windowReady = false;
 
   @override
   Widget build(BuildContext context) {
-    _dimensionsController ??= _ensureDimensionsProvider();
-    s.start();
+    _dimensionsController = ref.watch(windowDimensionProvider);
     return widget.child;
   }
 
@@ -46,8 +45,13 @@ class _WindowWatcherState extends State<WindowWatcher> with WindowListener, Refe
   void initState() {
     super.initState();
     windowManager.addListener(this);
+    WidgetsBinding.instance.addObserver(this);
     if (checkPlatformIsDesktop()) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) {
+          return;
+        }
+        _windowReady = true;
         try {
           // always handle close actions manually
           await windowManager.setPreventClose(true);
@@ -60,38 +64,58 @@ class _WindowWatcherState extends State<WindowWatcher> with WindowListener, Refe
 
   @override
   void dispose() {
+    _saveDebounceTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     windowManager.removeListener(this);
     super.dispose();
   }
 
-  //Linux alternative for onWindowMoved and onWindowResized
-  @override
-  Future<void> onWindowMove() async {
-    if (checkPlatform([TargetPlatform.linux]) && s.elapsedMilliseconds >= 600) {
-      s.reset();
-      final windowOffset = await windowManager.getPosition();
-      final windowSize = await windowManager.getSize();
-      await _dimensionsController?.storeDimensions(windowOffset: windowOffset, windowSize: windowSize);
+  void _scheduleSaveBounds() {
+    if (!checkPlatformIsDesktop() || !_windowReady) {
+      return;
+    }
+    _saveDebounceTimer?.cancel();
+    _saveDebounceTimer = Timer(const Duration(milliseconds: 300), () {
+      unawaited(_saveBoundsNow());
+    });
+  }
+
+  Future<void> _saveBoundsNow() async {
+    _saveDebounceTimer?.cancel();
+    if (!checkPlatformIsDesktop()) {
+      return;
+    }
+    try {
+      await _dimensionsController?.storeCurrentBounds();
+    } catch (e) {
+      _logger.warning('Failed to save window bounds', e);
     }
   }
 
   @override
-  Future<void> onWindowMoved() async {
-    final windowOffset = await windowManager.getPosition();
-    await _dimensionsController?.storePosition(windowOffset: windowOffset);
-  }
+  void didChangeMetrics() => _scheduleSaveBounds();
 
   @override
-  Future<void> onWindowResized() async {
-    final windowSize = await windowManager.getSize();
-    await _dimensionsController?.storeSize(windowSize: windowSize);
-  }
+  void onWindowMove() => _scheduleSaveBounds();
+
+  @override
+  void onWindowResize() => _scheduleSaveBounds();
+
+  @override
+  Future<void> onWindowMoved() => _saveBoundsNow();
+
+  @override
+  Future<void> onWindowResized() => _saveBoundsNow();
+
+  @override
+  Future<void> onWindowMaximize() => _saveBoundsNow();
+
+  @override
+  Future<void> onWindowUnmaximize() => _saveBoundsNow();
 
   @override
   Future<void> onWindowClose() async {
-    final windowOffset = await windowManager.getPosition();
-    final windowSize = await windowManager.getSize();
-    await _dimensionsController?.storeDimensions(windowOffset: windowOffset, windowSize: windowSize);
+    await _saveBoundsNow();
 
     if (!checkPlatformIsDesktop()) {
       return;

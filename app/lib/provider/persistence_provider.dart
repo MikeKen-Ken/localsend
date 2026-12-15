@@ -65,6 +65,7 @@ const _windowOffsetY = 'ls_window_offset_y';
 const _windowWidth = 'ls_window_width';
 const _windowHeight = 'ls_window_height';
 const _saveWindowPlacement = 'ls_save_window_placement';
+const _windowMaximized = 'ls_window_maximized';
 
 // Settings
 const _showToken = 'ls_show_token';
@@ -533,28 +534,20 @@ class PersistenceService {
   }
 
   WindowDimensions? getWindowLastDimensions() {
-    Size? size;
-    Offset? position;
     final offsetX = _prefs.getDouble(_windowOffsetX);
     final offsetY = _prefs.getDouble(_windowOffsetY);
     final width = _prefs.getDouble(_windowWidth);
     final height = _prefs.getDouble(_windowHeight);
 
-    if (width != null && height != null) {
-      size = Size(width, height);
-    }
-
-    if (offsetX != null && offsetY != null) {
-      position = Offset(offsetX, offsetY);
-    }
-
-    if (size == null || position == null) {
+    if (width == null || height == null || !width.isFinite || !height.isFinite || width <= 0 || height <= 0) {
       return null;
     }
 
+    final position = (offsetX != null && offsetY != null && offsetX.isFinite && offsetY.isFinite) ? Offset(offsetX, offsetY) : null;
+
     return WindowDimensions(
       position: position,
-      size: size,
+      size: Size(width, height),
     );
   }
 
@@ -565,6 +558,14 @@ class PersistenceService {
   bool getSaveWindowPlacement() {
     if (!checkPlatformIsNotWaylandDesktop()) return false;
     return _prefs.getBool(_saveWindowPlacement) ?? true;
+  }
+
+  Future<void> setWindowMaximized(bool maximized) async {
+    await _prefs.setBool(_windowMaximized, maximized);
+  }
+
+  bool getWindowMaximized() {
+    return _prefs.getBool(_windowMaximized) ?? false;
   }
 
   Future<void> setEnableAnimations(bool enableAnimations) async {
