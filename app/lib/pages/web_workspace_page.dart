@@ -9,6 +9,7 @@ import 'package:file_selector/file_selector.dart' show XFile, openFiles;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/cross_file.dart';
 import 'package:localsend_app/model/state/server/web_workspace_state.dart';
@@ -162,24 +163,33 @@ class _WebWorkspacePageState extends State<WebWorkspacePage> with Refena {
   Future<List<CrossFile>> _collectDirectoryFiles(String directoryPath) async {
     final results = <CrossFile>[];
     final dirName = p.basename(directoryPath);
-    await for (final entity in Directory(directoryPath).list(recursive: true)) {
-      if (entity is File) {
-        final inner = p.relative(entity.path, from: directoryPath).replaceAll('\\', '/');
-        final relName = '$dirName/$inner';
-        results.add(
-          CrossFile(
-            name: relName,
-            fileType: relName.guessFileType(),
-            size: await entity.length(),
-            thumbnail: null,
-            asset: null,
-            path: entity.path,
-            bytes: null,
-            lastModified: entity.lastModifiedSync().toUtc(),
-            lastAccessed: entity.lastAccessedSync().toUtc(),
-          ),
-        );
+    try {
+      await for (final entity in Directory(directoryPath).list(recursive: true, followLinks: false)) {
+        if (entity is! File) {
+          continue;
+        }
+        try {
+          final inner = p.relative(entity.path, from: directoryPath).replaceAll('\\', '/');
+          final relName = '$dirName/$inner';
+          results.add(
+            CrossFile(
+              name: relName,
+              fileType: relName.guessFileType(),
+              size: await entity.length(),
+              thumbnail: null,
+              asset: null,
+              path: entity.path,
+              bytes: null,
+              lastModified: (await entity.lastModified()).toUtc(),
+              lastAccessed: (await entity.lastAccessed()).toUtc(),
+            ),
+          );
+        } catch (_) {
+          // Skip unreadable or transiently missing files instead of aborting the whole folder import.
+        }
       }
+    } catch (_) {
+      // Skip unreadable root directories gracefully.
     }
     return results;
   }
@@ -342,6 +352,12 @@ class _WebWorkspacePageState extends State<WebWorkspacePage> with Refena {
                     selectedIpIndex: _selectedIpIndex,
                     effectivePort: effectivePort,
                     effectiveHttps: effectiveHttps,
+                    serverHttpsWarning: serverState.https && !useBrowserHttp,
+                    onExpired: () {
+                      if (mounted) {
+                        setState(() {});
+                      }
+                    },
                     clipboardController: _clipController,
                     onSelectIp: (idx) => setState(() => _selectedIpIndex = idx),
                     onRotateShortCode: () {
@@ -401,6 +417,8 @@ class WebWorkspaceBody extends StatelessWidget {
   final int selectedIpIndex;
   final int effectivePort;
   final bool effectiveHttps;
+  final bool serverHttpsWarning;
+  final VoidCallback? onExpired;
   final TextEditingController? clipboardController;
   final ValueChanged<int> onSelectIp;
   final VoidCallback onRotateShortCode;
@@ -428,6 +446,8 @@ class WebWorkspaceBody extends StatelessWidget {
     required this.selectedIpIndex,
     required this.effectivePort,
     required this.effectiveHttps,
+    this.serverHttpsWarning = false,
+    this.onExpired,
     this.clipboardController,
     required this.onSelectIp,
     required this.onRotateShortCode,
@@ -475,6 +495,8 @@ class WebWorkspaceBody extends StatelessWidget {
       selectedIpIndex: safeIdx,
       primaryUrl: primaryUrl,
       shortAddress: shortAddress,
+      serverHttpsWarning: serverHttpsWarning,
+      onExpired: onExpired,
       onSelectIp: onSelectIp,
       onRotateShortCode: onRotateShortCode,
       onResetLink: onResetLink,
@@ -553,6 +575,8 @@ class _ConnectionPanel extends StatelessWidget {
   final int selectedIpIndex;
   final String? primaryUrl;
   final String? shortAddress;
+  final bool serverHttpsWarning;
+  final VoidCallback? onExpired;
   final ValueChanged<int> onSelectIp;
   final VoidCallback onRotateShortCode;
   final VoidCallback onResetLink;
@@ -565,6 +589,8 @@ class _ConnectionPanel extends StatelessWidget {
     required this.selectedIpIndex,
     required this.primaryUrl,
     required this.shortAddress,
+    required this.serverHttpsWarning,
+    this.onExpired,
     required this.onSelectIp,
     required this.onRotateShortCode,
     required this.onResetLink,
@@ -599,6 +625,11 @@ class _ConnectionPanel extends StatelessWidget {
                   ),
                   visualDensity: VisualDensity.compact,
                 ),
+                if (state.expiresAt != null)
+                  _WorkspaceExpiryChip(
+                    expiresAt: state.expiresAt!,
+                    onExpired: onExpired,
+                  ),
               ],
             ),
             const SizedBox(height: 8),
@@ -606,6 +637,20 @@ class _ConnectionPanel extends StatelessWidget {
               t.webWorkspacePage.hint,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
             ),
+            if (serverHttpsWarning) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: colorScheme.warning.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  t.webReceivePage.httpsWarning,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.warning),
+                ),
+              ),
+            ],
             if (primaryUrl != null) ...[
               const SizedBox(height: 14),
               Center(
@@ -1228,6 +1273,97 @@ class _ClipboardTabState extends State<_ClipboardTab> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _WorkspaceExpiryChip extends StatefulWidget {
+  final DateTime expiresAt;
+  final VoidCallback? onExpired;
+
+  const _WorkspaceExpiryChip({
+    required this.expiresAt,
+    this.onExpired,
+  });
+
+  @override
+  State<_WorkspaceExpiryChip> createState() => _WorkspaceExpiryChipState();
+}
+
+class _WorkspaceExpiryChipState extends State<_WorkspaceExpiryChip> {
+  Timer? _timer;
+  bool _notifiedExpired = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _configureTimer();
+  }
+
+  @override
+  void didUpdateWidget(covariant _WorkspaceExpiryChip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.expiresAt != widget.expiresAt) {
+      _notifiedExpired = false;
+      _configureTimer();
+    }
+  }
+
+  void _configureTimer() {
+    _timer?.cancel();
+    _timer = null;
+    if (!DateTime.now().isBefore(widget.expiresAt)) {
+      return;
+    }
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) {
+        return;
+      }
+      if (!DateTime.now().isBefore(widget.expiresAt) && !_notifiedExpired) {
+        _notifiedExpired = true;
+        _timer?.cancel();
+        _timer = null;
+        widget.onExpired?.call();
+      }
+      setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  String _formatRemaining(Duration remaining) {
+    if (remaining.isNegative) {
+      return '00:00';
+    }
+    final hours = remaining.inHours;
+    final minutes = remaining.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final seconds = remaining.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return hours > 0 ? '$hours:$minutes:$seconds' : '$minutes:$seconds';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final remaining = widget.expiresAt.difference(DateTime.now());
+    final isExpired = remaining.isNegative || remaining == Duration.zero;
+    final colorScheme = Theme.of(context).colorScheme;
+    final label = isExpired
+        ? t.webReceivePage.statusExpired
+        : t.webReceivePage.expiresIn(time: _formatRemaining(remaining));
+    return Chip(
+      avatar: Icon(
+        Icons.schedule,
+        size: 16,
+        color: isExpired ? colorScheme.error : colorScheme.onSurfaceVariant,
+      ),
+      label: Text(
+        label,
+        style: isExpired ? TextStyle(color: colorScheme.error) : null,
+      ),
+      visualDensity: VisualDensity.compact,
     );
   }
 }

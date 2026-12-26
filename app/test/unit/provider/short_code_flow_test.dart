@@ -224,7 +224,7 @@ class _HostHarness {
 
   Future<void> dispose() async {
     await webReceiveController.clearWebReceive();
-    sendController.clearWebSend();
+    await sendController.clearWebSend();
     await simpleServer.close();
     container.disposeContainer();
     if (await tempDir.exists()) {
@@ -277,7 +277,7 @@ void main() {
       expect((await _httpRequest(method: 'GET', uri: host.uri('/'))).body, 'ASSET:CODE');
       expect((await _httpRequest(method: 'GET', uri: host.uri('/', {'token': sendToken}))).body, 'ASSET:INDEX');
       expect((await _httpRequest(method: 'GET', uri: host.uri('/', {'token': 'bad'}))).statusCode, 403);
-      host.sendController.clearWebSend();
+      await host.sendController.clearWebSend();
 
       // Classic WebSend (shareToken == null) -> index.html directly
       await host.sendController.initializeWebSend(files: sampleFiles, quickShare: false);

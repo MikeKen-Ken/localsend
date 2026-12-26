@@ -84,7 +84,7 @@ class TroubleshootPage extends StatelessWidget {
               label: t.troubleshootPage.firewall.openFirewall,
               onTapMap: {
                 TargetPlatform.windows: _CommandFixAction(
-                  commands: ['wf'],
+                  commands: ['wf.msc'],
                 ),
                 TargetPlatform.macOS: _NativeFixAction(() => macos_channel.openFirewallSettings()),
               },

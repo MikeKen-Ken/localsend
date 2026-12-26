@@ -41,6 +41,37 @@ void _releaseReservedPath(String path) {
   _reservedDestinationPaths.remove(_normalizeReservationKey(path));
 }
 
+Future<RandomAccessFile> _openFileForWriteSelfHealing(
+  File file,
+  Set<String> createdDirectories,
+) async {
+  try {
+    return await file.open(mode: FileMode.write);
+  } on PathNotFoundException {
+    final normalizedDir = _normalizeReservationKey(file.parent.path);
+    createdDirectories.remove(normalizedDir);
+    await file.parent.create(recursive: true);
+    createdDirectories.add(normalizedDir);
+    return file.open(mode: FileMode.write);
+  }
+}
+
+Future<void> _writeFileBytesSelfHealing(
+  File file,
+  Uint8List payload,
+  Set<String> createdDirectories,
+) async {
+  try {
+    await file.writeAsBytes(payload, flush: false);
+  } on PathNotFoundException {
+    final normalizedDir = _normalizeReservationKey(file.parent.path);
+    createdDirectories.remove(normalizedDir);
+    await file.parent.create(recursive: true);
+    createdDirectories.add(normalizedDir);
+    await file.writeAsBytes(payload, flush: false);
+  }
+}
+
 /// Moves [sourcePath] to [targetPath], falling back to streaming copy + delete
 /// when [File.rename] fails across different volumes/filesystems (EXDEV / ERROR_NOT_SAME_DEVICE).
 Future<void> moveFileSafe(
@@ -56,6 +87,18 @@ Future<void> moveFileSafe(
       await sourceFile.rename(targetPath);
     }
     return;
+  } on PathNotFoundException catch (e) {
+    final targetParent = File(targetPath).parent;
+    if (await sourceFile.exists() && !await targetParent.exists()) {
+      await targetParent.create(recursive: true);
+      if (renameOverride != null) {
+        await renameOverride(sourceFile, targetPath);
+      } else {
+        await sourceFile.rename(targetPath);
+      }
+      return;
+    }
+    _logger.info('Direct rename failed ($e); falling back to cross-volume stream copy -> $targetPath');
   } on FileSystemException catch (e) {
     _logger.info('Direct rename failed ($e); falling back to cross-volume stream copy -> $targetPath');
   }
@@ -68,6 +111,7 @@ Future<void> moveFileSafe(
   RandomAccessFile? outRaf;
   var copied = 0;
   try {
+    await stagingFile.parent.create(recursive: true);
     outRaf = await stagingFile.open(mode: FileMode.write);
     final buf = Uint8List(min(_maxWriteBufferBytes, max(64 * 1024, expectedLength)));
     while (true) {
@@ -233,7 +277,7 @@ Future<(bool, String?)> saveFile({
       );
     }
 
-    final raf = await file.open(mode: FileMode.write);
+    final raf = await _openFileForWriteSelfHealing(file, createdDirectories);
     var rafClosed = false;
     return await _saveFile(
       destinationPath: destinationPath,
@@ -345,7 +389,7 @@ Future<(bool, String?)> _saveSmallFileAtomically({
       onSha256Computed?.call(actualSha256);
     }
 
-    await file.writeAsBytes(payload, flush: false);
+    await _writeFileBytesSelfHealing(file, payload, createdDirectories);
 
     if (lastModified != null) {
       try {

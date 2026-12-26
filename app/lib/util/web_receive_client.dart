@@ -139,8 +139,14 @@ class WebReceiveClient {
     List<({String id, CrossFile file})>? files,
     String? messageText,
     String? pin,
+    void Function(void Function() abort)? onAbortReady,
   }) async {
     final client = _createClient(scheme);
+    var aborted = false;
+    onAbortReady?.call(() {
+      aborted = true;
+      client.close(force: true);
+    });
     try {
       final uri = _buildUri(
         scheme: scheme,
@@ -191,9 +197,25 @@ class WebReceiveClient {
         message: json?['message'] as String?,
       );
     } on SocketException catch (e) {
+      if (aborted) {
+        return const WebReceivePrepareResult(statusCode: 0, reason: 'canceled', message: 'Canceled');
+      }
       return WebReceivePrepareResult(statusCode: 0, message: e.message);
     } on HttpException catch (e) {
+      if (aborted) {
+        return const WebReceivePrepareResult(statusCode: 0, reason: 'canceled', message: 'Canceled');
+      }
       return WebReceivePrepareResult(statusCode: 0, message: e.message);
+    } on HandshakeException catch (e) {
+      if (aborted) {
+        return const WebReceivePrepareResult(statusCode: 0, reason: 'canceled', message: 'Canceled');
+      }
+      return WebReceivePrepareResult(statusCode: 0, message: e.message);
+    } catch (e) {
+      if (aborted) {
+        return const WebReceivePrepareResult(statusCode: 0, reason: 'canceled', message: 'Canceled');
+      }
+      rethrow;
     } finally {
       client.close(force: true);
     }

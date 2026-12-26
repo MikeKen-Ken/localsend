@@ -58,10 +58,9 @@ jobs:
         working-directory: app
         run: flutter pub get
 
-      # Fail on analyzer errors; tighten to --fatal-warnings once existing warnings are cleared.
       - name: Analyze app
         working-directory: app
-        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+        run: flutter analyze --no-pub
 
       - name: Run unit and widget tests
         working-directory: app
@@ -130,4 +129,4 @@ jobs:
         working-directory: app
         run: |
           flutter pub get
-          flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+          flutter analyze --no-pub

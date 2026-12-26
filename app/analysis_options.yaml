@@ -15,6 +15,7 @@ analyzer:
   exclude:
     - lib/**.g.dart
     - lib/**.freezed.dart
+    - lib/rust/**
     - submodules/**
     - rust_builder/cargokit/**
 

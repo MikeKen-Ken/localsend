@@ -74,6 +74,7 @@ Widget _buildTestApp({
   required WebWorkspaceState state,
   List<String> localIps = const ['192.168.1.100', '192.168.137.1'],
   int selectedIpIndex = 0,
+  bool serverHttpsWarning = false,
   ValueChanged<int>? onSelectIp,
   ValueChanged<bool>? onToggleAutoCopyClipboard,
   ValueChanged<String>? onSendClipboardText,
@@ -93,7 +94,8 @@ Widget _buildTestApp({
           localIps: localIps,
           selectedIpIndex: selectedIpIndex,
           effectivePort: 53319,
-          effectiveHttps: false,
+          effectiveHttps: serverHttpsWarning,
+          serverHttpsWarning: serverHttpsWarning,
           onSelectIp: onSelectIp ?? (_) {},
           onRotateShortCode: () {},
           onResetLink: () {},
@@ -247,5 +249,18 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.takeException(), isNull);
     expect(find.text('OTP: 889911'), findsOneWidget);
+  });
+
+  testWidgets('renders expiry countdown chip and HTTPS warning banner when enabled', (tester) async {
+    await tester.pumpWidget(
+      _buildTestApp(
+        state: _sampleWorkspaceState(),
+        serverHttpsWarning: true,
+      ),
+    );
+    await tester.pump();
+
+    expect(find.textContaining('Expires in'), findsOneWidget);
+    expect(find.text(t.webReceivePage.httpsWarning), findsOneWidget);
   });
 }

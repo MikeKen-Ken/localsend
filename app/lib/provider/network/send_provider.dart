@@ -12,7 +12,6 @@ import 'package:common/util/sleep.dart';
 import 'package:flutter/material.dart';
 import 'package:localsend_app/features/avatar/avatar_service.dart';
 import 'package:localsend_app/model/cross_file.dart';
-import 'package:localsend_app/util/file_path_helper.dart';
 import 'package:localsend_app/model/send_mode.dart';
 import 'package:localsend_app/model/state/send/send_session_state.dart';
 import 'package:localsend_app/model/state/send/sending_file.dart';
@@ -26,6 +25,7 @@ import 'package:localsend_app/provider/selection/selected_sending_files_provider
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/rust/api/http.dart' as rust_http;
 import 'package:localsend_app/rust/api/model.dart' as rust_model;
+import 'package:localsend_app/util/file_path_helper.dart';
 import 'package:localsend_app/util/rust.dart';
 import 'package:localsend_app/widget/dialogs/pin_dialog.dart';
 import 'package:logging/logging.dart';
@@ -62,7 +62,6 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     required List<CrossFile> files,
     required bool background,
   }) async {
-    final client = ref.read(httpProvider).v2;
     final sessionId = _uuid.v4();
     unawaited(AvatarService.persistDeviceAvatar(target));
 
@@ -675,7 +674,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
         status: SessionStatus.sending,
         errorMessage: null,
         endTime: null,
-        files: s!.files.map((key, value) {
+        files: s.files.map((key, value) {
           if (value.status == FileStatus.failed) {
             return MapEntry(key, value.copyWith(status: FileStatus.queue, errorMessage: null));
           }

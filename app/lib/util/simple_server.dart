@@ -290,12 +290,16 @@ extension RequestExt on HttpRequest {
   String get ip {
     if (_hasTrustedProxyHeaders) {
       final forwarded = headers[kProxyClientIpHeader]?.singleOrNull?.trim();
-      if (forwarded != null && forwarded.isNotEmpty && InternetAddress.tryParse(stripIpv6ZoneId(forwarded)) != null) {
-        return _unwrapIpv4Mapped(forwarded);
+      final normalized = forwarded != null ? stripIpv6ZoneId(forwarded) : '';
+      if (normalized.isNotEmpty && InternetAddress.tryParse(normalized) != null) {
+        return _unwrapIpv4Mapped(normalized);
       }
     }
-    final raw = connectionInfo!.remoteAddress.address;
-    return _unwrapIpv4Mapped(raw);
+    final raw = connectionInfo?.remoteAddress.address;
+    if (raw == null || raw.isEmpty) {
+      return '';
+    }
+    return _unwrapIpv4Mapped(stripIpv6ZoneId(raw));
   }
 
   /// True when the request arrived over HTTPS (either directly or via the Rust TLS terminator).

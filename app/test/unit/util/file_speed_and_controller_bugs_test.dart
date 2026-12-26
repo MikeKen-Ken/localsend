@@ -681,5 +681,19 @@ void main() {
         await simple.close();
       }
     });
+
+    test('ProgressNotifier treats negative fileSize as untracked instead of subtracting bytes', () {
+      final notifier = _CountingProgressNotifier();
+      addTearDown(notifier.dispose);
+
+      notifier.setProgress(sessionId: 's1', fileId: 'f1', progress: 0.5, fileSize: 100);
+      notifier.setProgress(sessionId: 's1', fileId: 'f2', progress: 0.5, fileSize: -1);
+
+      final files = [
+        const FileDto(id: 'f1', fileName: 'a.bin', size: 100, fileType: FileType.other, hash: null, preview: null, metadata: null),
+        const FileDto(id: 'f2', fileName: 'b.bin', size: -1, fileType: FileType.other, hash: null, preview: null, metadata: null),
+      ];
+      expect(notifier.getTotalTransferredBytes(sessionId: 's1', files: files), 50);
+    });
   });
 }

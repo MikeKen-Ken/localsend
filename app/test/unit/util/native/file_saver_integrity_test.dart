@@ -269,5 +269,59 @@ void main() {
       expect(recorded.single.method, 'deleteDocumentUri');
       expect(recorded.single.arguments, {'uri': 'content://example/doc/42'});
     });
+
+    test('self-heals createdDirectories cache and missing target parent for small, streaming, and moveFileSafe writes', () async {
+      final createdDirs = <String>{};
+      final subDir = Directory(p.join(tempDir.path, 'ephemeral'));
+
+      // Prime cache with a small file write, then delete directory externally.
+      await saveFile(
+        destinationDirectory: tempDir.path,
+        fileName: 'ephemeral/seed.txt',
+        saveToGallery: false,
+        isImage: false,
+        expectedSize: 4,
+        stream: Stream.value(Uint8List.fromList([1, 2, 3, 4])),
+        onProgress: (_) {},
+        createdDirectories: createdDirs,
+      );
+      await subDir.delete(recursive: true);
+      expect(subDir.existsSync(), isFalse);
+
+      // Small-file atomic path recreates missing directory.
+      final (_, smallHealedPath) = await saveFile(
+        destinationDirectory: tempDir.path,
+        fileName: 'ephemeral/small_healed.bin',
+        saveToGallery: false,
+        isImage: false,
+        expectedSize: 5,
+        stream: Stream.value(Uint8List.fromList([5, 6, 7, 8, 9])),
+        onProgress: (_) {},
+        createdDirectories: createdDirs,
+      );
+      expect(File(smallHealedPath!).readAsBytesSync(), [5, 6, 7, 8, 9]);
+
+      // Streaming path (> 256 KiB) also recreates missing directory.
+      await subDir.delete(recursive: true);
+      final largeBytes = Uint8List(300 * 1024)..fillRange(0, 300 * 1024, 0x42);
+      final (_, streamHealedPath) = await saveFile(
+        destinationDirectory: tempDir.path,
+        fileName: 'ephemeral/stream_healed.bin',
+        saveToGallery: false,
+        isImage: false,
+        expectedSize: largeBytes.length,
+        stream: Stream.value(largeBytes),
+        onProgress: (_) {},
+        createdDirectories: createdDirs,
+      );
+      expect(File(streamHealedPath!).lengthSync(), largeBytes.length);
+
+      // moveFileSafe recreates missing target parent directory cleanly.
+      final src = File(p.join(tempDir.path, 'move_src.bin'));
+      await src.writeAsBytes([9, 8, 7]);
+      final missingParentTarget = p.join(tempDir.path, 'deleted_dir', 'moved.bin');
+      await moveFileSafe(src.path, missingParentTarget);
+      expect(File(missingParentTarget).readAsBytesSync(), [9, 8, 7]);
+    });
   });
 }

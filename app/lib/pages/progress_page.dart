@@ -318,7 +318,10 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
 
       final now = DateTime.now().millisecondsSinceEpoch;
       if (now - _lastRemainingTimeUpdate >= 1000) {
-        _remainingTime = getRemainingTime(bytesPerSeconds: speedInBytes, remainingBytes: _totalBytes - currBytes);
+        _remainingTime = getRemainingTime(
+          bytesPerSeconds: speedInBytes,
+          remainingBytes: (_totalBytes - currBytes).clamp(0, _totalBytes),
+        );
         _lastRemainingTimeUpdate = now;
       }
     } else {
@@ -629,21 +632,24 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                                 if (canOpenReceived)
                                   TextButton.icon(
                                     style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
-                                    onPressed: () async => await _openReceivedFiles(receiveSession!),
+                                    onPressed: () async => await _openReceivedFiles(receiveSession),
                                     icon: const Icon(Icons.open_in_new),
                                     label: Text(t.progressPage.actions.openFile),
                                   ),
                                 if (canOpenReceiveFolder)
                                   TextButton.icon(
                                     style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
-                                    onPressed: () async => await _openReceiveFolder(receiveSession!, fileName: singleReceiveFileName),
+                                    onPressed: () async => await _openReceiveFolder(
+                                      receiveSession,
+                                      fileName: singleReceiveFileName,
+                                    ),
                                     icon: const Icon(Icons.folder_open),
                                     label: Text(t.progressPage.actions.openFolder),
                                   ),
                                 if (canShareReceived)
                                   TextButton.icon(
                                     style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
-                                    onPressed: () async => await _shareReceivedFiles(receiveSession!),
+                                    onPressed: () async => await _shareReceivedFiles(receiveSession),
                                     icon: const Icon(Icons.share),
                                     label: Text(t.progressPage.actions.share),
                                   ),

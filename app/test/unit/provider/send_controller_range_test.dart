@@ -165,7 +165,7 @@ class _RangeTestHarness {
   }
 
   Future<void> dispose() async {
-    sendController.clearWebSend();
+    await sendController.clearWebSend();
     await simpleServer.close();
     container.disposeContainer();
     if (await tempDir.exists()) {
@@ -524,6 +524,53 @@ void main() {
       expect(mismatchRes.statusCode, HttpStatus.ok);
       expect(mismatchRes.body, payload);
       expect(harness.serverState!.webSendState!.downloadCounts[fileId], 2);
+    });
+
+    test('auto-cleans expired quick share when idle and defers cleanup while a session is active', () async {
+      final harness = await _RangeTestHarness.start();
+      addTearDown(harness.dispose);
+
+      final sampleFile = CrossFile(
+        name: 'quick.txt',
+        fileType: FileType.text,
+        size: 5,
+        thumbnail: null,
+        asset: null,
+        path: null,
+        bytes: utf8.encode('hello'),
+        lastModified: null,
+        lastAccessed: null,
+      );
+
+      // Idle quick share clears itself right after expiry.
+      await harness.sendController.initializeWebSend(
+        files: [sampleFile],
+        quickShare: true,
+        expiry: const Duration(milliseconds: 60),
+      );
+      expect(harness.serverState!.webSendState, isNotNull);
+      await Future<void>.delayed(const Duration(milliseconds: 160));
+      expect(harness.serverState!.webSendState, isNull);
+
+      // Quick share with an accepted download session defers cleanup past expiry.
+      await harness.sendController.initializeWebSend(
+        files: [sampleFile],
+        quickShare: true,
+        expiry: const Duration(milliseconds: 60),
+      );
+      final token = harness.serverState!.webSendState!.shareToken!;
+      final prep = await _sendRequest(
+        method: 'POST',
+        uri: Uri.http('127.0.0.1:${harness.port}', ApiRoute.prepareDownload.v2, {'token': token}),
+      );
+      expect(prep.statusCode, HttpStatus.ok);
+      expect(harness.serverState!.webSendState!.sessions, isNotEmpty);
+
+      await Future<void>.delayed(const Duration(milliseconds: 160));
+      expect(harness.serverState!.webSendState, isNotNull, reason: 'Active download session must defer expiry cleanup');
+
+      await harness.sendController.clearWebSend();
+      expect(harness.serverState!.webSendState, isNull);
     });
   });
 }
