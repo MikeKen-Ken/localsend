@@ -55,6 +55,15 @@ Future<void> createDirectory({
   });
 }
 
+Future<bool> deleteDocumentUri({required String uri}) async {
+  try {
+    return await _methodChannel.invokeMethod<bool>('deleteDocumentUri', {'uri': uri}) ?? false;
+  } catch (e) {
+    _logger.warning('Failed to delete SAF document URI $uri', e);
+    return false;
+  }
+}
+
 Future<void> createMissingDirectoriesAndroid({
   required String parentUri,
   required String fileName,

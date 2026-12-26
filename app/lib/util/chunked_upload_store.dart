@@ -200,10 +200,39 @@ class ChunkedUploadStore {
     Future<String> Function()? cacheDirectoryProvider,
   }) : _cacheDirectoryProvider = cacheDirectoryProvider ?? getCacheDirectory;
 
+  static String _truncateUtf8(String input, int maxBytes) {
+    if (utf8.encode(input).length <= maxBytes) {
+      return input;
+    }
+    final buf = StringBuffer();
+    var used = 0;
+    for (final rune in input.runes) {
+      final ch = String.fromCharCode(rune);
+      final len = utf8.encode(ch).length;
+      if (used + len > maxBytes) {
+        break;
+      }
+      buf.write(ch);
+      used += len;
+    }
+    return buf.toString();
+  }
+
   static String sanitizePartBaseName(String rawName) {
     final base = p.basename(rawName.trim());
     final cleaned = base.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]'), '_');
-    return cleaned.isEmpty ? 'upload.bin' : cleaned;
+    if (cleaned.isEmpty) {
+      return 'upload.bin';
+    }
+    // Keep `.${safeBase}.${12-hex}.pulsedrop.part` well under 255-byte filesystem limits.
+    const maxTotalBytes = 120;
+    const maxExtBytes = 24;
+    final ext = p.extension(cleaned);
+    final safeExt = ext.isNotEmpty && utf8.encode(ext).length <= maxExtBytes ? ext : '';
+    final stem = safeExt.isEmpty ? cleaned : cleaned.substring(0, cleaned.length - safeExt.length);
+    final truncatedStem = _truncateUtf8(stem, maxTotalBytes - utf8.encode(safeExt).length);
+    final result = '$truncatedStem$safeExt';
+    return result.isEmpty ? 'upload.bin' : result;
   }
 
   void _ensureIdleTimer() {

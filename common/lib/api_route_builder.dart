@@ -27,9 +27,10 @@ enum ApiRoute {
 
   /// The client url
   String target(Device target, {Map<String, String>? query}) {
+    final host = target.ip == null ? null : _stripZoneId(target.ip!.trim());
     return Uri(
       scheme: target.https ? 'https' : 'http',
-      host: target.ip,
+      host: host,
       port: target.port,
       path: target.version == '1.0' ? v1 : v2,
       queryParameters: query,
@@ -40,6 +41,22 @@ enum ApiRoute {
   String targetRaw(String ip, int port, bool https, String version) {
     final protocol = https ? 'https' : 'http';
     final route = version == '1.0' ? v1 : v2;
-    return '$protocol://$ip:$port$route';
+    return '$protocol://${_formatHost(ip)}:$port$route';
   }
+}
+
+String _stripZoneId(String ip) {
+  final zoneIdx = ip.indexOf('%');
+  return zoneIdx >= 0 ? ip.substring(0, zoneIdx) : ip;
+}
+
+String _formatHost(String rawIp) {
+  final clean = _stripZoneId(rawIp.trim());
+  if (clean.contains(':')) {
+    if (clean.startsWith('[') && clean.endsWith(']')) {
+      return clean;
+    }
+    return '[$clean]';
+  }
+  return clean;
 }

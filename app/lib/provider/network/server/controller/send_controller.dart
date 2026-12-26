@@ -51,6 +51,7 @@ bool isPublicClassicShareBlocked(WebSendState? webSendState, HttpRequest request
 class SendController {
   final ServerUtils server;
   final Future<String> Function(String assetPath)? _loadAsset;
+  final Set<String> _countedRangeDownloads = {};
 
   SendController(
     this.server, {
@@ -169,6 +170,7 @@ class SendController {
         }
       }
     }
+    _countedRangeDownloads.clear();
     await _stopHttpShareServer();
   }
 
@@ -581,8 +583,10 @@ class SendController {
           ..statusCode = HttpStatus.ok
           ..headers.set('content-type', 'application/octet-stream')
           ..headers.set('content-disposition', 'attachment; filename="${Uri.encodeComponent(fileName)}"')
-          ..headers.set(HttpHeaders.acceptRangesHeader, 'none')
-          ..headers.set('content-length', '$fileSize');
+          ..headers.set(HttpHeaders.acceptRangesHeader, 'none');
+        if (fileSize != null && fileSize >= 0) {
+          request.response.headers.set('content-length', '$fileSize');
+        }
 
         if (headOnly) {
           await request.response.close();
@@ -597,6 +601,7 @@ class SendController {
         } finally {
           await request.response.close();
           await subscription.cancel();
+          await streamController.close();
         }
         return;
       }
@@ -604,14 +609,18 @@ class SendController {
 
     // Read file size at download time, since the file could have changed since it was selected (#2359, #2043)
     final fileSize = isInlineContent ? file.bytes!.length : await File(file.path!).length();
+    final etag = 'W/"$fileId-$fileSize-${file.file.metadata?.lastModified?.millisecondsSinceEpoch ?? 0}"';
+    final ifRange = request.headers.value(HttpHeaders.ifRangeHeader)?.trim();
+    final ifRangeMatches = ifRange == null || ifRange.isEmpty || ifRange == etag || ifRange == etag.substring(2);
     final rangeHeaders = request.headers[HttpHeaders.rangeHeader];
-    final singleRangeHeader = (rangeHeaders != null && rangeHeaders.length == 1) ? rangeHeaders.first : null;
+    final singleRangeHeader = (ifRangeMatches && rangeHeaders != null && rangeHeaders.length == 1) ? rangeHeaders.first : null;
     final rangeResult = parseHttpRangeHeader(singleRangeHeader, fileSize);
 
     if (rangeResult.status == HttpRangeParseStatus.unsatisfiable) {
       request.response
         ..statusCode = HttpStatus.requestedRangeNotSatisfiable
         ..headers.set(HttpHeaders.acceptRangesHeader, 'bytes')
+        ..headers.set(HttpHeaders.etagHeader, etag)
         ..headers.set(HttpHeaders.contentRangeHeader, 'bytes */$fileSize');
       await request.response.close();
       return;
@@ -622,6 +631,7 @@ class SendController {
       ..statusCode = range != null ? HttpStatus.partialContent : HttpStatus.ok
       ..headers.set('content-type', 'application/octet-stream')
       ..headers.set('content-disposition', 'attachment; filename="${Uri.encodeComponent(fileName)}"')
+      ..headers.set(HttpHeaders.etagHeader, etag)
       ..headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
 
     if (range != null) {
@@ -653,7 +663,8 @@ class SendController {
           ),
         );
       }
-      if (range == null || range.start == 0) {
+      final rangeKey = '$sessionId:$fileId';
+      if (range == null || (range.start == 0 && _countedRangeDownloads.add(rangeKey))) {
         _incrementDownloadCounts([fileId]);
         unawaited(_recordSendHistory(file: file, session: session));
       }

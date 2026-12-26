@@ -178,6 +178,7 @@ Future<({int statusCode, HttpHeaders headers, List<int> body})> _sendRequest({
   required String method,
   required Uri uri,
   List<String>? rangeHeaders,
+  String? ifRange,
 }) async {
   final client = HttpClient();
   try {
@@ -186,6 +187,9 @@ Future<({int statusCode, HttpHeaders headers, List<int> body})> _sendRequest({
       for (final h in rangeHeaders) {
         req.headers.add(HttpHeaders.rangeHeader, h);
       }
+    }
+    if (ifRange != null) {
+      req.headers.set(HttpHeaders.ifRangeHeader, ifRange);
     }
     final res = await req.close();
     final bytes = <int>[];
@@ -461,6 +465,65 @@ void main() {
       expect(entries['note.txt']!.content, inlineBytes);
       expect(harness.serverState!.webSendState!.downloadCounts[fileIds.first], 2);
       expect(harness.serverState!.webSendState!.downloadCounts[fileIds.last], 1);
+    });
+
+    test('emits weak ETag, falls back to 200 on mismatched If-Range, and deduplicates repeated bytes=0-X probes', () async {
+      final harness = await _RangeTestHarness.start();
+      addTearDown(harness.dispose);
+
+      final payload = List<int>.generate(2048, (i) => (i * 13 + 3) & 0xFF);
+      final file = File('${harness.tempDir.path}${Platform.pathSeparator}video.mp4');
+      await file.writeAsBytes(payload);
+
+      await harness.sendController.initializeWebSend(
+        files: [
+          CrossFile(
+            name: 'video.mp4',
+            fileType: FileType.video,
+            size: payload.length,
+            thumbnail: null,
+            asset: null,
+            path: file.path,
+            bytes: null,
+            lastModified: null,
+            lastAccessed: null,
+          ),
+        ],
+        quickShare: false,
+      );
+
+      final prepareRes = await _sendRequest(
+        method: 'POST',
+        uri: Uri.http('127.0.0.1:${harness.port}', ApiRoute.prepareDownload.v2),
+      );
+      final prepareJson = jsonDecode(utf8.decode(prepareRes.body)) as Map<String, dynamic>;
+      final sessionId = prepareJson['sessionId'] as String;
+      final fileId = (prepareJson['files'] as Map<String, dynamic>).keys.single;
+      final downloadUri = Uri.http(
+        '127.0.0.1:${harness.port}',
+        ApiRoute.download.v2,
+        {'sessionId': sessionId, 'fileId': fileId},
+      );
+
+      // Two consecutive start=0 range probes count only once
+      final probe1 = await _sendRequest(method: 'GET', uri: downloadUri, rangeHeaders: ['bytes=0-127']);
+      expect(probe1.statusCode, HttpStatus.partialContent);
+      final etag = probe1.headers.value(HttpHeaders.etagHeader);
+      expect(etag, startsWith('W/"'));
+      final probe2 = await _sendRequest(method: 'GET', uri: downloadUri, rangeHeaders: ['bytes=0-255']);
+      expect(probe2.statusCode, HttpStatus.partialContent);
+      expect(harness.serverState!.webSendState!.downloadCounts[fileId], 1);
+
+      // Mismatched If-Range ignores Range and returns full 200 OK
+      final mismatchRes = await _sendRequest(
+        method: 'GET',
+        uri: downloadUri,
+        rangeHeaders: ['bytes=0-63'],
+        ifRange: 'W/"stale-etag"',
+      );
+      expect(mismatchRes.statusCode, HttpStatus.ok);
+      expect(mismatchRes.body, payload);
+      expect(harness.serverState!.webSendState!.downloadCounts[fileId], 2);
     });
   });
 }

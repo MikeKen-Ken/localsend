@@ -130,4 +130,19 @@ void main() {
       false,
     );
   });
+
+  test('Should escape regex metacharacters and skip blank filter entries', () {
+    expect(
+      isNetworkIgnoredRaw(
+        networkWhitelist: ['   ', ''],
+        networkBlacklist: null,
+        interface: ['192.168.1.10'],
+      ),
+      false,
+    );
+    expect(() => buildRegExpFromIpFilter('192.168.(1)[bad'), returnsNormally);
+    final escaped = buildRegExpFromIpFilter('192.168.1+2.*');
+    expect(escaped.hasMatch('192.168.1+2.9'), true);
+    expect(escaped.hasMatch('192.168.1112.9'), false);
+  });
 }

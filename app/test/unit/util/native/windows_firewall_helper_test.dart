@@ -118,6 +118,30 @@ void main() {
         WindowsFirewallHelper.parseFirewallQueryJson(explicitBlockOverridesAllow, exePath),
         WindowsFirewallStatus.notConfigured,
       );
+
+      const privateOnly = '''
+{"Enabled":"True","Direction":"Inbound","Action":"Allow","Profile":"Private","Program":"C:\\\\Program Files\\\\PulseDrop\\\\pulsedrop.exe"}
+''';
+      expect(
+        WindowsFirewallHelper.parseFirewallQueryJson(privateOnly, exePath),
+        WindowsFirewallStatus.notConfigured,
+      );
+
+      const privateAndPublic = '''
+{"Enabled":"True","Direction":"Inbound","Action":"Allow","Profile":"Private, Public","Program":"C:\\\\Program Files\\\\PulseDrop\\\\pulsedrop.exe"}
+''';
+      expect(
+        WindowsFirewallHelper.parseFirewallQueryJson(privateAndPublic, exePath),
+        WindowsFirewallStatus.allowed,
+      );
+
+      const anyProfile = '''
+{"Enabled":"True","Direction":"Inbound","Action":"Allow","Profile":"Any","Program":"C:\\\\Program Files\\\\PulseDrop\\\\pulsedrop.exe"}
+''';
+      expect(
+        WindowsFirewallHelper.parseFirewallQueryJson(anyProfile, exePath),
+        WindowsFirewallStatus.allowed,
+      );
     });
   });
 

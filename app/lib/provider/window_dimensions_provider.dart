@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:localsend_app/provider/persistence_provider.dart';
@@ -143,6 +144,7 @@ class WindowDimensionsController {
   final PersistenceService _service;
   final WindowManager _windowManager;
   final ScreenRetriever _screenRetriever;
+  Future<void> _storeTail = Future<void>.value();
 
   WindowDimensionsController(
     this._service, {
@@ -188,6 +190,11 @@ class WindowDimensionsController {
 
       if (matchedDisplay != null && savedPosition != null) {
         await _windowManager.setBounds(null, position: savedPosition, size: targetSize);
+        // Re-apply logical size once when crossing mixed-DPI monitors triggers WM_DPICHANGED rescaling.
+        final actual = await _windowManager.getBounds();
+        if ((actual.width - targetSize.width).abs() > 2.0 || (actual.height - targetSize.height).abs() > 2.0) {
+          await _windowManager.setSize(targetSize);
+        }
       } else {
         await _windowManager.setSize(targetSize);
         await _windowManager.center();
@@ -222,7 +229,20 @@ class WindowDimensionsController {
     );
   }
 
-  Future<void> storeCurrentBounds({bool allowHidden = false}) async {
+  Future<void> storeCurrentBounds({bool allowHidden = false}) {
+    final completer = Completer<void>();
+    _storeTail = _storeTail.then((_) async {
+      try {
+        await _storeCurrentBoundsImpl(allowHidden: allowHidden);
+        completer.complete();
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
+  Future<void> _storeCurrentBoundsImpl({bool allowHidden = false}) async {
     if (!allowHidden && !await _windowManager.isVisible()) {
       return;
     }

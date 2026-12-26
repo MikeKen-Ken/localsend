@@ -59,12 +59,39 @@ const _uuid = Uuid();
 
 final _logger = Logger('ReceiveController');
 
+class _ReceiveAbortedException implements Exception {
+  final String reason;
+  const _ReceiveAbortedException(this.reason);
+  @override
+  String toString() => 'Receive aborted: $reason';
+}
+
 /// Handles all requests for receiving files.
 class ReceiveController {
   final ServerUtils server;
   final Set<String> _inFlightUploadFileIds = <String>{};
+  final Set<String> _abortedSessionIds = <String>{};
 
   ReceiveController(this.server);
+
+  void _markSessionAborted(String sessionId) {
+    if (_abortedSessionIds.length > 128) {
+      _abortedSessionIds.remove(_abortedSessionIds.first);
+    }
+    _abortedSessionIds.add(sessionId);
+  }
+
+  Stream<Uint8List> _guardReceiveStream(Stream<Uint8List> source, String sessionId) async* {
+    await for (final chunk in source) {
+      if (_abortedSessionIds.contains(sessionId)) {
+        throw const _ReceiveAbortedException('Session canceled or closed');
+      }
+      yield chunk;
+    }
+    if (_abortedSessionIds.contains(sessionId)) {
+      throw const _ReceiveAbortedException('Session canceled or closed');
+    }
+  }
 
   /// Installs all routes for receiving files.
   void installRoutes({
@@ -229,10 +256,14 @@ class ReceiveController {
       return await request.respondJson(409, message: 'Blocked by another session');
     }
 
-    final pinCorrect = await checkPin(
-      server: server,
+    final pinCorrect = await checkPinWithAtomicUpdate(
       pin: server.ref.read(settingsProvider).receivePin,
-      pinAttempts: server.getState().pinAttempts,
+      readPinAttempts: () => server.getStateOrNull()?.pinAttempts ?? const {},
+      updatePinAttempts: (updater) {
+        server.setState(
+          (oldState) => oldState?.copyWith(pinAttempts: updater(oldState.pinAttempts)),
+        );
+      },
       request: request,
     );
     if (!pinCorrect) {
@@ -588,7 +619,7 @@ class ReceiveController {
           fileName: receivingFile.desiredName!,
           saveToGallery: shouldSaveToGallery,
           isImage: fileType == FileType.image,
-          stream: request,
+          stream: _guardReceiveStream(request, receiveState.sessionId),
           expectedSize: expectedSize >= 0 ? expectedSize : null,
           expectedSha256: receivingFile.file.hash,
           onSha256Computed: (digest) => computedSha256 = digest,
@@ -775,6 +806,7 @@ class ReceiveController {
         return await request.respondJson(403, message: 'No permission');
       }
 
+      _markSessionAborted(receiveSession.sessionId);
       _cancelBySender(server);
       _inFlightUploadFileIds.clear();
       return await request.respondJson(200);
@@ -942,6 +974,7 @@ class ReceiveController {
       return;
     }
     final sessionId = session.sessionId;
+    _markSessionAborted(sessionId);
     final responseHandler = session.responseHandler;
     if (responseHandler != null && !responseHandler.isClosed) {
       responseHandler.add(null);

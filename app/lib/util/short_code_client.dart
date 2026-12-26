@@ -7,6 +7,7 @@ import 'package:common/model/device.dart';
 import 'package:localsend_app/provider/network/server/controller/short_code_controller.dart';
 import 'package:localsend_app/provider/network/server/controller/web_receive_controller.dart';
 import 'package:localsend_app/provider/network/server/controller/web_workspace_controller.dart';
+import 'package:localsend_app/util/ip_helper.dart';
 import 'package:localsend_app/util/short_code_guard.dart';
 
 enum ShortCodeTargetMode {
@@ -174,9 +175,10 @@ class ShortCodeClient {
   }) async {
     final client = _createClient(endpoint.scheme, timeout);
     try {
+      final cleanHost = _cleanUriHost(endpoint.host);
       final uri = Uri(
         scheme: endpoint.scheme,
-        host: endpoint.host,
+        host: cleanHost,
         port: endpoint.port,
         path: shortCodeInfoRoute,
       );
@@ -216,9 +218,10 @@ class ShortCodeClient {
     final normalized = normalizeShortCode(code) ?? code.trim();
     final client = _createClient(scheme, timeout);
     try {
+      final cleanHost = _cleanUriHost(host);
       final uri = Uri(
         scheme: scheme,
-        host: host,
+        host: cleanHost,
         port: port,
         path: shortCodeResolveRoute,
       );
@@ -473,21 +476,36 @@ class ShortCodeClient {
       return endpoints;
     }
 
+    final bareIp = stripIpv6ZoneId(trimmed);
+    if (bareIp.contains(':') && !bareIp.startsWith('[') && InternetAddress.tryParse(bareIp)?.type == InternetAddressType.IPv6) {
+      _appendDefaultPortCandidates(addUnique, bareIp, defaultServerPort, defaultHttps);
+      return endpoints;
+    }
+
     final hostPortUri = Uri.tryParse('http://$trimmed');
     if (hostPortUri == null || hostPortUri.host.isEmpty) {
       return const [];
     }
 
+    final parsedHost = _cleanUriHost(hostPortUri.host);
     if (hostPortUri.hasPort) {
-      addUnique('http', hostPortUri.host, hostPortUri.port);
+      addUnique('http', parsedHost, hostPortUri.port);
       if (defaultHttps) {
-        addUnique('https', hostPortUri.host, hostPortUri.port);
+        addUnique('https', parsedHost, hostPortUri.port);
       }
     } else {
-      _appendDefaultPortCandidates(addUnique, hostPortUri.host, defaultServerPort, defaultHttps);
+      _appendDefaultPortCandidates(addUnique, parsedHost, defaultServerPort, defaultHttps);
     }
 
     return endpoints;
+  }
+
+  String _cleanUriHost(String rawHost) {
+    var clean = stripIpv6ZoneId(rawHost.trim());
+    if (clean.startsWith('[') && clean.endsWith(']') && clean.length >= 2) {
+      clean = clean.substring(1, clean.length - 1);
+    }
+    return stripIpv6ZoneId(clean);
   }
 
   void _appendDefaultPortCandidates(

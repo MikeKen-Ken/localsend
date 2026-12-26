@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -56,42 +57,90 @@ const webWorkspaceUploadAbortRoute = '/api/localsend/v2/workspace/upload/abort';
 const webWorkspaceClipboardRoute = '/api/localsend/v2/workspace/clipboard';
 
 class _SseSubscriber {
+  static const int _maxQueuedEvents = 64;
+  static const Duration _flushTimeout = Duration(seconds: 5);
+
   final String clientId;
   final HttpResponse response;
+  final Queue<String> _pending = Queue<String>();
   bool closed = false;
+  bool _draining = false;
+  bool _closing = false;
+  Future<void>? _activeDrain;
 
   _SseSubscriber({
     required this.clientId,
     required this.response,
   });
 
-  void sendEvent(String eventName, Map<String, dynamic> data) {
-    if (closed) {
+  void _enqueue(String frame) {
+    if (closed || _closing) {
       return;
     }
-    try {
-      response.write('event: $eventName\ndata: ${jsonEncode(data)}\n\n');
-    } catch (_) {
+    if (_pending.length >= _maxQueuedEvents) {
       closed = true;
+      _pending.clear();
+      unawaited(close());
+      return;
     }
+    _pending.add(frame);
+    if (!_draining) {
+      _activeDrain = _drain();
+      unawaited(_activeDrain);
+    }
+  }
+
+  Future<void> _drain() async {
+    if (_draining) {
+      return;
+    }
+    _draining = true;
+    try {
+      while (_pending.isNotEmpty && !closed) {
+        final batch = StringBuffer();
+        while (_pending.isNotEmpty) {
+          batch.write(_pending.removeFirst());
+        }
+        try {
+          response.write(batch.toString());
+          await response.flush().timeout(_flushTimeout);
+        } catch (_) {
+          closed = true;
+          _pending.clear();
+          break;
+        }
+      }
+    } finally {
+      _draining = false;
+      _activeDrain = null;
+    }
+  }
+
+  void sendEvent(String eventName, Map<String, dynamic> data) {
+    _enqueue('event: $eventName\ndata: ${jsonEncode(data)}\n\n');
   }
 
   void sendKeepAlive() {
-    if (closed) {
-      return;
-    }
-    try {
-      response.write(': keepalive\n\n');
-    } catch (_) {
-      closed = true;
-    }
+    _enqueue(': keepalive\n\n');
   }
 
   Future<void> close() async {
-    if (closed) {
+    if (_closing) {
       return;
     }
+    _closing = true;
+    final inFlight = _activeDrain;
+    if (inFlight != null) {
+      try {
+        await inFlight.timeout(const Duration(milliseconds: 500));
+      } catch (_) {}
+    } else if (!closed && _pending.isNotEmpty) {
+      try {
+        await _drain().timeout(const Duration(milliseconds: 500));
+      } catch (_) {}
+    }
     closed = true;
+    _pending.clear();
     try {
       await response.close();
     } catch (_) {}
@@ -125,6 +174,7 @@ class WebWorkspaceController {
   final ChunkedUploadStore _chunkedStore = ChunkedUploadStore();
   final Set<_SseSubscriber> _sseSubscribers = {};
   final Set<String> _createdDirectories = {};
+  final Set<String> _countedRangeDownloads = {};
   Timer? _sseHeartbeatTimer;
   String _routeAlias = '';
 
@@ -474,8 +524,10 @@ class WebWorkspaceController {
         ..statusCode = HttpStatus.ok
         ..headers.set('content-type', 'application/octet-stream')
         ..headers.set('content-disposition', 'attachment; filename="${Uri.encodeComponent(fileName)}"')
-        ..headers.set(HttpHeaders.acceptRangesHeader, 'none')
-        ..headers.set('content-length', '$size');
+        ..headers.set(HttpHeaders.acceptRangesHeader, 'none');
+      if (size != null && size >= 0) {
+        request.response.headers.set('content-length', '$size');
+      }
       if (headOnly) {
         await request.response.close();
         return;
@@ -487,19 +539,24 @@ class WebWorkspaceController {
       } finally {
         await request.response.close();
         await sub.cancel();
+        await sc.close();
       }
       return;
     }
 
     final fileSize = isInline ? file.bytes!.length : await File(file.path!).length();
+    final etag = 'W/"$fileId-$fileSize-${file.lastModified?.millisecondsSinceEpoch ?? 0}"';
+    final ifRange = request.headers.value(HttpHeaders.ifRangeHeader)?.trim();
+    final ifRangeMatches = ifRange == null || ifRange.isEmpty || ifRange == etag || ifRange == etag.substring(2);
     final rangeHeaders = request.headers[HttpHeaders.rangeHeader];
-    final singleRange = (rangeHeaders != null && rangeHeaders.length == 1) ? rangeHeaders.first : null;
+    final singleRange = (ifRangeMatches && rangeHeaders != null && rangeHeaders.length == 1) ? rangeHeaders.first : null;
     final rangeResult = parseHttpRangeHeader(singleRange, fileSize);
 
     if (rangeResult.status == HttpRangeParseStatus.unsatisfiable) {
       request.response
         ..statusCode = HttpStatus.requestedRangeNotSatisfiable
         ..headers.set(HttpHeaders.acceptRangesHeader, 'bytes')
+        ..headers.set(HttpHeaders.etagHeader, etag)
         ..headers.set(HttpHeaders.contentRangeHeader, 'bytes */$fileSize');
       await request.response.close();
       return;
@@ -510,6 +567,7 @@ class WebWorkspaceController {
       ..statusCode = range != null ? HttpStatus.partialContent : HttpStatus.ok
       ..headers.set('content-type', 'application/octet-stream')
       ..headers.set('content-disposition', 'attachment; filename="${Uri.encodeComponent(fileName)}"')
+      ..headers.set(HttpHeaders.etagHeader, etag)
       ..headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
 
     if (range != null) {
@@ -537,7 +595,8 @@ class WebWorkspaceController {
           _openLargeFileStream(file.path!, start: range?.start ?? 0, end: range?.end),
         );
       }
-      if (range == null || range.start == 0) {
+      final rangeKey = '${request.ip}:$fileId';
+      if (range == null || (range.start == 0 && _countedRangeDownloads.add(rangeKey))) {
         _recordDownloadCompleted([fileId], sentBytes);
       } else {
         _updateState((s) => s.copyWith(totalBytesDown: s.totalBytesDown + sentBytes));
@@ -1266,6 +1325,7 @@ class WebWorkspaceController {
     server.ref.notifier(progressProvider).removeSession('web_workspace');
     await _chunkedStore.cleanupAll();
     _createdDirectories.clear();
+    _countedRangeDownloads.clear();
     await _stopHttpWorkspaceServer();
   }
 
@@ -1344,7 +1404,20 @@ class WebWorkspaceController {
 
   void setPin(String? pin) {
     final normalized = (pin == null || pin.trim().isEmpty) ? null : pin.trim();
-    _updateState((s) => s.copyWith(pin: normalized, pinAttempts: const {}));
+    final previous = _state?.pin;
+    _updateState((s) => s.copyWith(
+      pin: normalized,
+      pinAttempts: const {},
+      connectedClients: (normalized != null && normalized != previous) ? const {} : s.connectedClients,
+    ));
+    if (normalized != null && normalized != previous && _sseSubscribers.isNotEmpty) {
+      _broadcastSse('session_closed', {'reason': 'pin_changed'});
+      final subs = _sseSubscribers.toList();
+      _sseSubscribers.clear();
+      for (final sub in subs) {
+        unawaited(sub.close());
+      }
+    }
   }
 
   void setDestinationDirectory(String directoryPath) {

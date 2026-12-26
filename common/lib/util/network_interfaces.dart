@@ -76,9 +76,21 @@ bool isNetworkIgnoredRaw({
     return true;
   }
 
+  List<RegExp>? compileFilters(List<String>? rawFilters) {
+    if (rawFilters == null) {
+      return null;
+    }
+    final compiled = rawFilters
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .map(buildRegExpFromIpFilter)
+        .toList();
+    return compiled.isEmpty ? null : compiled;
+  }
+
   return isNetworkIgnored(
-    networkWhitelist: networkWhitelist?.map(buildRegExpFromIpFilter).toList(),
-    networkBlacklist: networkBlacklist?.map(buildRegExpFromIpFilter).toList(),
+    networkWhitelist: compileFilters(networkWhitelist),
+    networkBlacklist: compileFilters(networkBlacklist),
     interface: interface,
   );
 }
@@ -126,7 +138,8 @@ bool isVpnIpAddress(String ip) {
 /// - '123.123.124.*' -> '^123\.123\.124\.[^.]+$'
 /// - '1::1:*:3' -> '^1::1:[^.]+:3$'
 RegExp buildRegExpFromIpFilter(String ip) {
-  return RegExp('^${ip.replaceAll('.', '\\.').replaceAll('*', '[^.]+')}\$');
+  final escapedPattern = ip.trim().split('*').map(RegExp.escape).join('[^.]+');
+  return RegExp('^$escapedPattern\$');
 }
 
 /// Returns true if the given IP should be ignored.

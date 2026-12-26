@@ -174,6 +174,7 @@ Future<(bool, String?)> saveFile({
 
       if (safInfo != null) {
         final sessionID = safInfo.session;
+        final safDocUri = safInfo.fileResult.uri.toString();
         return await _saveFile(
           destinationPath: destinationPath,
           saveToGallery: saveToGallery,
@@ -193,6 +194,16 @@ Future<(bool, String?)> saveFile({
           },
           close: () async {
             await _saf.endWriteStream(sessionID);
+          },
+          abort: () async {
+            try {
+              await _saf.endWriteStream(sessionID);
+            } catch (_) {}
+            try {
+              await android_channel.deleteDocumentUri(uri: safDocUri);
+            } catch (e) {
+              _logger.warning('Could not delete partial SAF document', e);
+            }
           },
         );
       }
@@ -400,6 +411,7 @@ Future<(bool, String?)> _saveFile({
   required void Function(int) onProgress,
   required Future<void> Function(Uint8List data, int offset, int length) writeAsync,
   required Future<void> Function() close,
+  Future<void> Function()? abort,
 }) async {
   final normalizedExpected = expectedSha256?.trim().toLowerCase();
   final needHash = computeSha256 || (normalizedExpected != null && normalizedExpected.isNotEmpty) || onSha256Computed != null;
@@ -523,7 +535,7 @@ Future<(bool, String?)> _saveFile({
       hasher?.dispose();
     }
     try {
-      await close();
+      await (abort ?? close)();
       if (!destinationPath.startsWith('content://')) {
         final partial = File(destinationPath);
         if (await partial.exists()) {

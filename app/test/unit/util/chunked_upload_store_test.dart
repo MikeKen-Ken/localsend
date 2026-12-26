@@ -331,5 +331,24 @@ void main() {
       expect(finalized.sha256, expectedHash);
       expect(await File(finalized.finalPath).readAsBytes(), full);
     });
+
+    test('truncates ultra-long unicode filenames safely to avoid ENAMETOOLONG on staging part files', () async {
+      final longName = '${'超长文件名测试_' * 25}archive.tar.gz';
+      final safeBase = ChunkedUploadStore.sanitizePartBaseName(longName);
+      expect(utf8.encode(safeBase).length, lessThanOrEqualTo(120));
+      expect(safeBase, endsWith('.gz'));
+
+      final payload = Uint8List.fromList(utf8.encode('unicode long filename ok'));
+      final snap = await store.initUpload(
+        uploadId: 'long_unicode_id',
+        destinationDirectory: tempDir.path,
+        fileName: longName,
+        expectedSize: payload.length,
+      );
+      expect(utf8.encode(p.basename(snap.partPath)).length, lessThan(200));
+      await store.appendChunk(uploadId: 'long_unicode_id', offset: 0, bytes: payload);
+      await store.abort('long_unicode_id');
+      expect(File(snap.partPath).existsSync(), isFalse);
+    });
   });
 }
