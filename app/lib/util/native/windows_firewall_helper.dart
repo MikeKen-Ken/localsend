@@ -90,6 +90,7 @@ class WindowsFirewallHelper {
     Enabled = \$_.Enabled.ToString()
     Direction = \$_.Direction.ToString()
     Action = \$_.Action.ToString()
+    Profile = \$_.Profile.ToString()
     Program = \$f.Program
   }
 })
@@ -201,11 +202,16 @@ New-NetFirewallRule -DisplayName '$kWindowsFirewallRuleName' -Direction Inbound 
         continue;
       }
       if (_isBlock(entry['Action'])) {
-        // Explicit Windows Firewall Block overrides Allow rules.
-        return WindowsFirewallStatus.notConfigured;
+        if (!entry.containsKey('Profile') || entry['Profile'] == null || _coversPrivateAndPublic(entry['Profile'])) {
+          // Explicit Windows Firewall Block overrides Allow rules.
+          return WindowsFirewallStatus.notConfigured;
+        }
+        continue;
       }
       if (_isAllow(entry['Action'])) {
-        hasMatchingAllow = true;
+        if (!entry.containsKey('Profile') || entry['Profile'] == null || _coversPrivateAndPublic(entry['Profile'])) {
+          hasMatchingAllow = true;
+        }
       }
     }
 
@@ -253,6 +259,22 @@ New-NetFirewallRule -DisplayName '$kWindowsFirewallRuleName' -Direction Inbound 
     if (value is int) return value == 4;
     final s = value?.toString().trim().toLowerCase();
     return s == 'block' || s == '4';
+  }
+
+  static bool _coversPrivateAndPublic(dynamic value) {
+    if (value is int) {
+      // Windows NET_FW_PROFILE2 bitmask: Domain=1, Private=2, Public=4, All=0x7FFFFFFF (0/Any also allowed).
+      return value == 0 || (value & 6) == 6;
+    }
+    final normalized = value.toString().trim().toLowerCase();
+    if (normalized.isEmpty || normalized == 'any' || normalized == '0') {
+      return true;
+    }
+    final tokens = normalized.split(RegExp(r'[\s,|]+')).where((e) => e.isNotEmpty).toSet();
+    if (tokens.contains('any')) {
+      return true;
+    }
+    return tokens.contains('private') && tokens.contains('public');
   }
 
   Future<WindowsFirewallState> checkStatus() async {

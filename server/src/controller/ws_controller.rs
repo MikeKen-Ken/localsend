@@ -44,6 +44,21 @@ pub struct WsQuery {
     pub d: String,
 }
 
+fn combine_x_forwarded_for(headers: &HeaderMap) -> Option<String> {
+    let parts: Vec<&str> = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(", "))
+    }
+}
+
 pub async fn ws_handler(
     State(state): State<AppState>,
     ws: WebSocketUpgrade,
@@ -64,11 +79,8 @@ pub async fn ws_handler(
         ClientInfo::from(register_dto.clone(), Uuid::new_v4())
     };
 
-    let ip = resolve_client_ip(
-        addr.ip(),
-        headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()),
-        &TRUSTED_PROXIES,
-    );
+    let combined_xff = combine_x_forwarded_for(&headers);
+    let ip = resolve_client_ip(addr.ip(), combined_xff.as_deref(), &TRUSTED_PROXIES);
 
     Ok(ws.on_upgrade(move |socket| {
         handle_socket(
@@ -147,9 +159,7 @@ async fn handle_socket(
         }
 
         for peer_tx in peers_tx {
-            let _ = peer_tx
-                .send(WsServerMessage::Join { peer: peer.clone() })
-                .await;
+            let _ = peer_tx.try_send(WsServerMessage::Join { peer: peer.clone() });
         }
 
         let _ = tx
@@ -265,7 +275,7 @@ async fn handle_socket(
     }
 
     for tx in remaining_tx {
-        let _ = tx.send(WsServerMessage::Left { peer_id }).await;
+        let _ = tx.try_send(WsServerMessage::Left { peer_id });
     }
 }
 
@@ -294,11 +304,9 @@ async fn send_update_to_other_peers_with_lock(
     }
 
     for peer_tx in peers_tx {
-        let _ = peer_tx
-            .send(WsServerMessage::Update {
-                peer: response_info.clone(),
-            })
-            .await;
+        let _ = peer_tx.try_send(WsServerMessage::Update {
+            peer: response_info.clone(),
+        });
     }
 }
 
@@ -348,7 +356,11 @@ async fn send_to_peer_with_lock(
             }
         };
 
-        let _ = tx.send(server_message).await;
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_millis(200),
+            tx.send(server_message),
+        )
+        .await;
     }
 }
 
@@ -363,4 +375,26 @@ async fn protect_ddos_request_count(
     }
     *count += 1;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    #[test]
+    fn combine_x_forwarded_for_merges_multiple_headers_in_order() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(combine_x_forwarded_for(&headers), None);
+
+        headers.append("x-forwarded-for", HeaderValue::from_static("198.51.100.10"));
+        headers.append(
+            "x-forwarded-for",
+            HeaderValue::from_static("203.0.113.5, 10.0.0.2"),
+        );
+        assert_eq!(
+            combine_x_forwarded_for(&headers).as_deref(),
+            Some("198.51.100.10, 203.0.113.5, 10.0.0.2")
+        );
+    }
 }

@@ -37,6 +37,26 @@ void main() {
       expect(ApiRoute.register.targetRaw('0.0.0.0', 8080, true, '1.0'), 'https://0.0.0.0:8080/api/localsend/v1/register');
       expect(ApiRoute.register.targetRaw('0.0.0.0', 8080, false, '2.0'), 'http://0.0.0.0:8080/api/localsend/v2/register');
       expect(ApiRoute.register.targetRaw('0.0.0.0', 8080, true, '2.0'), 'https://0.0.0.0:8080/api/localsend/v2/register');
+      expect(ApiRoute.register.targetRaw('2001:db8::1', 8080, false, '2.0'), 'http://[2001:db8::1]:8080/api/localsend/v2/register');
+      expect(ApiRoute.register.targetRaw('fe80::1%eth0', 8080, true, '2.0'), 'https://[fe80::1]:8080/api/localsend/v2/register');
+    });
+
+    test('strips IPv6 zone ID in typed target()', () {
+      final peer = Device(
+        signalingId: null,
+        ip: 'fe80::1%12',
+        version: '2.0',
+        port: 53317,
+        https: false,
+        fingerprint: 'fp',
+        alias: 'v6',
+        deviceModel: 'PC',
+        avatarUrl: null,
+        deviceType: DeviceType.desktop,
+        download: false,
+        discoveryMethods: const {},
+      );
+      expect(ApiRoute.register.target(peer), 'http://[fe80::1]:53317/api/localsend/v2/register');
     });
   });
 }

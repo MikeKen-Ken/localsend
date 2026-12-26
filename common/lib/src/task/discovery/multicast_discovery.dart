@@ -161,9 +161,12 @@ class MulticastService {
       for (final socket in sockets) {
         try {
           socket.socket.send(dto, InternetAddress(syncState.multicastGroup), syncState.port);
-          socket.socket.close();
         } catch (e) {
           _logger.warning('Could not send multicast message', e);
+        } finally {
+          try {
+            socket.socket.close();
+          } catch (_) {}
         }
       }
       _logger.info('Respond to announcement of ${peer.alias} (${peer.ip}, model: ${peer.deviceModel}) with UDP because TCP failed');

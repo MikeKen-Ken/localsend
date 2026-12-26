@@ -74,6 +74,8 @@ class _FakeWindowManager extends Fake implements WindowManager {
   Offset? lastSetPosition;
   bool centered = false;
   Rect currentBounds = const Rect.fromLTWH(100, 100, 1120, 760);
+  Rect? forcedBoundsAfterSet;
+  int setSizeCalls = 0;
   bool visible = true;
   bool minimized = false;
   bool maximized = false;
@@ -86,6 +88,7 @@ class _FakeWindowManager extends Fake implements WindowManager {
 
   @override
   Future<void> setSize(Size size, {bool animate = false}) async {
+    setSizeCalls++;
     lastSetSize = size;
     currentBounds = Rect.fromLTWH(currentBounds.left, currentBounds.top, size.width, size.height);
   }
@@ -101,7 +104,7 @@ class _FakeWindowManager extends Fake implements WindowManager {
     final targetSize = bounds?.size ?? size ?? currentBounds.size;
     lastSetPosition = targetPos;
     lastSetSize = targetSize;
-    currentBounds = Rect.fromLTWH(targetPos.dx, targetPos.dy, targetSize.width, targetSize.height);
+    currentBounds = forcedBoundsAfterSet ?? Rect.fromLTWH(targetPos.dx, targetPos.dy, targetSize.width, targetSize.height);
   }
 
   @override
@@ -404,6 +407,20 @@ void main() {
       WindowDimensionsController.pendingMaximizeOnShow = true;
       expect(WindowDimensionsController.pendingMaximizeOnShow, isTrue);
       WindowDimensionsController.pendingMaximizeOnShow = false;
+    });
+
+    test('re-applies logical size after setBounds when mixed-DPI monitor rescales window', () async {
+      persistence.offsetX = 220;
+      persistence.offsetY = 110;
+      persistence.width = 1240;
+      persistence.height = 790;
+      windowManager.forcedBoundsAfterSet = const Rect.fromLTWH(220, 110, 992, 632);
+
+      await controller.initDimensionsConfiguration();
+
+      expect(windowManager.setSizeCalls, 1);
+      expect(windowManager.lastSetSize, const Size(1240, 790));
+      expect(windowManager.currentBounds.size, const Size(1240, 790));
     });
   });
 }

@@ -746,5 +746,32 @@ void main() {
       expect(c0.statusCode, 200);
       await harness.workspaceController.clearWebWorkspace();
     });
+
+    test('setPin disconnects existing SSE subscribers with pin_changed', () async {
+      final harness = await _WorkspaceHarness.start();
+      addTearDown(harness.dispose);
+
+      await harness.workspaceController.initializeWebWorkspace(
+        destinationDirectoryOverride: harness.tempDir.path,
+      );
+      final token = harness.serverState!.webWorkspaceState!.shareToken;
+
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final sseReq = await client.getUrl(harness.uri(webWorkspaceEventsRoute, {'token': token}));
+      final sseRes = await sseReq.close();
+      final chunks = <String>[];
+      final sub = utf8.decoder.bind(sseRes).listen(chunks.add);
+      addTearDown(sub.cancel);
+
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      harness.workspaceController.setPin('9876');
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      final combined = chunks.join();
+      expect(combined, contains('event: session_closed'));
+      expect(combined, contains('pin_changed'));
+      expect(harness.serverState!.webWorkspaceState!.connectedClients, isEmpty);
+    });
   });
 }

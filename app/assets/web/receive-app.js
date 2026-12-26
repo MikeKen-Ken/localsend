@@ -109,6 +109,14 @@
     return (state.i18n && state.i18n[key]) ? state.i18n[key] : (fallback || key);
   }
 
+  function safeJsonParse(text) {
+    try {
+      return text ? JSON.parse(text) : {};
+    } catch (e) {
+      return null;
+    }
+  }
+
   function lockInterface(reasonMessage, keepBanner) {
     el.mainPanels.style.display = 'none';
     if (!keepBanner) {
@@ -185,7 +193,11 @@
     xhr.onreadystatechange = function () {
       if (xhr.readyState !== 4) return;
       if (xhr.status === 200) {
-        var info = JSON.parse(xhr.responseText);
+        var info = safeJsonParse(xhr.responseText);
+        if (!info) {
+          lockInterface(t('invalidLinkError', 'This link is invalid or has been closed.'));
+          return;
+        }
         state.info = info;
         state.i18n = info.i18n || {};
         state.expiresAtMs = info.expiresAtMs || null;
@@ -423,7 +435,12 @@
         return;
       }
 
-      var data = JSON.parse(xhr.responseText);
+      var data = safeJsonParse(xhr.responseText);
+      if (!data || !data.sessionId || !data.files) {
+        setBusy(false);
+        showBanner('error', t('uploadFailed', 'Upload failed'));
+        return;
+      }
       state.activeSessionId = data.sessionId;
       uploadNextFile(0, data.sessionId, data.files, Date.now(), 0);
     };
@@ -519,7 +536,7 @@
         }
 
         if (xhr.status === 200) {
-          var res = JSON.parse(xhr.responseText || '{}');
+          var res = safeJsonParse(xhr.responseText) || {};
           var nextOffset = typeof res.receivedBytes === 'number' ? res.receivedBytes : end;
           updateProgress(nextOffset);
           uploadChunk(nextOffset, 0);
@@ -527,13 +544,11 @@
         }
 
         if (xhr.status === 409 && retries < 3) {
-          try {
-            var conflict = JSON.parse(xhr.responseText || '{}');
-            if (typeof conflict.receivedBytes === 'number') {
-              uploadChunk(conflict.receivedBytes, retries + 1);
-              return;
-            }
-          } catch (e) {}
+          var conflict = safeJsonParse(xhr.responseText);
+          if (conflict && typeof conflict.receivedBytes === 'number') {
+            uploadChunk(conflict.receivedBytes, retries + 1);
+            return;
+          }
         }
 
         if (retries < 3) {
@@ -548,7 +563,7 @@
             sxhr.onreadystatechange = function () {
               if (sxhr.readyState !== 4) return;
               if (sxhr.status === 200) {
-                var st = JSON.parse(sxhr.responseText || '{}');
+                var st = safeJsonParse(sxhr.responseText) || {};
                 uploadChunk(st.receivedBytes || 0, retries + 1);
               } else {
                 item.status = 'failed';

@@ -322,21 +322,22 @@ class ServerService extends Notifier<ServerState?> {
     int? maxUses,
     bool quickShare = false,
     Duration? expiry,
-  }) async {
-    await _sendController.initializeWebSend(
-      files: files,
-      maxUses: maxUses,
-      quickShare: quickShare,
-      expiry: expiry,
-    );
-  }
+  }) =>
+      _enqueueLifecycle(
+        () => _sendController.initializeWebSend(
+          files: files,
+          maxUses: maxUses,
+          quickShare: quickShare,
+          expiry: expiry,
+        ),
+      );
 
   /// Plain-HTTP port for browser QR downloads when the main server uses HTTPS.
   int? get httpSharePort => _sendController.httpSharePort;
 
   /// Clears the web send state without stopping the server.
   void clearWebSend() {
-    unawaited(_sendController.clearWebSend());
+    unawaited(_enqueueLifecycle(_sendController.clearWebSend));
   }
 
   /// Updates the web send pin.
@@ -376,19 +377,18 @@ class ServerService extends Notifier<ServerState?> {
     Duration? expiry = defaultWebReceiveExpiry,
     bool autoAccept = false,
     String? pin,
-  }) async {
-    await _webReceiveController.initializeWebReceive(
-      maxUses: maxUses,
-      expiry: expiry,
-      autoAccept: autoAccept,
-      pin: pin,
-    );
-  }
+  }) =>
+      _enqueueLifecycle(
+        () => _webReceiveController.initializeWebReceive(
+          maxUses: maxUses,
+          expiry: expiry,
+          autoAccept: autoAccept,
+          pin: pin,
+        ),
+      );
 
   /// Closes the web receive session and its companion HTTP server if any.
-  Future<void> clearWebReceive() async {
-    await _webReceiveController.clearWebReceive();
-  }
+  Future<void> clearWebReceive() => _enqueueLifecycle(_webReceiveController.clearWebReceive);
 
   /// Rotates the share token, immediately invalidating previously shared links.
   void regenerateWebReceiveToken({Duration? expiry}) {
@@ -442,19 +442,18 @@ class ServerService extends Notifier<ServerState?> {
     bool autoCopyClipboard = true,
     bool autoAcceptUploads = true,
     String? pin,
-  }) async {
-    await _webWorkspaceController.initializeWebWorkspace(
-      initialFiles: initialFiles,
-      expiry: expiry,
-      autoCopyClipboard: autoCopyClipboard,
-      autoAcceptUploads: autoAcceptUploads,
-      pin: pin,
-    );
-  }
+  }) =>
+      _enqueueLifecycle(
+        () => _webWorkspaceController.initializeWebWorkspace(
+          initialFiles: initialFiles,
+          expiry: expiry,
+          autoCopyClipboard: autoCopyClipboard,
+          autoAcceptUploads: autoAcceptUploads,
+          pin: pin,
+        ),
+      );
 
-  Future<void> clearWebWorkspace() async {
-    await _webWorkspaceController.clearWebWorkspace();
-  }
+  Future<void> clearWebWorkspace() => _enqueueLifecycle(_webWorkspaceController.clearWebWorkspace);
 
   void addWebWorkspaceSharedFiles(List<CrossFile> files) {
     _webWorkspaceController.addSharedFiles(files);

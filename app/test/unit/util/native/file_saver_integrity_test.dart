@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:localsend_app/util/native/channel/android_channel.dart' as android_channel;
 import 'package:localsend_app/util/native/file_saver.dart';
 import 'package:path/path.dart' as p;
 
@@ -246,6 +247,27 @@ void main() {
         throwsA(isA<FileSystemException>()),
       );
       expect(File(p.join(tempDir.path, 'corrupted.bin')).existsSync(), isFalse);
+    });
+
+    test('deleteDocumentUri invokes org.localsend.localsend_app/localsend MethodChannel cleanly', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const channel = MethodChannel('org.localsend.localsend_app/localsend');
+      final recorded = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (call) async {
+          recorded.add(call);
+          return call.method == 'deleteDocumentUri';
+        },
+      );
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null),
+      );
+
+      final deleted = await android_channel.deleteDocumentUri(uri: 'content://example/doc/42');
+      expect(deleted, isTrue);
+      expect(recorded.single.method, 'deleteDocumentUri');
+      expect(recorded.single.arguments, {'uri': 'content://example/doc/42'});
     });
   });
 }

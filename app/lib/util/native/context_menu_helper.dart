@@ -1,9 +1,12 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:localsend_app/util/native/cmd_helper.dart';
 import 'package:logging/logging.dart';
 
 final _logger = Logger('ContextMenuHelper');
+
+String _escapePsSingleQuoted(String value) => value.replaceAll("'", "''");
 
 Future<bool> enableContextMenu() async {
   if (defaultTargetPlatform != TargetPlatform.windows) {
@@ -11,18 +14,29 @@ Future<bool> enableContextMenu() async {
   }
 
   try {
-    final String script =
-        '''
-\$TargetPath = "${Platform.resolvedExecutable}"
-\$ShortcutFile = "${_getWindowsFilePath(_windowsFileName)}"
+    final targetPath = _escapePsSingleQuoted(Platform.resolvedExecutable);
+    final shortcutFile = _escapePsSingleQuoted(_getWindowsFilePath(_windowsFileName));
+    final String script = '''
+\$TargetPath = '$targetPath'
+\$ShortcutFile = '$shortcutFile'
 \$WScriptShell = New-Object -ComObject WScript.Shell
 \$Shortcut = \$WScriptShell.CreateShortcut(\$ShortcutFile)
 \$Shortcut.TargetPath = \$TargetPath
 \$Shortcut.Save()
 ''';
-    final result = await Process.run('powershell', ['-Command', script]);
-    if (result.stderr != null && result.stderr!.isNotEmpty) {
+    final encoded = encodePowerShellCommand(script);
+    final result = await Process.run(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+    );
+    if (result.exitCode != 0 || (result.stderr != null && result.stderr!.toString().trim().isNotEmpty)) {
       throw Exception('Failed to create shortcut: ${result.stderr}');
+    }
+    final legacyFile = File(_getWindowsFilePath('LocalSend'));
+    if (await legacyFile.exists()) {
+      try {
+        await legacyFile.delete();
+      } catch (_) {}
     }
     return await File(_getWindowsFilePath(_windowsFileName)).exists();
   } catch (e) {

@@ -14,6 +14,9 @@ pub enum AppError {
 
     #[error("Invalid request: {0}")]
     BadRequest(String),
+
+    #[error("Payload too large: {0}")]
+    PayloadTooLarge(String),
 }
 
 impl AppError {
@@ -33,6 +36,10 @@ impl AppError {
             },
             AppError::BadRequest(message) => JsonResponse {
                 status: StatusCode::BAD_REQUEST,
+                body: ErrorResponse { message },
+            },
+            AppError::PayloadTooLarge(message) => JsonResponse {
+                status: StatusCode::PAYLOAD_TOO_LARGE,
                 body: ErrorResponse { message },
             },
         };

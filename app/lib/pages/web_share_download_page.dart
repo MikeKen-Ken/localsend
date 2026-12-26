@@ -17,7 +17,6 @@ import 'package:localsend_app/widget/custom_basic_appbar.dart';
 import 'package:localsend_app/widget/dialogs/pin_dialog.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
 import 'package:refena_flutter/refena_flutter.dart';
-import 'package:routerino/routerino.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 enum _PageState { loading, ready, downloading, finished, error }
@@ -148,6 +147,8 @@ class _WebShareDownloadPageState extends State<WebShareDownloadPage> with Refena
         saveToGallery: false,
         isImage: file.fileType == FileType.image,
         stream: stream,
+        expectedSize: file.size >= 0 ? file.size : null,
+        expectedSha256: file.hash,
         onProgress: (savedBytes) {
           if (file.size != 0 && mounted) {
             setState(() {

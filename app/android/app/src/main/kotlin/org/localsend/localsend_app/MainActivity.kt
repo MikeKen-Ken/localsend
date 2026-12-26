@@ -68,6 +68,21 @@ class MainActivity : FlutterActivity() {
 
                 "createDirectory" -> handleCreateDirectory(call, result)
 
+                "deleteDocumentUri" -> {
+                    val uriStr = call.argument<String>("uri")
+                    if (uriStr.isNullOrBlank()) {
+                        result.success(false)
+                    } else {
+                        try {
+                            val deleted = DocumentsContract.deleteDocument(contentResolver, Uri.parse(uriStr))
+                            result.success(deleted)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Failed to delete document URI $uriStr", e)
+                            result.success(false)
+                        }
+                    }
+                }
+
                 "openContentUri" -> {
                     openUri(context, call.argument<String>("uri")!!)
                     result.success(null)

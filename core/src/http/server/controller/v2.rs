@@ -1,5 +1,5 @@
 use crate::http::dto::{RegisterDto, RegisterResponseDto};
-use crate::http::server::collect_to_json::CollectToJson;
+use crate::http::server::collect_to_json::{CollectToJson, MAX_SMALL_JSON_BODY_BYTES};
 use crate::http::server::error::AppError;
 use crate::http::server::response::JsonResponse;
 use crate::http::server::{AppState, RequestClientInfo};
@@ -11,7 +11,9 @@ pub(crate) async fn register(
     state: AppState,
     client_info: RequestClientInfo,
 ) -> Result<JsonResponse<RegisterResponseDto>, AppError> {
-    let payload = body.collect_to_json::<RegisterDto>().await?;
+    let payload = body
+        .collect_to_json_with_limit::<RegisterDto>(MAX_SMALL_JSON_BODY_BYTES)
+        .await?;
 
     let info = state.info.lock().await.clone();
     let has_web_interface = state.web.lock().await.is_some();
