@@ -1,16 +1,51 @@
+import 'dart:async';
+
 import 'package:common/model/dto/file_dto.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
 /// A provider holding the progress of the send/receive process.
 /// Maintains an O(1) incremental byte accumulator per session to avoid O(N) folds
-/// across thousands of files on every UI frame.
+/// across thousands of files on every UI frame, and coalesces intermediate UI
+/// notifications to at most ~30 Hz (leading + trailing).
 final progressProvider = ChangeNotifierProvider((ref) => ProgressNotifier());
 
 class ProgressNotifier extends ChangeNotifier {
+  static const Duration _batchInterval = Duration(milliseconds: 33);
+
   final _progressMap = <String, Map<String, double>>{}; // session id -> (file id -> 0..1)
   final _fileBytesMap = <String, Map<String, int>>{}; // session id -> (file id -> transferred bytes)
   final _sessionTotalBytes = <String, int>{}; // session id -> sum of transferred bytes (O(1))
   final _untrackedSizeSessions = <String>{}; // sessions that received setProgress without fileSize
+
+  Timer? _notifyTimer;
+  int _lastNotifyMs = 0;
+
+  void _emitNow() {
+    _notifyTimer?.cancel();
+    _notifyTimer = null;
+    _lastNotifyMs = DateTime.now().millisecondsSinceEpoch;
+    notifyListeners();
+  }
+
+  void _scheduleBatchedNotify() {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final elapsed = nowMs - _lastNotifyMs;
+    if (_lastNotifyMs == 0 || elapsed >= _batchInterval.inMilliseconds) {
+      _emitNow();
+      return;
+    }
+    _notifyTimer ??= Timer(
+      Duration(milliseconds: _batchInterval.inMilliseconds - elapsed),
+      _emitNow,
+    );
+  }
+
+  @override
+  void dispose() {
+    _notifyTimer?.cancel();
+    _notifyTimer = null;
+    super.dispose();
+  }
 
   void setProgress({
     required String sessionId,
@@ -41,7 +76,11 @@ class ProgressNotifier extends ChangeNotifier {
       _untrackedSizeSessions.add(sessionId);
     }
 
-    notifyListeners();
+    if (clamped <= 0.0 || clamped >= 1.0) {
+      _emitNow();
+    } else {
+      _scheduleBatchedNotify();
+    }
   }
 
   double getProgress({required String sessionId, required String fileId}) {
@@ -80,7 +119,7 @@ class ProgressNotifier extends ChangeNotifier {
     _sessionTotalBytes.remove(sessionId);
     _untrackedSizeSessions.remove(sessionId);
     if (hadData) {
-      notifyListeners();
+      _emitNow();
     }
   }
 
@@ -92,7 +131,7 @@ class ProgressNotifier extends ChangeNotifier {
     _fileBytesMap.clear();
     _sessionTotalBytes.clear();
     _untrackedSizeSessions.clear();
-    notifyListeners();
+    _emitNow();
   }
 
   /// Only for debug purposes

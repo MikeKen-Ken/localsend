@@ -937,7 +937,9 @@ class _MultiSendDeviceListTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ref = context.ref;
-    final session = ref.watch(sendProvider).values.firstWhereOrNull((s) => s.target.ip == device.ip);
+    final session = ref.watch(
+      sendProvider.select((sessions) => sessions.values.firstWhereOrNull((s) => s.target.ip == device.ip)),
+    );
     final double? progress;
     if (session != null) {
       final files = session.files.values.where((f) => f.token != null).map((f) => f.file).toList();

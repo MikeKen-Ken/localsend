@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:localsend_app/model/state/server/server_state.dart';
 import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
@@ -14,7 +13,10 @@ class ReceiveTabVm {
   final String aliasSettings;
   final bool quickSaveSettings;
   final bool quickSaveFromFavoritesSettings;
-  final ServerState? serverState;
+  final bool serverRunning;
+  final String? serverAlias;
+  final int? serverPort;
+  final bool webWorkspaceActive;
   final List<String> localIps;
   final bool showAdvanced;
   final Future<void> Function() toggleAdvanced;
@@ -25,7 +27,10 @@ class ReceiveTabVm {
     required this.aliasSettings,
     required this.quickSaveSettings,
     required this.quickSaveFromFavoritesSettings,
-    required this.serverState,
+    required this.serverRunning,
+    required this.serverAlias,
+    required this.serverPort,
+    required this.webWorkspaceActive,
     required this.localIps,
     required this.showAdvanced,
     required this.toggleAdvanced,
@@ -36,15 +41,20 @@ class ReceiveTabVm {
 
 final receiveTabVmProvider = ViewProvider((ref) {
   final (alias, quickSave, quickSaveFromFavorites) = ref.watch(settingsProvider.select((s) => (s.alias, s.quickSave, s.quickSaveFromFavorites)));
-  final networkInfo = ref.watch(localIpProvider).localIps;
-  final serverState = ref.watch(serverProvider);
+  final networkInfo = ref.watch(localIpProvider.select((s) => s.localIps));
+  final serverSummary = ref.watch(
+    serverProvider.select((s) => s == null ? null : (s.alias, s.port, s.webWorkspaceState != null)),
+  );
   final showAdvanced = ref.watch(_showAdvancedProvider);
 
   return ReceiveTabVm(
     aliasSettings: alias,
     quickSaveSettings: quickSave,
     quickSaveFromFavoritesSettings: quickSaveFromFavorites,
-    serverState: serverState,
+    serverRunning: serverSummary != null,
+    serverAlias: serverSummary?.$1,
+    serverPort: serverSummary?.$2,
+    webWorkspaceActive: serverSummary?.$3 ?? false,
     localIps: networkInfo,
     showAdvanced: showAdvanced,
     toggleAdvanced: () async {

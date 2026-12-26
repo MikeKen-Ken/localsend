@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -5,17 +6,29 @@ import 'package:shared_preferences_platform_interface/shared_preferences_platfor
 
 const _beautyEncoder = JsonEncoder.withIndent('  ');
 const _encoder = JsonEncoder();
+const _writeCoalesceDelay = Duration(milliseconds: 150);
 
 /// Custom implementation of SharedPreferencesStorePlatform
-/// that uses a custom file.
+/// that uses a custom file with 150ms write coalescing and atomic temp-file rename.
 class SharedPreferencesFile extends SharedPreferencesStorePlatform {
+  static SharedPreferencesFile? _activeInstance;
+
+  /// Synchronously flushes any pending coalesced write on the active instance (e.g. before `exit(0)`).
+  static void flushCurrentSync() {
+    _activeInstance?.flushSync();
+  }
+
   final File _file;
   final bool beautify;
+  Timer? _flushTimer;
+  bool _dirty = false;
 
   SharedPreferencesFile({
     required String filePath,
     this.beautify = false,
-  }) : _file = File(filePath);
+  }) : _file = File(filePath) {
+    _activeInstance = this;
+  }
 
   late final Map<String, Object> _cache = _getAll();
 
@@ -29,7 +42,9 @@ class SharedPreferencesFile extends SharedPreferencesStorePlatform {
 
   @override
   Future<bool> clear() {
-    _write({});
+    _cache.clear();
+    _dirty = true;
+    flushSync();
     return Future.value(true);
   }
 
@@ -53,15 +68,31 @@ class SharedPreferencesFile extends SharedPreferencesStorePlatform {
   @override
   Future<bool> remove(String key) {
     _cache.remove(key);
-    _write(_cache);
+    _scheduleFlush();
     return Future.value(true);
   }
 
   @override
   Future<bool> setValue(String valueType, String key, Object value) {
     _cache[key] = value;
-    _write(_cache);
+    _scheduleFlush();
     return Future.value(true);
+  }
+
+  void _scheduleFlush() {
+    _dirty = true;
+    _flushTimer?.cancel();
+    _flushTimer = Timer(_writeCoalesceDelay, flushSync);
+  }
+
+  void flushSync() {
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    if (!_dirty) {
+      return;
+    }
+    _dirty = false;
+    _write(_cache);
   }
 
   void _write(Map<String, dynamic> data) {
@@ -69,6 +100,18 @@ class SharedPreferencesFile extends SharedPreferencesStorePlatform {
       _file.createSync(recursive: true);
     }
 
-    _file.writeAsStringSync((beautify ? _beautyEncoder : _encoder).convert(data));
+    final encoded = (beautify ? _beautyEncoder : _encoder).convert(data);
+    final tmpFile = File('${_file.path}.tmp');
+    try {
+      tmpFile.writeAsStringSync(encoded, flush: true);
+      tmpFile.renameSync(_file.path);
+    } catch (_) {
+      try {
+        if (tmpFile.existsSync()) {
+          tmpFile.deleteSync();
+        }
+      } catch (_) {}
+      _file.writeAsStringSync(encoded);
+    }
   }
 }

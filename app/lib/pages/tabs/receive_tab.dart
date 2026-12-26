@@ -65,7 +65,7 @@ class ReceiveTab extends StatelessWidget {
                             final avatarRevision = ref.watch(avatarLocalProvider);
                             final avatarBytes = ref.watch(avatarLocalBytesProvider);
                             final animations = ref.watch(animationProvider);
-                            final isOnline = vm.serverState != null;
+                            final isOnline = vm.serverRunning;
                             final colorScheme = Theme.of(context).colorScheme;
                             return Semantics(
                               button: true,
@@ -133,14 +133,14 @@ class ReceiveTab extends StatelessWidget {
                             child: FittedBox(
                               fit: BoxFit.scaleDown,
                               child: Text(
-                                vm.serverState?.alias ?? vm.aliasSettings,
+                                vm.serverAlias ?? vm.aliasSettings,
                                 style: const TextStyle(fontSize: 42, fontWeight: FontWeight.w700, letterSpacing: -0.5),
                               ),
                             ),
                           ),
                         ),
                         const SizedBox(height: 6),
-                        if (vm.serverState == null)
+                        if (!vm.serverRunning)
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                             decoration: BoxDecoration(
@@ -233,7 +233,7 @@ class ReceiveTab extends StatelessWidget {
                                 icon: const Icon(Icons.link),
                                 label: Text(t.receiveTab.receiveViaLink),
                               ),
-                              if (vm.serverState?.webWorkspaceState != null)
+                              if (vm.webWorkspaceActive)
                                 FilledButton.icon(
                                   key: const ValueKey('receive-tab-web-workspace-btn'),
                                   onPressed: () async {
@@ -378,7 +378,7 @@ class _InfoBox extends StatelessWidget {
                           children: [
                             Text(t.receiveTab.infoBox.alias),
                             const SizedBox(width: 10),
-                            SelectableText(vm.serverState?.alias ?? '-'),
+                            SelectableText(vm.serverAlias ?? '-'),
                           ],
                         ),
                         TableRow(
@@ -423,7 +423,7 @@ class _InfoBox extends StatelessWidget {
                           children: [
                             Text(t.receiveTab.infoBox.port),
                             const SizedBox(width: 10),
-                            SelectableText(vm.serverState?.port.toString() ?? '-'),
+                            SelectableText(vm.serverPort?.toString() ?? '-'),
                           ],
                         ),
                       ],

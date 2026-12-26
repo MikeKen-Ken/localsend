@@ -14,7 +14,8 @@ import 'package:refena/refena.dart';
 
 part 'parent_isolate_provider.mapper.dart';
 
-const _uploadIsolateCount = 4;
+const _initialUploadIsolateCount = 1;
+const maxUploadIsolateCount = 4;
 
 /// Holds the state of the parent isolate that is visible in the main Flutter isolate.
 /// The [ParentIsolateState.syncState] is synchronized with all child isolates.
@@ -53,6 +54,7 @@ final parentIsolateProvider = ReduxProvider<IsolateController, ParentIsolateStat
 
 class IsolateController extends ReduxNotifier<ParentIsolateState> {
   final ParentIsolateState initialState;
+  UriContentStreamResolver? uriContentStreamResolver;
 
   IsolateController({
     required this.initialState,
@@ -90,8 +92,10 @@ class IsolateSetupAction extends AsyncReduxAction<IsolateController, ParentIsola
       ),
     );
 
+    notifier.uriContentStreamResolver = uriContentStreamResolver;
+
     final httpUploadIsolates = List.generate(
-      _uploadIsolateCount,
+      _initialUploadIsolateCount,
       (index) async {
         final httpUpload = await startIsolate<IsolateTaskStreamResult<double>, SendToIsolateData<IsolateTask<BaseHttpUploadTask>>, InitialData>(
           task: setupHttpUploadIsolate,
@@ -120,6 +124,50 @@ class IsolateSetupAction extends AsyncReduxAction<IsolateController, ParentIsola
       httpScanDiscovery: httpScanDiscovery,
       multicastDiscovery: multicastDiscovery,
       httpUpload: await Future.wait(httpUploadIsolates),
+    );
+  }
+}
+
+/// Lazily scales the upload isolate pool up to [desiredCount] (clamped to [maxUploadIsolateCount]).
+class EnsureUploadIsolatesAction extends AsyncReduxAction<IsolateController, ParentIsolateState> {
+  final int desiredCount;
+
+  EnsureUploadIsolatesAction(this.desiredCount);
+
+  @override
+  Future<ParentIsolateState> reduce() async {
+    final target = desiredCount.clamp(1, maxUploadIsolateCount);
+    final current = state.httpUpload;
+    if (current.isEmpty || current.length >= target) {
+      return state;
+    }
+
+    final toSpawn = target - current.length;
+    final resolver = notifier.uriContentStreamResolver;
+    final added = await Future.wait(
+      List.generate(toSpawn, (_) async {
+        final httpUpload = await startIsolate<IsolateTaskStreamResult<double>, SendToIsolateData<IsolateTask<BaseHttpUploadTask>>, InitialData>(
+          task: setupHttpUploadIsolate,
+          param: InitialData(
+            syncState: state.syncState,
+            logLevel: Logger.root.level,
+          ),
+        );
+        if (resolver != null) {
+          httpUpload.sendToIsolate(SendToIsolateData(
+            syncState: null,
+            data: IsolateTask(
+              id: -1,
+              data: HttpUploadSetContentStreamResolverTask(resolver: resolver),
+            ),
+          ));
+        }
+        return httpUpload;
+      }),
+    );
+
+    return state.copyWith(
+      httpUpload: [...current, ...added],
     );
   }
 }

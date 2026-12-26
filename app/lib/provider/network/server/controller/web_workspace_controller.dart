@@ -18,6 +18,7 @@ import 'package:localsend_app/provider/network/server/controller/common.dart';
 import 'package:localsend_app/provider/network/server/controller/short_code_controller.dart';
 import 'package:localsend_app/provider/network/server/controller/web_receive_controller.dart';
 import 'package:localsend_app/provider/network/server/server_utils.dart';
+import 'package:localsend_app/provider/progress_provider.dart';
 import 'package:localsend_app/provider/receive_history_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/util/chunked_upload_store.dart';
@@ -884,10 +885,12 @@ class WebWorkspaceController {
       isImage: item.fileType == FileType.image,
       androidSdkInt: server.ref.read(deviceInfoProvider).androidSdkInt,
       onProgress: (savedBytes) {
-        _updateReceivedItem(
-          item.id,
-          (f) => f.copyWith(status: FileStatus.sending, savedBytes: savedBytes, errorMessage: null),
-        );
+        server.ref.notifier(progressProvider).setProgress(
+              sessionId: 'web_workspace',
+              fileId: item.id,
+              progress: item.size > 0 ? savedBytes / item.size : 1,
+              fileSize: item.size >= 0 ? item.size : null,
+            );
       },
     );
   }
@@ -923,9 +926,13 @@ class WebWorkspaceController {
       return await request.respondJson(400, message: 'Invalid offset.');
     }
 
-    final bytes = await request.readBytesBoundedOrRespond413(kDefaultWebUploadChunkSize);
-    if (bytes == null) {
-      return;
+    if (request.contentLength > kDefaultWebUploadChunkSize) {
+      request.response.persistentConnection = false;
+      request.response.headers.set(HttpHeaders.connectionHeader, 'close');
+      return await request.respondJson(
+        HttpStatus.requestEntityTooLarge,
+        message: 'Chunk exceeds maximum size of $kDefaultWebUploadChunkSize bytes.',
+      );
     }
 
     final latestItem = _state?.receivedFiles[item.id];
@@ -942,16 +949,40 @@ class WebWorkspaceController {
       await _ensureChunkedUpload(latestItem);
       if (latestItem.status == FileStatus.queue) {
         _updateReceivedItem(latestItem.id, (f) => f.copyWith(status: FileStatus.sending, errorMessage: null));
-        _broadcastReceivedUpdated();
+        final sendingItem = _state?.receivedFiles[latestItem.id];
+        if (sendingItem != null) {
+          _broadcastReceivedItemUpdated(sendingItem);
+        }
       }
 
-      final receivedBytes = await _chunkedStore.appendChunk(
+      var responded413 = false;
+      Future<void> send413() async {
+        if (responded413) {
+          return;
+        }
+        responded413 = true;
+        request.response
+          ..persistentConnection = false
+          ..statusCode = HttpStatus.requestEntityTooLarge
+          ..headers.set(HttpHeaders.connectionHeader, 'close')
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode({'message': 'Chunk exceeds maximum size of $kDefaultWebUploadChunkSize bytes.'}));
+        await request.response.flush();
+        await request.response.close();
+      }
+
+      final receivedBytes = await _chunkedStore.appendChunkStream(
         uploadId: latestItem.id,
         offset: offset,
-        bytes: bytes,
+        stream: request,
+        maxChunkBytes: kDefaultWebUploadChunkSize,
+        onChunkTooLarge: send413,
       );
-      _updateState((s) => s.copyWith(totalBytesUp: s.totalBytesUp + bytes.length));
+      final deltaBytes = (receivedBytes - offset).clamp(0, kDefaultWebUploadChunkSize);
+      _updateState((s) => s.copyWith(totalBytesUp: s.totalBytesUp + deltaBytes));
       return await request.respondJson(200, body: {'receivedBytes': receivedBytes});
+    } on ChunkedUploadChunkTooLargeException {
+      return;
     } on ChunkedUploadBusyException catch (e) {
       return await request.respondJson(409, message: e.toString());
     } on ChunkedUploadNotFoundException catch (e) {
@@ -1014,7 +1045,16 @@ class WebWorkspaceController {
           errorMessage: null,
         ),
       );
-      _broadcastReceivedUpdated();
+      server.ref.notifier(progressProvider).setProgress(
+            sessionId: 'web_workspace',
+            fileId: item.id,
+            progress: 1,
+            fileSize: result.size,
+          );
+      final finishedItem = _state?.receivedFiles[item.id];
+      if (finishedItem != null) {
+        _broadcastReceivedItemUpdated(finishedItem);
+      }
 
       unawaited(
         server.ref
@@ -1125,7 +1165,7 @@ class WebWorkspaceController {
       await _writeHostClipboard(rawText);
     }
 
-    _broadcastClipboardUpdated();
+    _broadcastClipboardAdded(entry);
 
     unawaited(
       server.ref
@@ -1223,6 +1263,7 @@ class WebWorkspaceController {
       await sub.close();
     }
 
+    server.ref.notifier(progressProvider).removeSession('web_workspace');
     await _chunkedStore.cleanupAll();
     _createdDirectories.clear();
     await _stopHttpWorkspaceServer();
@@ -1282,7 +1323,7 @@ class WebWorkspaceController {
       timestamp: DateTime.now(),
     );
     _updateState((s) => s.copyWith(clipboardEntries: [entry, ...s.clipboardEntries]));
-    _broadcastClipboardUpdated();
+    _broadcastClipboardAdded(entry);
   }
 
   void clearClipboardEntries() {
@@ -1405,7 +1446,18 @@ class WebWorkspaceController {
     final s = _state;
     if (s == null) return;
     _broadcastSse('received_updated', {
+      'mode': 'replace',
       'receivedFiles': s.receivedFiles.values.map((f) => f.toJsonSummary()).toList(),
+      'totalBytesUp': s.totalBytesUp,
+    });
+  }
+
+  void _broadcastReceivedItemUpdated(WebWorkspaceReceivedItem item) {
+    final s = _state;
+    if (s == null) return;
+    _broadcastSse('received_updated', {
+      'mode': 'delta',
+      'item': item.toJsonSummary(),
       'totalBytesUp': s.totalBytesUp,
     });
   }
@@ -1414,7 +1466,16 @@ class WebWorkspaceController {
     final s = _state;
     if (s == null) return;
     _broadcastSse('clipboard_updated', {
+      'mode': 'replace',
       'clipboardEntries': s.clipboardEntries.map((e) => e.toJson()).toList(),
+    });
+  }
+
+  void _broadcastClipboardAdded(WebWorkspaceClipboardEntry entry) {
+    if (_state == null) return;
+    _broadcastSse('clipboard_updated', {
+      'mode': 'delta',
+      'entry': entry.toJson(),
     });
   }
 

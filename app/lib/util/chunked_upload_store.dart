@@ -3,18 +3,18 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:convert/convert.dart';
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart';
 import 'package:gal/gal.dart';
 import 'package:localsend_app/util/native/directories.dart';
 import 'package:localsend_app/util/native/file_saver.dart';
+import 'package:localsend_app/util/native/native_hash.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 
 final _logger = Logger('ChunkedUploadStore');
 
 const int kDefaultWebUploadChunkSize = 8 * 1024 * 1024; // 8 MiB
+const int _streamWriteBufferBytes = 256 * 1024; // 256 KiB coalesced streaming flush buffer
 
 class ChunkedUploadOffsetException implements Exception {
   final int expectedOffset;
@@ -36,6 +36,15 @@ class ChunkedUploadSizeException implements Exception {
 
   @override
   String toString() => message;
+}
+
+class ChunkedUploadChunkTooLargeException implements Exception {
+  final int maxBytes;
+
+  const ChunkedUploadChunkTooLargeException(this.maxBytes);
+
+  @override
+  String toString() => 'Chunk exceeds maximum size of $maxBytes bytes.';
 }
 
 class ChunkedUploadIntegrityException implements Exception {
@@ -111,8 +120,9 @@ class _ChunkedUploadEntry {
   final void Function(int savedBytes)? onProgress;
 
   int receivedBytes = 0;
-  AccumulatorSink<Digest> digestSink = AccumulatorSink<Digest>();
-  late ByteConversionSink hashInput = sha256.startChunkedConversion(digestSink);
+  RandomAccessFile? raf;
+  StreamingSha256 hasher = StreamingSha256();
+  bool hashDirty = false;
   Future<void> _tail = Future<void>.value();
   bool closed = false;
   bool finalizing = false;
@@ -126,9 +136,30 @@ class _ChunkedUploadEntry {
     required this.expectedSize,
     required this.saveToGallery,
     required this.isImage,
+    this.raf,
     this.androidSdkInt,
     this.onProgress,
   });
+
+  Future<RandomAccessFile> ensureOpenRaf() async {
+    final current = raf;
+    if (current != null) {
+      return current;
+    }
+    final opened = await File(partPath).open(mode: FileMode.writeOnlyAppend);
+    raf = opened;
+    return opened;
+  }
+
+  Future<void> closeRaf() async {
+    final current = raf;
+    raf = null;
+    if (current != null) {
+      try {
+        await current.close();
+      } catch (_) {}
+    }
+  }
 
   Future<T> enqueue<T>(Future<T> Function() op) {
     final completer = Completer<T>();
@@ -153,7 +184,8 @@ class _ChunkedUploadEntry {
   }
 }
 
-/// Manages 8 MB chunked resumable browser uploads via same-volume `.pulsedrop.part` staging files.
+/// Manages 8 MB chunked resumable browser uploads via same-volume `.pulsedrop.part` staging files
+/// with persistent file handles, streaming writes, truncation rollback, and native SHA-256 acceleration.
 class ChunkedUploadStore {
   static const Duration defaultIdleTtl = Duration(minutes: 30);
 
@@ -231,12 +263,12 @@ class ChunkedUploadStore {
       future.then<void>(
         (_) {
           if (_initInFlight[uploadId] == future) {
-            _initInFlight.remove(uploadId);
+            unawaited(_initInFlight.remove(uploadId));
           }
         },
         onError: (Object _, StackTrace __) {
           if (_initInFlight[uploadId] == future) {
-            _initInFlight.remove(uploadId);
+            unawaited(_initInFlight.remove(uploadId));
           }
         },
       ),
@@ -279,11 +311,13 @@ class ChunkedUploadStore {
     final idHash = sha256.convert(utf8.encode(uploadId)).toString().substring(0, 12);
     final partPath = p.join(stagingParent, '.$safeBase.$idHash.pulsedrop.part');
 
-    // Create empty staging file immediately so disk permissions/path issues surface at init.
+    // Create staging file and keep the handle open across chunks to avoid repeated open/close syscalls.
     final raf = await File(partPath).open(mode: FileMode.write);
-    await raf.close();
 
     if (generation != _cleanupGeneration || _abortedInitIds.remove(uploadId)) {
+      try {
+        await raf.close();
+      } catch (_) {}
       await _deletePartFile(partPath);
       throw ChunkedUploadNotFoundException(uploadId);
     }
@@ -296,6 +330,7 @@ class ChunkedUploadStore {
       expectedSize: expectedSize,
       saveToGallery: saveToGallery,
       isImage: isImage,
+      raf: raf,
       androidSdkInt: androidSdkInt,
       onProgress: onProgress,
     );
@@ -350,18 +385,177 @@ class ChunkedUploadStore {
       }
 
       if (bytes.isNotEmpty) {
-        final raf = await File(entry.partPath).open(mode: FileMode.append);
+        final startOffset = entry.receivedBytes;
+        final raf = await entry.ensureOpenRaf();
         try {
+          await raf.setPosition(startOffset);
           await raf.writeFrom(bytes);
-        } finally {
-          await raf.close();
+        } catch (_) {
+          try {
+            await raf.truncate(startOffset);
+            await raf.setPosition(startOffset);
+          } catch (_) {}
+          rethrow;
         }
-        entry.hashInput.add(bytes);
+        if (!entry.hashDirty) {
+          entry.hasher.add(bytes);
+        }
         entry.receivedBytes = nextSize;
         entry.onProgress?.call(nextSize);
       }
       return entry.receivedBytes;
     });
+  }
+
+  /// Streams an incoming chunk directly onto the persistent staging handle with 256 KiB coalescing.
+  /// On overflow, size error, or stream interruption, truncates `.part` back to [offset] and marks
+  /// the streaming digest dirty so [finalize] recomputes from disk without corrupting integrity.
+  Future<int> appendChunkStream({
+    required String uploadId,
+    required int offset,
+    required Stream<Uint8List> stream,
+    required int maxChunkBytes,
+    Future<void> Function()? onChunkTooLarge,
+  }) async {
+    final entry = _entries[uploadId];
+    if (entry == null || entry.closed) {
+      throw ChunkedUploadNotFoundException(uploadId);
+    }
+    if (entry.finalizing) {
+      throw ChunkedUploadBusyException(uploadId);
+    }
+
+    return entry.enqueue(() async {
+      if (entry.closed) {
+        throw ChunkedUploadNotFoundException(uploadId);
+      }
+      if (entry.finalizing) {
+        throw ChunkedUploadBusyException(uploadId);
+      }
+      entry.lastActivityAt = DateTime.now();
+      if (offset != entry.receivedBytes) {
+        throw ChunkedUploadOffsetException(
+          expectedOffset: entry.receivedBytes,
+          actualOffset: offset,
+        );
+      }
+
+      final startOffset = entry.receivedBytes;
+      final raf = await entry.ensureOpenRaf();
+      await raf.setPosition(startOffset);
+
+      var chunkBytesRead = 0;
+      var wroteAny = false;
+      var hashedAny = false;
+      final bufferCap = maxChunkBytes < _streamWriteBufferBytes ? maxChunkBytes : _streamWriteBufferBytes;
+      Uint8List? writeBuffer;
+      var bufferedOffset = 0;
+      final stopwatch = Stopwatch()..start();
+
+      Future<void> flushPending() async {
+        if (writeBuffer != null && bufferedOffset > 0) {
+          wroteAny = true;
+          await raf.writeFrom(writeBuffer, 0, bufferedOffset);
+          if (!entry.hashDirty) {
+            hashedAny = true;
+            entry.hasher.add(writeBuffer, 0, bufferedOffset);
+          }
+          bufferedOffset = 0;
+        }
+      }
+
+      try {
+        await for (final data in stream) {
+          if (data.isEmpty) {
+            continue;
+          }
+          final nextChunkBytes = chunkBytesRead + data.length;
+          if (nextChunkBytes > maxChunkBytes) {
+            // Flush HTTP 413 before exiting the loop (which cancels HttpRequest and may trigger TCP RST).
+            if (onChunkTooLarge != null) {
+              try {
+                await onChunkTooLarge();
+              } catch (_) {}
+            }
+            throw ChunkedUploadChunkTooLargeException(maxChunkBytes);
+          }
+          final nextFileBytes = startOffset + nextChunkBytes;
+          if (nextFileBytes > entry.expectedSize) {
+            throw ChunkedUploadSizeException(
+              'Chunk exceeds expected size ($nextFileBytes > ${entry.expectedSize})',
+            );
+          }
+
+          if (bufferedOffset == 0 && data.length >= bufferCap) {
+            wroteAny = true;
+            await raf.writeFrom(data);
+            if (!entry.hashDirty) {
+              hashedAny = true;
+              entry.hasher.add(data);
+            }
+          } else {
+            writeBuffer ??= Uint8List(bufferCap);
+            var srcOffset = 0;
+            var remaining = data.length;
+            while (remaining > 0) {
+              final space = bufferCap - bufferedOffset;
+              final toCopy = remaining < space ? remaining : space;
+              writeBuffer.setRange(bufferedOffset, bufferedOffset + toCopy, data, srcOffset);
+              bufferedOffset += toCopy;
+              srcOffset += toCopy;
+              remaining -= toCopy;
+              if (bufferedOffset == bufferCap) {
+                await flushPending();
+              }
+            }
+          }
+
+          chunkBytesRead = nextChunkBytes;
+          if (stopwatch.elapsedMilliseconds >= 80) {
+            stopwatch.reset();
+            entry.onProgress?.call(startOffset + chunkBytesRead);
+          }
+        }
+
+        await flushPending();
+        entry.receivedBytes = startOffset + chunkBytesRead;
+        entry.onProgress?.call(entry.receivedBytes);
+        return entry.receivedBytes;
+      } catch (_) {
+        if (wroteAny || bufferedOffset > 0) {
+          try {
+            await raf.truncate(startOffset);
+            await raf.setPosition(startOffset);
+          } catch (_) {}
+        }
+        if (hashedAny) {
+          entry.hashDirty = true;
+          entry.hasher.dispose();
+        }
+        rethrow;
+      }
+    });
+  }
+
+  Future<String> _computeFileSha256(String path) async {
+    final hasher = StreamingSha256();
+    final raf = await File(path).open(mode: FileMode.read);
+    try {
+      final buf = Uint8List(1024 * 1024);
+      while (true) {
+        final read = await raf.readInto(buf);
+        if (read <= 0) {
+          break;
+        }
+        hasher.add(buf, 0, read);
+      }
+      return hasher.finishHex();
+    } catch (_) {
+      hasher.dispose();
+      rethrow;
+    } finally {
+      await raf.close();
+    }
   }
 
   Future<ChunkedUploadFinalizedResult> finalize({
@@ -386,14 +580,24 @@ class ChunkedUploadStore {
 
       var activePartPath = entry.partPath;
       try {
+        await entry.closeRaf();
+
         if (entry.receivedBytes != entry.expectedSize) {
           throw ChunkedUploadSizeException(
             'Incomplete upload: received ${entry.receivedBytes} of ${entry.expectedSize} bytes',
           );
         }
 
-        entry.hashInput.close();
-        final actualSha256 = entry.digestSink.events.single.toString();
+        final physicalLength = await File(entry.partPath).length();
+        if (physicalLength != entry.expectedSize) {
+          throw ChunkedUploadSizeException(
+            'Staging file size mismatch: expected ${entry.expectedSize}, got $physicalLength',
+          );
+        }
+
+        final actualSha256 = entry.hashDirty
+            ? await _computeFileSha256(entry.partPath)
+            : entry.hasher.finishHex();
 
         final normalizedExpected = expectedSha256?.trim().toLowerCase();
         if (normalizedExpected != null && normalizedExpected.isNotEmpty && normalizedExpected != actualSha256) {
@@ -454,6 +658,7 @@ class ChunkedUploadStore {
         }
 
         // Stream directly into SAF if destination is content:// or Android SD card.
+        // Skip redundant SHA-256 computation because we already verified actualSha256 above.
         if (entry.destinationDirectory.startsWith('content://') ||
             (entry.androidSdkInt != null && getSdCardPath(entry.destinationDirectory) != null)) {
           final stream = File(entry.partPath).openRead().map((c) => c is Uint8List ? c : Uint8List.fromList(c));
@@ -464,6 +669,7 @@ class ChunkedUploadStore {
             isImage: entry.isImage,
             stream: stream,
             expectedSize: entry.receivedBytes,
+            computeSha256: false,
             onProgress: (_) {},
             createdDirectories: createdDirectories,
             androidSdkInt: entry.androidSdkInt,
@@ -495,6 +701,8 @@ class ChunkedUploadStore {
           sha256: actualSha256,
         );
       } catch (_) {
+        entry.hasher.dispose();
+        await entry.closeRaf();
         await _deletePartFile(activePartPath);
         rethrow;
       } finally {
@@ -521,9 +729,8 @@ class ChunkedUploadStore {
         if (lateEntry != null) {
           await lateEntry.enqueue(() async {
             lateEntry.closed = true;
-            try {
-              lateEntry.hashInput.close();
-            } catch (_) {}
+            lateEntry.hasher.dispose();
+            await lateEntry.closeRaf();
             await _deletePartFile(lateEntry.partPath);
           });
         }
@@ -532,9 +739,8 @@ class ChunkedUploadStore {
     }
     await entry.enqueue(() async {
       entry.closed = true;
-      try {
-        entry.hashInput.close();
-      } catch (_) {}
+      entry.hasher.dispose();
+      await entry.closeRaf();
       await _deletePartFile(entry.partPath);
     });
   }

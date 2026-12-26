@@ -22,18 +22,17 @@ final avatarLocalBytesProvider = NotifierProvider<AvatarLocalBytesService, Uint8
 /// 解析后的头像 URL（本地文件优先，否则使用外部 URL）。
 final avatarResolvedUrlProvider = ViewProvider<String?>(
   (ref) {
-    ref.watch(avatarLocalProvider);
-    ref.watch(localIpProvider);
-    ref.watch(serverProvider);
+    final revision = ref.watch(avatarLocalProvider);
+    final firstIp = ref.watch(localIpProvider.select((s) => s.localIps.firstOrNull));
+    final serverMeta = ref.watch(serverProvider.select((s) => s == null ? null : (s.port, s.https)));
     final (externalUrl, https) = ref.watch(settingsProvider.select((s) => (s.avatarUrl, s.https)));
-    final server = ref.read(serverProvider);
     return AvatarService.resolveAvatarUrl(
       externalAvatarUrl: externalUrl,
-      hasLocalAvatar: ref.read(avatarLocalProvider) > 0,
-      localAvatarRevision: ref.read(avatarLocalProvider),
-      localIp: ref.read(localIpProvider).localIps.firstOrNull,
-      port: server?.port,
-      https: server?.https ?? https,
+      hasLocalAvatar: revision > 0,
+      localAvatarRevision: revision,
+      localIp: firstIp,
+      port: serverMeta?.$1,
+      https: serverMeta?.$2 ?? https,
     );
   },
   onChanged: (_, next, ref) {
