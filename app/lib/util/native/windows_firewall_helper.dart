@@ -75,7 +75,7 @@ class WindowsFirewallHelper {
   static String _escapePowerShellSingleQuoted(String value) => value.replaceAll("'", "''");
 
   static String buildQueryPowerShellScript(String executablePath) {
-    final exeBaseName = p.basename(executablePath.trim());
+    final exeBaseName = p.windows.basename(executablePath.trim());
     final names = <String>{kWindowsFirewallRuleName};
     if (exeBaseName.isNotEmpty) {
       names.add(exeBaseName);
