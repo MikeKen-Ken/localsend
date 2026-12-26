@@ -11,6 +11,7 @@ import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/util/ip_helper.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
+import 'package:localsend_app/widget/local_ip_selector.dart';
 import 'package:localsend_app/widget/short_code_entry_card.dart';
 import 'package:pretty_qr_code/pretty_qr_code.dart';
 import 'package:refena_flutter/refena_flutter.dart';
@@ -292,30 +293,13 @@ class _QrShareDialogState extends State<QrShareDialog> with Refena {
             ),
             if (localIps.length > 1) ...[
               const SizedBox(height: 10),
-              DropdownButtonFormField<int>(
-                key: const ValueKey('qr-ip-selector'),
-                initialValue: safeIpIndex,
-                isDense: true,
-                isExpanded: true,
-                decoration: InputDecoration(
-                  labelText: t.dialogs.qr.selectIp,
-                  border: const OutlineInputBorder(),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                ),
-                items: [
-                  for (var i = 0; i < localIps.length; i++)
-                    DropdownMenuItem<int>(
-                      value: i,
-                      child: Text(
-                        isWindowsHotspotIp(localIps[i])
-                            ? '${localIps[i]} (${t.dialogs.qr.hotspotTag})'
-                            : (isGlobalUnicastIpv6(localIps[i]) ? '${localIps[i]} (IPv6)' : localIps[i]),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                ],
-                onChanged: (value) {
-                  if (value != null && value != _selectedIpIndex) {
+              LocalIpSelector(
+                dropdownKey: const ValueKey('qr-ip-selector'),
+                localIps: localIps,
+                selectedIpIndex: safeIpIndex,
+                forceDropdown: true,
+                onSelectIp: (value) {
+                  if (value != _selectedIpIndex) {
                     setState(() => _selectedIpIndex = value);
                   }
                 },

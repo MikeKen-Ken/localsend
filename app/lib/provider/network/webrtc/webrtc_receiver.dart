@@ -193,7 +193,7 @@ extension on FileDto {
       fileName: fileName,
       size: size.toInt(),
       fileType: dart_model.decodeFromMime(fileType),
-      hash: null,
+      hash: sha256,
       preview: preview,
       metadata: metadata?.toFileMetadata(),
     );

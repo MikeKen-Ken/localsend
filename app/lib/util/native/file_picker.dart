@@ -291,6 +291,9 @@ Future<void> _pickText(BuildContext context, Ref ref) async {
 Future<void> _pickClipboard(BuildContext context, Ref ref) async {
   final data = await Clipboard.getData(Clipboard.kTextPlain);
   if (data?.text != null) {
+    if (!context.mounted) {
+      return;
+    }
     final result = await showDialog<String>(
       context: context,
       builder: (_) => MessageInputDialog(initialText: data!.text!),

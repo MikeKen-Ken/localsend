@@ -1,13 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
-
 import 'package:common/constants.dart';
 import 'package:common/model/device.dart';
 import 'package:common/model/device_info_result.dart';
 import 'package:common/model/file_status.dart';
 import 'package:common/model/session_status.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/features/avatar/avatar_provider.dart';

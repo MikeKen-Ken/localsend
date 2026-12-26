@@ -140,16 +140,18 @@ class SettingsTabController extends ReduxNotifier<SettingsTabVm> {
             external(_localIpService).dispatchAsync(FetchLocalIpAction()); // ignore: unawaited_futures
           }
         } catch (e) {
-          // ignore: use_build_context_synchronously
-          context.showSnackBar(e.toString());
+          if (context.mounted) {
+            context.showSnackBar(e.toString());
+          }
         }
       },
       onTapStartServer: (context) async {
         try {
           await _serverService.startServerFromSettings();
         } catch (e) {
-          // ignore: use_build_context_synchronously
-          context.showSnackBar(e.toString());
+          if (context.mounted) {
+            context.showSnackBar(e.toString());
+          }
         }
       },
       onTapStopServer: () async => await _serverService.stopServer(),

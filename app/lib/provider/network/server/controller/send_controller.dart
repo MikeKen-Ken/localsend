@@ -13,20 +13,20 @@ import 'package:common/model/file_type.dart';
 import 'package:common/util/stream.dart';
 import 'package:flutter/services.dart';
 import 'package:localsend_app/features/avatar/avatar_server_helper.dart';
+import 'package:localsend_app/features/avatar/avatar_service.dart';
 import 'package:localsend_app/gen/assets.gen.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/cross_file.dart';
 import 'package:localsend_app/model/state/send/web/web_send_file.dart';
 import 'package:localsend_app/model/state/send/web/web_send_session.dart';
 import 'package:localsend_app/model/state/send/web/web_send_state.dart';
-import 'package:localsend_app/util/file_path_helper.dart';
-import 'package:localsend_app/features/avatar/avatar_service.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/network/server/controller/common.dart';
 import 'package:localsend_app/provider/network/server/controller/short_code_controller.dart';
 import 'package:localsend_app/provider/network/server/server_utils.dart';
 import 'package:localsend_app/provider/receive_history_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
+import 'package:localsend_app/util/file_path_helper.dart';
 import 'package:localsend_app/util/http_range_helper.dart';
 import 'package:localsend_app/util/short_code_guard.dart';
 import 'package:localsend_app/util/simple_server.dart';
@@ -76,6 +76,7 @@ class SendController {
 
   SimpleServer? _httpShareServer;
   int? httpSharePort;
+  Timer? _quickShareExpiryTimer;
 
   String _routeAlias = '';
   String _routeFingerprint = '';
@@ -156,7 +157,26 @@ class SendController {
     );
   }
 
+  void _scheduleQuickShareExpiryCleanup(String shareToken, Duration delay) {
+    _quickShareExpiryTimer?.cancel();
+    _quickShareExpiryTimer = Timer(delay, () {
+      _quickShareExpiryTimer = null;
+      final current = _webSendState;
+      if (current == null || current.shareToken != shareToken) {
+        return;
+      }
+      final hasActiveSessions = current.sessions.values.any((session) => session.responseHandler == null);
+      if (hasActiveSessions) {
+        _scheduleQuickShareExpiryCleanup(shareToken, const Duration(seconds: 5));
+        return;
+      }
+      unawaited(clearWebSend());
+    });
+  }
+
   Future<void> clearWebSend() async {
+    _quickShareExpiryTimer?.cancel();
+    _quickShareExpiryTimer = null;
     final current = _webSendState;
     server.setState(
       (oldState) => oldState?.copyWith(webSendState: null),
@@ -704,6 +724,8 @@ class SendController {
     bool quickShare = false,
     Duration? expiry,
   }) async {
+    _quickShareExpiryTimer?.cancel();
+    _quickShareExpiryTimer = null;
     final shareToken = quickShare ? _uuid.v4() : null;
     final shortCode = quickShare ? generateShortCode() : null;
     final expiresAt = quickShare ? DateTime.now().add(expiry ?? quickShareExpiry) : null;
@@ -760,6 +782,10 @@ class SendController {
 
     if (quickShare) {
       await _startHttpShareServer();
+      if (expiresAt != null && shareToken != null) {
+        final delay = expiresAt.difference(DateTime.now());
+        _scheduleQuickShareExpiryCleanup(shareToken, delay.isNegative ? Duration.zero : delay);
+      }
     }
   }
 

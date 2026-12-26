@@ -228,7 +228,7 @@ jobs:
       - name: Zip Windows build for release
         run: |
           cd windows-release
-          zip -r ../LocalSend-${{ needs.version.outputs.version }}-windows-x86-64.zip .
+          zip -r ../PulseDrop-${{ needs.version.outputs.version }}-windows-x86-64.zip .
 
       # Published (not draft) so in-app update can see it via Atom / public API
       - name: Upload to GitHub Release
@@ -237,8 +237,8 @@ jobs:
           tag: v${{ needs.version.outputs.version }}
           draft: "false"
           assets: |
-            apk-result/app-release.apk#LocalSend-${{ needs.version.outputs.version }}-android-arm64v8.apk
-            LocalSend-${{ needs.version.outputs.version }}-windows-x86-64.zip#LocalSend-${{ needs.version.outputs.version }}-windows-x86-64.zip
+            apk-result/app-release.apk#PulseDrop-${{ needs.version.outputs.version }}-android-arm64v8.apk
+            PulseDrop-${{ needs.version.outputs.version }}-windows-x86-64.zip#PulseDrop-${{ needs.version.outputs.version }}-windows-x86-64.zip
 
   # Keep pubspec in sync so the repo version does not lag GitHub Releases
   sync_pubspec_version:

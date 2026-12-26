@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:bitsdojo_window/bitsdojo_window.dart';
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:localsend_app/config/init.dart';
 import 'package:localsend_app/config/theme.dart';
@@ -89,16 +90,24 @@ class _HomePageState extends State<HomePage> with Refena {
         });
       },
       onDragDone: (event) async {
-        if (event.files.length == 1 && Directory(event.files.first.path).existsSync()) {
-          // user dropped a directory
-          await ref.redux(selectedSendingFilesProvider).dispatchAsync(AddDirectoryAction(event.files.first.path));
-        } else {
-          // user dropped one or more files
+        final directories = <String>[];
+        final regularFiles = <DropItem>[];
+        for (final file in event.files) {
+          if (!kIsWeb && Directory(file.path).existsSync()) {
+            directories.add(file.path);
+          } else {
+            regularFiles.add(file);
+          }
+        }
+        for (final dirPath in directories) {
+          await ref.redux(selectedSendingFilesProvider).dispatchAsync(AddDirectoryAction(dirPath));
+        }
+        if (regularFiles.isNotEmpty) {
           await ref
               .redux(selectedSendingFilesProvider)
               .dispatchAsync(
                 AddFilesAction(
-                  files: event.files,
+                  files: regularFiles,
                   converter: CrossFileConverters.convertXFile,
                 ),
               );

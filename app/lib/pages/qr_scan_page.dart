@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:localsend_app/gen/strings.g.dart';
@@ -67,7 +69,7 @@ class _QrScanPageState extends State<QrScanPage> {
 
   @override
   void dispose() {
-    _controller.dispose();
+    unawaited(_controller.dispose());
     super.dispose();
   }
 
@@ -88,7 +90,10 @@ class _QrScanPageState extends State<QrScanPage> {
     }
 
     _handled = true;
-    _controller.stop();
+    await _controller.stop();
+    if (!mounted) {
+      return;
+    }
     await context.push(() => WebShareDownloadPage(url: url));
     if (mounted) {
       _handled = false;

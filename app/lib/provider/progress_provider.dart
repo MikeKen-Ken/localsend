@@ -61,12 +61,12 @@ class ProgressNotifier extends ChangeNotifier {
     }
 
     final prevProgress = progressMap[fileId];
-    if (prevProgress == clamped && (fileSize == null || (_fileBytesMap[sessionId]?.containsKey(fileId) ?? false))) {
+    if (prevProgress == clamped && (fileSize == null || fileSize < 0 || (_fileBytesMap[sessionId]?.containsKey(fileId) ?? false))) {
       return;
     }
     progressMap[fileId] = clamped;
 
-    if (fileSize != null) {
+    if (fileSize != null && fileSize >= 0) {
       final fileBytes = _fileBytesMap.putIfAbsent(sessionId, () => {});
       final prevBytes = fileBytes[fileId] ?? 0;
       final nextBytes = (clamped * fileSize).round();

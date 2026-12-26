@@ -422,13 +422,13 @@ jobs:
 
       - name: Zip compiled files
         working-directory: app
-        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath LocalSend.zip
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath PulseDrop.zip
 
       - name: Upload zip
         uses: actions/upload-artifact@v6
         with:
           name: windows-zip-x86-64-result
-          path: app/LocalSend.zip
+          path: app/PulseDrop.zip
 
   upload_android:
     needs: [build, build_apk]
@@ -447,7 +447,7 @@ jobs:
         with:
           tag: v${{ needs.build.outputs.version }}
           assets: |
-            apk-result/app-release.apk#LocalSend-${{ needs.build.outputs.version }}-android-arm64v8.apk
+            apk-result/app-release.apk#PulseDrop-${{ needs.build.outputs.version }}-android-arm64v8.apk
 
   upload_linux_tar_x64:
     needs: [build, build_tar_x86_64]
@@ -471,7 +471,7 @@ jobs:
         uses: ./.github/actions/publish-release-asset
         with:
           tag: v${{ needs.build.outputs.version }}
-          assets: upload/linux-x86-64.tar.gz#LocalSend-${{ needs.build.outputs.version }}-linux-x86-64.tar.gz
+          assets: upload/linux-x86-64.tar.gz#PulseDrop-${{ needs.build.outputs.version }}-linux-x86-64.tar.gz
 
   upload_linux_tar_arm64:
     needs: [build, build_tar_arm_64]
@@ -495,7 +495,7 @@ jobs:
         uses: ./.github/actions/publish-release-asset
         with:
           tag: v${{ needs.build.outputs.version }}
-          assets: upload/linux-arm-64.tar.gz#LocalSend-${{ needs.build.outputs.version }}-linux-arm-64.tar.gz
+          assets: upload/linux-arm-64.tar.gz#PulseDrop-${{ needs.build.outputs.version }}-linux-arm-64.tar.gz
 
   upload_linux_deb_x64:
     needs: [build, build_deb_x86_64]
@@ -519,7 +519,7 @@ jobs:
         uses: ./.github/actions/publish-release-asset
         with:
           tag: v${{ needs.build.outputs.version }}
-          assets: upload/linux-x86-64.deb#LocalSend-${{ needs.build.outputs.version }}-linux-x86-64.deb
+          assets: upload/linux-x86-64.deb#PulseDrop-${{ needs.build.outputs.version }}-linux-x86-64.deb
 
   upload_linux_deb_arm64:
     needs: [build, build_deb_arm_64]
@@ -543,7 +543,7 @@ jobs:
         uses: ./.github/actions/publish-release-asset
         with:
           tag: v${{ needs.build.outputs.version }}
-          assets: upload/linux-arm-64.deb#LocalSend-${{ needs.build.outputs.version }}-linux-arm-64.deb
+          assets: upload/linux-arm-64.deb#PulseDrop-${{ needs.build.outputs.version }}-linux-arm-64.deb
 
   upload_linux_appimage:
     needs: [build, build_appimage_x86_64]
@@ -571,7 +571,7 @@ jobs:
         uses: ./.github/actions/publish-release-asset
         with:
           tag: v${{ needs.build.outputs.version }}
-          assets: upload/linux-x86-64.AppImage#LocalSend-${{ needs.build.outputs.version }}-linux-x86-64.AppImage
+          assets: upload/linux-x86-64.AppImage#PulseDrop-${{ needs.build.outputs.version }}-linux-x86-64.AppImage
 
   upload_windows:
     needs: [build, build_windows_zip_x86_64]
@@ -589,4 +589,4 @@ jobs:
         uses: ./.github/actions/publish-release-asset
         with:
           tag: v${{ needs.build.outputs.version }}
-          assets: windows-zip-x86-64-result/LocalSend.zip#LocalSend-${{ needs.build.outputs.version }}-windows-x86-64.zip
+          assets: windows-zip-x86-64-result/PulseDrop.zip#PulseDrop-${{ needs.build.outputs.version }}-windows-x86-64.zip

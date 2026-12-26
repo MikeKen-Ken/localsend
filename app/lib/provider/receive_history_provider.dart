@@ -19,11 +19,18 @@ class ReceiveHistoryService extends ReduxNotifier<List<ReceiveHistoryEntry>> {
   final PersistenceService _persistence;
   Timer? _debounceTimer;
   bool _dirty = false;
+  Future<void> _persistTail = Future<void>.value();
 
   ReceiveHistoryService(this._persistence);
 
   @override
   List<ReceiveHistoryEntry> init() => _persistence.getReceiveHistory();
+
+  Future<void> _enqueuePersist(List<ReceiveHistoryEntry> snapshot) {
+    final next = _persistTail.then((_) => _persistence.setReceiveHistory(snapshot));
+    _persistTail = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return next;
+  }
 
   void _scheduleCoalescedPersist() {
     _dirty = true;
@@ -34,17 +41,16 @@ class ReceiveHistoryService extends ReduxNotifier<List<ReceiveHistoryEntry>> {
       _debounceTimer = null;
       if (_dirty) {
         _dirty = false;
-        // ignore: discarded_futures
-        _persistence.setReceiveHistory(state);
+        unawaited(_enqueuePersist(state).then<void>((_) {}, onError: (Object _, StackTrace _) {}));
       }
     });
   }
 
-  Future<void> _flushPendingPersist(List<ReceiveHistoryEntry> snapshot) async {
+  Future<void> _flushPendingPersist(List<ReceiveHistoryEntry> snapshot) {
     _debounceTimer?.cancel();
     _debounceTimer = null;
     _dirty = false;
-    await _persistence.setReceiveHistory(snapshot);
+    return _enqueuePersist(snapshot);
   }
 
   @override
@@ -54,8 +60,7 @@ class ReceiveHistoryService extends ReduxNotifier<List<ReceiveHistoryEntry>> {
     if (_dirty) {
       _dirty = false;
       // Flush pending history entries on service teardown so abrupt exit doesn't drop records
-      // ignore: discarded_futures
-      _persistence.setReceiveHistory(state);
+      unawaited(_enqueuePersist(state).then<void>((_) {}, onError: (Object _, StackTrace _) {}));
     }
     super.dispose();
   }

@@ -138,7 +138,7 @@ bool isPreferredHomeWifiIp(String ip) {
   }
 
   final octets = parts.map(int.tryParse).toList();
-  if (octets.any((o) => o == null || o! < 0 || o > 255)) {
+  if (octets.any((o) => o == null || o < 0 || o > 255)) {
     return false;
   }
 
@@ -170,7 +170,7 @@ int lanIpPreferenceScore(String ip) {
   }
 
   final octets = parts.map(int.tryParse).toList();
-  if (octets.any((o) => o == null || o! < 0 || o > 255)) {
+  if (octets.any((o) => o == null || o < 0 || o > 255)) {
     return 1;
   }
 

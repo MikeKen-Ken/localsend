@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -122,10 +123,12 @@ class AvatarSettingsEntry extends StatelessWidget {
       if (!context.mounted) {
         return;
       }
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => const LoadingDialog(),
+      unawaited(
+        showDialog(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => const LoadingDialog(),
+        ),
       );
       bytes = await AvatarService.fetchUrlImageBytes(url);
       if (context.mounted) {

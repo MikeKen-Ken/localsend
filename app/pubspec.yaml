@@ -10,6 +10,7 @@ environment:
   sdk: ^3.9.0
 
 dependencies:
+  archive: 4.0.7
   basic_utils: 5.7.0
   bitsdojo_window: ^0.1.6
   collection: ^1.17.2 # allow newer versions, so it can compile with newer Flutter versions
@@ -57,7 +58,6 @@ dependencies:
   path: 1.9.1
   path_provider: 2.1.5
   path_provider_foundation: 2.4.0
-  archive: 4.0.7
   permission_handler: 11.3.1
   pretty_qr_code: 3.3.0
   refena_flutter: 3.1.0

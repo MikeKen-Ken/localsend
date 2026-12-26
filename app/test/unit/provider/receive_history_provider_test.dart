@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:common/model/file_type.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -171,6 +173,79 @@ void main() {
 
     expect(service.state.length, 0);
     verify(persistenceService.setReceiveHistory([]));
+  });
+
+  test('Should serialize coalesced and immediate history writes in FIFO order', () async {
+    final firstWriteStarted = Completer<void>();
+    final releaseFirstWrite = Completer<void>();
+    final secondWriteStarted = Completer<void>();
+    final writeOrder = <List<String>>[];
+    var callCount = 0;
+
+    when(persistenceService.setReceiveHistory(any)).thenAnswer((invocation) async {
+      final entries = invocation.positionalArguments.first as List<ReceiveHistoryEntry>;
+      final ids = entries.map((e) => e.id).toList();
+      callCount++;
+      if (callCount == 1) {
+        firstWriteStarted.complete();
+        await releaseFirstWrite.future;
+      } else if (callCount == 2) {
+        secondWriteStarted.complete();
+      }
+      writeOrder.add(ids);
+    });
+
+    final service = ReduxNotifier.test(
+      redux: ReceiveHistoryService(persistenceService),
+    );
+
+    final entry1 = _createEntry('1');
+    final entry2 = _createEntry('2');
+
+    await service.dispatchAsync(
+      AddHistoryEntryAction(
+        entryId: entry1.id,
+        fileName: entry1.fileName,
+        fileType: entry1.fileType,
+        path: entry1.path,
+        savedToGallery: entry1.savedToGallery,
+        isMessage: entry1.isMessage,
+        fileSize: entry1.fileSize,
+        senderAlias: entry1.senderAlias,
+        timestamp: entry1.timestamp,
+        persistImmediately: false,
+      ),
+    );
+
+    // Wait for debounce timer to start write #1 and hold it open.
+    await firstWriteStarted.future;
+
+    // Trigger immediate flush write #2 while write #1 is still in flight.
+    final flushFuture = service.dispatchAsync(
+      AddHistoryEntryAction(
+        entryId: entry2.id,
+        fileName: entry2.fileName,
+        fileType: entry2.fileType,
+        path: entry2.path,
+        savedToGallery: entry2.savedToGallery,
+        isMessage: entry2.isMessage,
+        fileSize: entry2.fileSize,
+        senderAlias: entry2.senderAlias,
+        timestamp: entry2.timestamp,
+        persistImmediately: true,
+      ),
+    );
+
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(secondWriteStarted.isCompleted, isFalse, reason: 'Immediate write must wait behind in-flight coalesced write');
+
+    releaseFirstWrite.complete();
+    await flushFuture;
+    expect(secondWriteStarted.isCompleted, isTrue);
+    expect(writeOrder, [
+      ['1'],
+      ['2', '1'],
+    ]);
   });
 }
 

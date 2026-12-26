@@ -21,6 +21,7 @@ class LocalIpSelector extends StatelessWidget {
   final int selectedIpIndex;
   final ValueChanged<int> onSelectIp;
   final Key? dropdownKey;
+  final bool forceDropdown;
 
   const LocalIpSelector({
     super.key,
@@ -28,6 +29,7 @@ class LocalIpSelector extends StatelessWidget {
     required this.selectedIpIndex,
     required this.onSelectIp,
     this.dropdownKey,
+    this.forceDropdown = false,
   });
 
   @override
@@ -37,7 +39,7 @@ class LocalIpSelector extends StatelessWidget {
     }
 
     final safeIdx = selectedIpIndex.clamp(0, localIps.length - 1);
-    final useChips = localIps.length <= 3 && !localIps.any(isIpv6Address);
+    final useChips = !forceDropdown && localIps.length <= 3 && !localIps.any(isIpv6Address);
 
     if (useChips) {
       return Wrap(

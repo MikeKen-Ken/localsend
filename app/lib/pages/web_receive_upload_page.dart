@@ -54,6 +54,7 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
   final Set<String> _uploadedIds = {};
   bool _canceled = false;
   String? _activeSessionId;
+  VoidCallback? _abortPrepare;
 
   @override
   void initState() {
@@ -67,6 +68,9 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
 
   @override
   void dispose() {
+    _canceled = true;
+    _abortPrepare?.call();
+    _abortPrepare = null;
     _senderNameController.dispose();
     _messageController.dispose();
     super.dispose();
@@ -177,9 +181,17 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
           : _senderNameController.text.trim(),
       files: fileEntries,
       pin: pin,
+      onAbortReady: (abort) => _abortPrepare = abort,
     );
+    _abortPrepare = null;
 
     if (!mounted) {
+      return;
+    }
+
+    if (_canceled || prep.reason == 'canceled') {
+      setState(() => _pageState = _UploadPageState.ready);
+      context.showSnackBar(t.webReceivePage.webUpload.canceled);
       return;
     }
 
@@ -272,7 +284,10 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
       return;
     }
 
-    setState(() => _pageState = _UploadPageState.uploading);
+    setState(() {
+      _pageState = _UploadPageState.uploading;
+      _canceled = false;
+    });
 
     final prep = await _client.prepareUpload(
       scheme: widget.scheme,
@@ -284,9 +299,17 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
           : _senderNameController.text.trim(),
       messageText: text,
       pin: pin,
+      onAbortReady: (abort) => _abortPrepare = abort,
     );
+    _abortPrepare = null;
 
     if (!mounted) {
+      return;
+    }
+
+    if (_canceled || prep.reason == 'canceled') {
+      setState(() => _pageState = _UploadPageState.ready);
+      context.showSnackBar(t.webReceivePage.webUpload.canceled);
       return;
     }
 
@@ -311,6 +334,8 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
 
   Future<void> _cancelUpload() async {
     _canceled = true;
+    _abortPrepare?.call();
+    _abortPrepare = null;
     final sessionId = _activeSessionId;
     if (sessionId != null) {
       await _client.cancelSession(

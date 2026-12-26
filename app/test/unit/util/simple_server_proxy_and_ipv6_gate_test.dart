@@ -170,6 +170,21 @@ void main() {
       expect(dupJson['ip'], '127.0.0.1');
       expect(dupJson['secure'], isFalse);
       expect(dupJson['public'], isFalse);
+
+      // IPv6 zone ID in trusted proxy header -> stripped cleanly
+      final zoneRes = await _sendWithHeaders(
+        method: 'GET',
+        uri: Uri.http('127.0.0.1:${httpServer.port}', '/whoami'),
+        headers: {
+          kProxySecretHeader: 'gw-secret-123',
+          kProxyClientIpHeader: 'fe80::1%eth0',
+          kProxyClientProtoHeader: 'http',
+        },
+      );
+      expect(zoneRes.statusCode, 200);
+      final zoneJson = jsonDecode(zoneRes.body) as Map<String, dynamic>;
+      expect(zoneJson['ip'], 'fe80::1');
+      expect(zoneJson['public'], isFalse);
     });
 
     test('blocks unprotected classic Web Send from public IPv6 while allowing token-protected Quick Share', () async {
