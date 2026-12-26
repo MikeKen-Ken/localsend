@@ -19,6 +19,7 @@ import 'package:common/model/session_status.dart';
 import 'package:common/model/stored_security_context.dart';
 import 'package:dart_mappable/dart_mappable.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/features/avatar/avatar_provider.dart';
 import 'package:localsend_app/model/persistence/color_mode.dart';
 import 'package:localsend_app/model/persistence/favorite_device.dart';
@@ -43,7 +44,6 @@ import 'package:localsend_app/util/simple_server.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import 'package:refena_flutter/refena_flutter.dart';
-import 'package:test/test.dart';
 
 Future<void> _noopInit() async {}
 

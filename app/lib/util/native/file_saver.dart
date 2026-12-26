@@ -604,18 +604,22 @@ Future<(String, String?, String)> _digestFilePathAndPrepareDirectory({
     destinationPath = counter == 1 ? p.join(dir, actualFileName) : p.join(dir, actualFileName.withCount(counter));
     counter++;
     final key = _normalizeReservationKey(destinationPath);
-    if (_reservedDestinationPaths.contains(key)) {
+    if (!_reservedDestinationPaths.add(key)) {
       continue;
     }
-    if (await File(destinationPath).exists()) {
+    final bool exists;
+    try {
+      exists = await File(destinationPath).exists();
+    } catch (_) {
+      _reservedDestinationPaths.remove(key);
+      rethrow;
+    }
+    if (exists) {
+      _reservedDestinationPaths.remove(key);
       continue;
     }
-    // Synchronous re-check right after the await boundary eliminates TOCTOU collisions
-    if (_reservedDestinationPaths.contains(key)) {
-      continue;
-    }
-    if (reservePath) {
-      _reservedDestinationPaths.add(key);
+    if (!reservePath) {
+      _reservedDestinationPaths.remove(key);
     }
     break;
   }

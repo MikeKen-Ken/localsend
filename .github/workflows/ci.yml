@@ -1,0 +1,133 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: "3.38.10"
+  RUST_VERSION: "1.93.1"
+
+jobs:
+  dart-common-cli:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Common pub get, analyze, and test
+        working-directory: common
+        run: |
+          dart pub get
+          dart analyze
+          dart test -r expanded
+
+      - name: CLI pub get and analyze
+        working-directory: cli
+        run: |
+          dart pub get
+          dart analyze
+
+  flutter-app:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Dependencies
+        working-directory: app
+        run: flutter pub get
+
+      # Fail on analyzer errors; tighten to --fatal-warnings once existing warnings are cleared.
+      - name: Analyze app
+        working-directory: app
+        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+
+      - name: Run unit and widget tests
+        working-directory: app
+        run: flutter test --no-pub test/unit test/widget
+
+      - name: Run transfer and streaming benchmarks
+        working-directory: app
+        run: |
+          flutter test --no-pub -r expanded test/benchmark/transfer_benchmark_test.dart
+          flutter test --no-pub -r expanded test/benchmark/wave2_streaming_perf_test.dart
+
+  rust-crates:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: clippy
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            core -> target
+            server -> target
+            app/rust -> target
+
+      - name: Test and clippy core crate
+        working-directory: core
+        run: |
+          cargo test
+          cargo test --features full
+          cargo clippy --all-targets --features full
+
+      - name: Test and clippy server crate
+        working-directory: server
+        run: |
+          cargo test
+          cargo clippy --all-targets
+
+      - name: Check app/rust crate
+        working-directory: app/rust
+        run: cargo check
+
+  foss-strip-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Remove proprietary dependencies
+        run: sh scripts/remove_proprietary_dependencies.sh
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Verify app pub get and analyze after FOSS strip
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings

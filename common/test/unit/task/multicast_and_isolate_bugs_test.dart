@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -7,6 +8,8 @@ import 'package:common/model/dto/multicast_dto.dart';
 import 'package:common/model/stored_security_context.dart';
 import 'package:common/src/isolate/child/http_provider.dart';
 import 'package:common/src/isolate/child/sync_provider.dart';
+import 'package:common/src/isolate/dto/isolate_task_result.dart';
+import 'package:common/src/isolate/parent/actions.dart';
 import 'package:common/src/task/discovery/multicast_discovery.dart';
 import 'package:refena/refena.dart';
 import 'package:test/test.dart';
@@ -140,6 +143,36 @@ void main() {
 
       token.addListener(() => late++);
       expect(late, 1);
+    });
+  });
+
+  group('Isolate stream subscription cleanup', () {
+    test('cancels upstream broadcast subscription on task error and consumer cancel', () async {
+      final broadcast = StreamController<IsolateTaskStreamResult<double>>.broadcast();
+      addTearDown(broadcast.close);
+
+      final stream1 = convertIsolateResponseToStreamForTest<double>(
+        taskId: 101,
+        receiveFromIsolate: broadcast.stream,
+      );
+      final errors = <Object>[];
+      final doneCompleter = Completer<void>();
+      stream1.listen((_) {}, onError: errors.add, onDone: doneCompleter.complete);
+      expect(broadcast.hasListener, isTrue);
+
+      broadcast.add(IsolateTaskStreamResult<double>.error(id: 101, error: 'boom'));
+      await doneCompleter.future;
+      expect(errors, hasLength(1));
+      expect(broadcast.hasListener, isFalse);
+
+      final stream2 = convertIsolateResponseToStreamForTest<double>(
+        taskId: 102,
+        receiveFromIsolate: broadcast.stream,
+      );
+      final sub2 = stream2.listen((_) {});
+      expect(broadcast.hasListener, isTrue);
+      await sub2.cancel();
+      expect(broadcast.hasListener, isFalse);
     });
   });
 }

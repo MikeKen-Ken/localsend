@@ -113,3 +113,17 @@ pub extern "C" fn pulsedrop_gateway_stop(handle_id: i64) -> i32 {
         None => -2,
     }
 }
+
+/// Returns `1` if the gateway handle bound an IPv6 listener, `0` if IPv4-only,
+/// or a negative code if the handle is invalid / not found.
+#[unsafe(no_mangle)]
+pub extern "C" fn pulsedrop_gateway_ipv6_enabled(handle_id: i64) -> i32 {
+    if handle_id <= 0 {
+        return -1;
+    }
+    GATEWAY_HANDLES
+        .lock()
+        .ok()
+        .and_then(|guard| guard.get(&handle_id).map(|h| if h.ipv6_enabled() { 1 } else { 0 }))
+        .unwrap_or(-2)
+}

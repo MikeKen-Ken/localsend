@@ -10,6 +10,7 @@ import 'package:common/model/dto/file_dto.dart';
 import 'package:common/model/file_type.dart';
 import 'package:dart_mappable/dart_mappable.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/features/avatar/avatar_provider.dart';
 import 'package:localsend_app/model/cross_file.dart';
 import 'package:localsend_app/model/persistence/color_mode.dart';
@@ -26,7 +27,6 @@ import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/util/simple_server.dart';
 import 'package:mockito/mockito.dart';
 import 'package:refena_flutter/refena_flutter.dart';
-import 'package:test/test.dart';
 
 import '../../mocks.mocks.dart';
 

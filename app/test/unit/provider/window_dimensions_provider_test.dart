@@ -1,10 +1,9 @@
 import 'dart:ui';
 
+import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/provider/persistence_provider.dart';
 import 'package:localsend_app/provider/window_dimensions_provider.dart';
-import 'package:mockito/mockito.dart';
 import 'package:screen_retriever/screen_retriever.dart';
-import 'package:test/test.dart';
 import 'package:window_manager/window_manager.dart';
 
 class _FakePersistenceService extends Fake implements PersistenceService {
@@ -397,6 +396,14 @@ void main() {
       await controller.storeSize(windowSize: const Size(160, 28));
       expect(persistence.width, 1220);
       expect(persistence.height, 790);
+    });
+
+    test('exposes startup restore guard and pending maximize flags defaulting to false', () {
+      expect(WindowDimensionsController.isRestoringStartupState, isFalse);
+      expect(WindowDimensionsController.pendingMaximizeOnShow, isFalse);
+      WindowDimensionsController.pendingMaximizeOnShow = true;
+      expect(WindowDimensionsController.pendingMaximizeOnShow, isTrue);
+      WindowDimensionsController.pendingMaximizeOnShow = false;
     });
   });
 }

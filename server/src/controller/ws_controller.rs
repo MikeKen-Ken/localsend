@@ -1,7 +1,7 @@
 use crate::config::error::AppError;
 use crate::config::state::{AppState, ClientState, IpRequestCountMap, TxMap};
 use crate::util;
-use crate::util::ip::get_ip_group;
+use crate::util::ip::{get_ip_group, parse_trusted_proxies, resolve_client_ip, IpCidr};
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{ConnectInfo, Query, State, WebSocketUpgrade};
@@ -15,8 +15,7 @@ use localsend::webrtc::signaling::{
 };
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
-use std::str::FromStr;
+use std::net::SocketAddr;
 use std::sync::LazyLock;
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -33,6 +32,10 @@ static MAX_REQUESTS: LazyLock<u32> = LazyLock::new(|| {
         .unwrap_or_else(|_| "1000".to_string())
         .parse::<u32>()
         .unwrap()
+});
+
+static TRUSTED_PROXIES: LazyLock<Vec<IpCidr>> = LazyLock::new(|| {
+    parse_trusted_proxies(&std::env::var("TRUSTED_PROXIES").unwrap_or_default())
 });
 
 #[derive(Deserialize)]
@@ -61,17 +64,11 @@ pub async fn ws_handler(
         ClientInfo::from(register_dto.clone(), Uuid::new_v4())
     };
 
-    let ip = {
-        // Prefer the forwarded IP if available.
-        let raw_forwarded = headers
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').last()) // Get the last component
-            .map(|v| v.trim().to_string())
-            .and_then(|v| IpAddr::from_str(&v).ok());
-
-        raw_forwarded.unwrap_or(addr.ip())
-    };
+    let ip = resolve_client_ip(
+        addr.ip(),
+        headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()),
+        &TRUSTED_PROXIES,
+    );
 
     Ok(ws.on_upgrade(move |socket| {
         handle_socket(

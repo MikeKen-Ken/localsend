@@ -152,8 +152,17 @@ pub fn verify_token_timestamp(public_key: &dyn VerifyingTokenKey, token: &str) -
             )
         };
 
+        const MAX_TOKEN_AGE_SECONDS: u64 = 60 * 60;
+        const MAX_CLOCK_SKEW_SECONDS: u64 = 5 * 60;
+
         let now_seconds = util::time::unix_timestamp_u64()?;
-        if now_seconds - salt > 60 * 60 {
+        if salt > now_seconds {
+            if salt - now_seconds > MAX_CLOCK_SKEW_SECONDS {
+                return Err(anyhow::anyhow!(
+                    "Fingerprint timestamp is too far in the future"
+                ));
+            }
+        } else if now_seconds - salt > MAX_TOKEN_AGE_SECONDS {
             // Fingerprint is older than 1h, reject
             return Err(anyhow::anyhow!("Fingerprint timestamp expired"));
         }
@@ -180,7 +189,8 @@ pub fn verify_token_with_result(
     verify_salt: impl Fn(&[u8]) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let parts: Vec<&str> = token.split('.').collect();
-    let [hash_method, hash_base64, salt_base64, sign_method, signature_base64] = parts[0..5] else {
+    let &[hash_method, hash_base64, salt_base64, sign_method, signature_base64] = parts.as_slice()
+    else {
         return Err(anyhow::anyhow!("Invalid structure"));
     };
 
@@ -250,5 +260,33 @@ mod tests {
         let fingerprint = generate_token_timestamp(&key).unwrap();
         let verified = verify_token_timestamp(&*key.to_verifying_key(), &fingerprint);
         assert!(verified);
+    }
+
+    #[test]
+    fn test_malformed_token_structure_no_panic() {
+        let key = generate_key();
+        let verifying_key = key.to_verifying_key();
+
+        assert!(verify_token_with_result(&*verifying_key, "", |_| Ok(())).is_err());
+        assert!(verify_token_with_result(&*verifying_key, "a.b.c", |_| Ok(())).is_err());
+        assert!(
+            verify_token_with_result(&*verifying_key, "a.b.c.d.e.f", |_| Ok(())).is_err()
+        );
+    }
+
+    #[test]
+    fn test_token_timestamp_boundaries_no_panic() {
+        let key = generate_key();
+        let verifying_key = key.to_verifying_key();
+        let now = util::time::unix_timestamp_u64().unwrap();
+
+        let slightly_future = generate_token_nonce(&key, &(now + 60).to_le_bytes()).unwrap();
+        assert!(verify_token_timestamp(&*verifying_key, &slightly_future));
+
+        let too_far_future = generate_token_nonce(&key, &(now + 600).to_le_bytes()).unwrap();
+        assert!(!verify_token_timestamp(&*verifying_key, &too_far_future));
+
+        let expired = generate_token_nonce(&key, &(now - 3700).to_le_bytes()).unwrap();
+        assert!(!verify_token_timestamp(&*verifying_key, &expired));
     }
 }

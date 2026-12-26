@@ -3,8 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/util/streaming_zip_writer.dart';
-import 'package:test/test.dart';
 
 Future<Uint8List> _collectBytes(Stream<Uint8List> stream) async {
   final builder = BytesBuilder(copy: false);

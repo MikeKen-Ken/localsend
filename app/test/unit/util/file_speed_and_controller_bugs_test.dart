@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -11,6 +10,7 @@ import 'package:common/model/file_status.dart';
 import 'package:common/model/file_type.dart';
 import 'package:common/model/session_status.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/features/avatar/avatar_provider.dart';
 import 'package:localsend_app/model/cross_file.dart';
 import 'package:localsend_app/model/persistence/color_mode.dart';
@@ -37,7 +37,6 @@ import 'package:localsend_app/util/simple_server.dart';
 import 'package:localsend_app/util/web_share_client.dart';
 import 'package:localsend_app/util/web_share_url.dart';
 import 'package:refena_flutter/refena_flutter.dart';
-import 'package:test/test.dart';
 
 class _StubSettingsService extends PureNotifier<SettingsState> implements SettingsService {
   final SettingsState _state;
@@ -371,6 +370,173 @@ void main() {
         );
       } finally {
         await container.redux(receiveHistoryProvider).dispatchAsync(FlushReceiveHistoryAction());
+        await simple.close();
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      }
+    });
+
+    test('rejects concurrent duplicate upload for same tiny fileId in large batch (>16 files) with 409', () async {
+      final tempDir = await Directory.systemTemp.createTemp('recv_ctrl_dedup_');
+      final rawServer = await HttpServer.bind('127.0.0.1', 0);
+      final router = SimpleServerRouteBuilder();
+      final memPersistence = _MemPersistenceService();
+
+      final settings = SettingsState(
+        showToken: 'tok',
+        alias: 'Receiver',
+        theme: ThemeMode.system,
+        colorMode: ColorMode.system,
+        locale: null,
+        port: rawServer.port,
+        networkWhitelist: null,
+        networkBlacklist: null,
+        networkExcludeVpnInterfaces: true,
+        multicastGroup: defaultMulticastGroup,
+        destination: tempDir.path,
+        saveToGallery: false,
+        saveToHistory: false,
+        quickSave: false,
+        quickSaveFromFavorites: false,
+        receivePin: null,
+        minimizeToTray: false,
+        https: false,
+        sendMode: SendMode.single,
+        saveWindowPlacement: false,
+        enableAnimations: false,
+        deviceType: DeviceType.desktop,
+        deviceModel: 'PC',
+        avatarUrl: null,
+        shareViaLinkAutoAccept: false,
+        discoveryTimeout: 500,
+        advancedSettings: false,
+      );
+
+      final container = RefenaContainer(
+        overrides: [
+          persistenceProvider.overrideWithValue(memPersistence),
+          settingsProvider.overrideWithNotifier((_) => _StubSettingsService(settings)),
+          deviceInfoProvider.overrideWithBuilder(
+            (_) => DeviceInfoResult(deviceType: DeviceType.desktop, deviceModel: 'PC', androidSdkInt: null),
+          ),
+          localIpProvider.overrideWithNotifier((_) => _StubLocalIpService()),
+          avatarLocalProvider.overrideWithNotifier((_) => _StubAvatarService()),
+          favoritesProvider.overrideWithNotifier((_) => _StubFavoritesService()),
+          receiveHistoryProvider.overrideWithNotifier((_) => ReceiveHistoryService(memPersistence)),
+        ],
+      );
+
+      late ServerState? serverState;
+      final utils = ServerUtils(
+        refFunc: () => container,
+        getState: () => serverState!,
+        getStateOrNull: () => serverState,
+        setState: (b) => serverState = b(serverState),
+      );
+      final receiveController = ReceiveController(utils);
+      receiveController.installRoutes(
+        router: router,
+        alias: 'Receiver',
+        port: rawServer.port,
+        https: false,
+        fingerprint: 'recv-fp',
+        showToken: 'tok',
+      );
+      final simple = SimpleServer.start(server: rawServer, routes: router);
+
+      const senderDevice = Device(
+        signalingId: null,
+        ip: '127.0.0.1',
+        version: protocolVersion,
+        port: 53317,
+        https: false,
+        fingerprint: 'sender-fp',
+        alias: 'Sender',
+        deviceModel: 'PC',
+        deviceType: DeviceType.desktop,
+        download: false,
+        avatarUrl: null,
+        discoveryMethods: {},
+      );
+
+      final filesMap = <String, ReceivingFile>{
+        for (var i = 0; i < 20; i++)
+          't$i': ReceivingFile(
+            file: FileDto(
+              id: 't$i',
+              fileName: 'tiny_$i.bin',
+              size: 1024,
+              fileType: FileType.other,
+              hash: null,
+              preview: null,
+              metadata: null,
+            ),
+            status: FileStatus.queue,
+            token: 'tok-$i',
+            desiredName: 'tiny_$i.bin',
+            path: null,
+            savedToGallery: false,
+            errorMessage: null,
+          ),
+      };
+
+      serverState = ServerState(
+        httpServer: simple,
+        alias: 'Receiver',
+        port: rawServer.port,
+        https: false,
+        session: ReceiveSessionState(
+          sessionId: 'sess-tiny',
+          status: SessionStatus.sending,
+          sender: senderDevice,
+          senderAlias: 'Sender',
+          files: filesMap,
+          startTime: DateTime.now().millisecondsSinceEpoch,
+          endTime: null,
+          destinationDirectory: tempDir.path,
+          cacheDirectory: tempDir.path,
+          saveToGallery: false,
+          createdDirectories: {},
+          responseHandler: null,
+        ),
+        webSendState: null,
+        pinAttempts: {},
+      );
+
+      try {
+        // Hold first request open while sending a duplicate for the exact same tiny fileId
+        final cli1 = HttpClient();
+        final cli2 = HttpClient();
+        final req1 = await cli1.postUrl(
+          Uri.parse('http://127.0.0.1:${rawServer.port}/api/localsend/v2/upload?sessionId=sess-tiny&fileId=t0&token=tok-0'),
+        );
+        req1.contentLength = 1024;
+        req1.add(Uint8List(512)..fillRange(0, 512, 0xAA));
+        await req1.flush();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+
+        final req2 = await cli2.postUrl(
+          Uri.parse('http://127.0.0.1:${rawServer.port}/api/localsend/v2/upload?sessionId=sess-tiny&fileId=t0&token=tok-0'),
+        );
+        req2.contentLength = 1024;
+        req2.add(Uint8List(1024)..fillRange(0, 1024, 0xBB));
+        final res2 = await req2.close();
+        await res2.drain<void>();
+        expect(res2.statusCode, 409);
+
+        req1.add(Uint8List(512)..fillRange(0, 512, 0xAA));
+        final res1 = await req1.close();
+        await res1.drain<void>();
+        expect(res1.statusCode, 200);
+
+        cli1.close(force: true);
+        cli2.close(force: true);
+
+        final saved = await tempDir.list().toList();
+        expect(saved, hasLength(1));
+        expect(await File(saved.single.path).readAsBytes(), List.filled(1024, 0xAA));
+      } finally {
         await simple.close();
         if (await tempDir.exists()) {
           await tempDir.delete(recursive: true);

@@ -267,9 +267,19 @@ class ShortCodeController {
   }
 
   Future<void> _handleResolvePost(HttpRequest request, String alias, ShortCodeScope scope) async {
+    final secFetchSite = request.headers.value('sec-fetch-site')?.toLowerCase();
+    final contentType = request.headers.contentType?.mimeType.toLowerCase();
+    if (secFetchSite == 'cross-site' || (secFetchSite != null && contentType != 'application/json')) {
+      await request.respondJson(HttpStatus.forbidden, message: 'Cross-site request blocked.');
+      return;
+    }
+
     String? submittedCode = request.uri.queryParameters['code'];
+    final rawBody = await request.readStringBoundedOrRespond413(16 * 1024);
+    if (rawBody == null) {
+      return;
+    }
     try {
-      final rawBody = await request.readAsString();
       if (rawBody.trim().isNotEmpty) {
         final decoded = jsonDecode(rawBody);
         if (decoded is Map && decoded['code'] != null) {
@@ -390,6 +400,22 @@ class ShortCodeController {
   }
 
   Future<void> _handleShortPathGet(HttpRequest request, String rawCode, ShortCodeScope scope) async {
+    final secFetchDest = request.headers.value('sec-fetch-dest')?.toLowerCase();
+    if (secFetchDest != null && secFetchDest != 'document' && secFetchDest != 'navigate' && secFetchDest != 'empty') {
+      request.response
+        ..statusCode = HttpStatus.forbidden
+        ..write('Forbidden');
+      await request.response.close();
+      return;
+    }
+    if (secFetchDest == 'empty') {
+      request.response
+        ..statusCode = HttpStatus.forbidden
+        ..write('Forbidden');
+      await request.response.close();
+      return;
+    }
+
     final outcome = _verifySubmission(
       ip: request.ip,
       submittedCode: rawCode,
@@ -529,26 +555,19 @@ class ShortCodeController {
       }
     }
 
-    ShortCodeVerifyResult? stricter;
+    // When multiple short-code modes are active concurrently, penalize only the
+    // primary active guard (or return the strictest existing lockout without
+    // incrementing unrelated modes).
     for (final e in entries) {
-      final result = e.guard.verify(ip: ip, submittedCode: submittedCode, expectedCode: e.code, now: now);
-      e.saveGuard(result.state);
-      stricter = stricter == null ? result : _pickStricterFailure(stricter, result);
+      final lockout = e.guard.checkAccess(ip: ip, now: now);
+      if (lockout != null) {
+        return _ResolveOutcome(verifyResult: lockout);
+      }
     }
-    return _ResolveOutcome(verifyResult: stricter);
-  }
-
-  ShortCodeVerifyResult _pickStricterFailure(ShortCodeVerifyResult a, ShortCodeVerifyResult b) {
-    int rank(ShortCodeVerifyStatus status) {
-      return switch (status) {
-        ShortCodeVerifyStatus.blocked => 3,
-        ShortCodeVerifyStatus.cooldown => 2,
-        ShortCodeVerifyStatus.invalid => 1,
-        ShortCodeVerifyStatus.matched => 0,
-      };
-    }
-
-    return rank(a.status) >= rank(b.status) ? a : b;
+    final primary = entries.first;
+    final result = primary.guard.verify(ip: ip, submittedCode: submittedCode, expectedCode: primary.code, now: now);
+    primary.saveGuard(result.state);
+    return _ResolveOutcome(verifyResult: result);
   }
 }
 

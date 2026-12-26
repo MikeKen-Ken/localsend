@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:localsend_app/gen/assets.gen.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/provider/animation_provider.dart';
+import 'package:localsend_app/provider/window_dimensions_provider.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:logging/logging.dart';
 import 'package:refena_flutter/refena_flutter.dart';
@@ -79,14 +80,34 @@ Future<void> hideToTray() async {
   }
 }
 
-Future<void> showFromTray() async {
-  await windowManager.show();
-  await windowManager.focus();
-  if (checkPlatform([TargetPlatform.macOS])) {
-    // This will crash on Windows
-    // https://github.com/localsend/localsend/issues/32
-    await windowManager.setSkipTaskbar(false);
-    appWindow.show();
+Future<void> showFromTray({bool maximize = false}) async {
+  final shouldMaximize = maximize || WindowDimensionsController.pendingMaximizeOnShow;
+  WindowDimensionsController.pendingMaximizeOnShow = false;
+  final prevRestoring = WindowDimensionsController.isRestoringStartupState;
+  if (shouldMaximize) {
+    WindowDimensionsController.isRestoringStartupState = true;
+  }
+  try {
+    if (shouldMaximize && !checkPlatform([TargetPlatform.macOS])) {
+      await windowManager.maximize();
+      await windowManager.focus();
+    } else {
+      await windowManager.show();
+      if (shouldMaximize) {
+        await windowManager.maximize();
+      }
+      await windowManager.focus();
+    }
+    if (checkPlatform([TargetPlatform.macOS])) {
+      // This will crash on Windows
+      // https://github.com/localsend/localsend/issues/32
+      await windowManager.setSkipTaskbar(false);
+      appWindow.show();
+    }
+  } finally {
+    if (shouldMaximize) {
+      WindowDimensionsController.isRestoringStartupState = prevRestoring;
+    }
   }
 
   // Enable animations

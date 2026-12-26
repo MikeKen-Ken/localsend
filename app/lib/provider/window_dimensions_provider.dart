@@ -134,6 +134,12 @@ bool isWindowPositionVisible(Offset position, Size size, List<Rect> displayRects
 }
 
 class WindowDimensionsController {
+  /// Suppresses persisting transient window metrics while startup bounds/maximize state is being applied.
+  static bool isRestoringStartupState = false;
+
+  /// Remembers maximized launch preference when started with `--hidden` so the first tray show applies it.
+  static bool pendingMaximizeOnShow = false;
+
   final PersistenceService _service;
   final WindowManager _windowManager;
   final ScreenRetriever _screenRetriever;

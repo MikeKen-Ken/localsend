@@ -3,9 +3,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/util/native/file_saver.dart';
 import 'package:path/path.dart' as p;
-import 'package:test/test.dart';
 
 Stream<Uint8List> _chunkedPayloadStream(int markerByte, int chunkCount, int chunkSize) async* {
   for (var i = 0; i < chunkCount; i++) {

@@ -1,7 +1,7 @@
 import 'dart:math';
 
+import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/util/short_code_guard.dart';
-import 'package:test/test.dart';
 
 void main() {
   group('Short-code helpers', () {
@@ -202,6 +202,38 @@ void main() {
         now: baseTime.add(const Duration(seconds: 40)),
       );
       expect(innocent.isMatched, isTrue);
+    });
+
+    test('buckets public IPv6 by /64 prefix, enforces global circuit breaker, and caps ipRecords at 512', () {
+      var guard = const ShortCodeGuardState();
+      const v6a = '2001:db8:abcd:0012::1';
+      const v6b = '2001:db8:abcd:0012::dead:beef';
+      const v6other = '2001:db8:abcd:0013::1';
+
+      for (var i = 0; i < 3; i++) {
+        guard = guard.verify(ip: i.isEven ? v6a : v6b, submittedCode: '000000', expectedCode: expected, now: baseTime).state;
+      }
+      final rotatedRes = guard.verify(ip: v6b, submittedCode: expected, expectedCode: expected, now: baseTime);
+      expect(rotatedRes.status, ShortCodeVerifyStatus.cooldown);
+
+      final otherSubnet = guard.verify(ip: v6other, submittedCode: expected, expectedCode: expected, now: baseTime);
+      expect(otherSubnet.isMatched, isTrue);
+
+      // Capacity cap
+      var capGuard = const ShortCodeGuardState();
+      for (var i = 0; i < kShortCodeMaxIpRecords + 50; i++) {
+        capGuard = ShortCodeGuardState(ipRecords: capGuard.ipRecords, totalFailedAttempts: 0)
+            .recordFailure(ip: '10.0.${i ~/ 250}.${i % 250}', now: baseTime)
+            .state;
+      }
+      expect(capGuard.ipRecords.length, lessThanOrEqualTo(kShortCodeMaxIpRecords));
+
+      // Global circuit breaker at kShortCodeGlobalBlockThreshold
+      final tripped = ShortCodeGuardState(totalFailedAttempts: kShortCodeGlobalBlockThreshold);
+      expect(
+        tripped.verify(ip: '192.168.1.250', submittedCode: expected, expectedCode: expected, now: baseTime).status,
+        ShortCodeVerifyStatus.blocked,
+      );
     });
   });
 }

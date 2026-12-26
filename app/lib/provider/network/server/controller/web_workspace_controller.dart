@@ -667,8 +667,11 @@ class WebWorkspaceController {
     }
 
     final Map<String, dynamic> body;
+    final raw = await request.readStringBoundedOrRespond413(512 * 1024);
+    if (raw == null) {
+      return;
+    }
     try {
-      final raw = await request.readAsString();
       final decoded = jsonDecode(raw);
       if (decoded is! Map<String, dynamic>) {
         return await request.respondJson(400, message: 'Request body malformed.');
@@ -708,7 +711,7 @@ class WebWorkspaceController {
     final current = _state!;
     final tokens = <String, String>{};
     final newItems = <String, WebWorkspaceReceivedItem>{};
-    final approvalFutures = <Future<bool>>[];
+    final approvalControllers = <StreamController<bool>>[];
 
     for (final valid in validEntries) {
       final fileId = _uuid.v4();
@@ -717,7 +720,7 @@ class WebWorkspaceController {
 
       final approvalController = current.autoAcceptUploads ? null : StreamController<bool>();
       if (approvalController != null) {
-        approvalFutures.add(approvalController.stream.first);
+        approvalControllers.add(approvalController);
       }
 
       newItems[fileId] = WebWorkspaceReceivedItem(
@@ -744,18 +747,82 @@ class WebWorkspaceController {
     });
     _broadcastReceivedUpdated();
 
-    if (approvalFutures.isNotEmpty) {
+    if (approvalControllers.isNotEmpty) {
       final startToken = current.shareToken;
-      final decisions = await Future.wait(approvalFutures);
-      if (_state == null || _state!.shareToken != startToken || _state!.isExpired) {
-        return await request.respondJson(403, message: 'Workspace closed or reset.');
+      final batchCompleter = Completer<bool>();
+      var approvedCount = 0;
+      final subscriptions = <StreamSubscription<bool>>[];
+
+      void completeBatch(bool accepted) {
+        if (!batchCompleter.isCompleted) {
+          batchCompleter.complete(accepted);
+        }
       }
-      if (decisions.any((accepted) => !accepted)) {
+
+      for (final controller in approvalControllers) {
+        subscriptions.add(
+          controller.stream.listen(
+            (accepted) {
+              if (!accepted) {
+                completeBatch(false);
+                return;
+              }
+              approvedCount++;
+              if (approvedCount == approvalControllers.length) {
+                completeBatch(true);
+              }
+            },
+            onDone: () {
+              if (approvedCount < approvalControllers.length) {
+                completeBatch(false);
+              }
+            },
+            onError: (_, __) => completeBatch(false),
+            cancelOnError: true,
+          ),
+        );
+      }
+
+      unawaited(
+        request.response.done.then(
+          (_) => completeBatch(false),
+          onError: (_, __) => completeBatch(false),
+        ),
+      );
+
+      final timeoutTimer = Timer(const Duration(minutes: 5), () => completeBatch(false));
+      final acceptedAll = await batchCompleter.future;
+      timeoutTimer.cancel();
+      for (final sub in subscriptions) {
+        unawaited(sub.cancel());
+      }
+      for (final controller in approvalControllers) {
+        if (!controller.isClosed) {
+          unawaited(controller.close());
+        }
+      }
+
+      if (_state == null || _state!.shareToken != startToken || _state!.isExpired) {
+        return;
+      }
+      if (!acceptedAll) {
         for (final id in newItems.keys) {
-          _updateReceivedItem(id, (f) => f.copyWith(status: FileStatus.skipped, approvalHandler: null));
+          _updateReceivedItem(
+            id,
+            (f) => f.copyWith(
+              status: f.status == FileStatus.queue ? FileStatus.skipped : f.status,
+              approvalHandler: null,
+            ),
+          );
         }
         _broadcastReceivedUpdated();
-        return await request.respondJson(403, body: {'message': 'Upload declined.', 'reason': 'rejected'});
+        try {
+          await request.respondJson(403, body: {'message': 'Upload declined.', 'reason': 'rejected'});
+        } catch (_) {}
+        return;
+      }
+      for (final id in newItems.keys) {
+        _updateReceivedItem(id, (f) => f.copyWith(approvalHandler: null));
       }
     }
 
@@ -861,15 +928,25 @@ class WebWorkspaceController {
       return;
     }
 
+    final latestItem = _state?.receivedFiles[item.id];
+    if (latestItem == null ||
+        _state?.isAcceptingRequests != true ||
+        (latestItem.status != FileStatus.queue && latestItem.status != FileStatus.sending)) {
+      return await request.respondJson(409, message: 'Upload item is no longer active.');
+    }
+    if (offset > 0 && _chunkedStore.getStatus(latestItem.id) == null) {
+      return await request.respondJson(404, message: 'Chunked upload not found or aborted.');
+    }
+
     try {
-      await _ensureChunkedUpload(item);
-      if (item.status == FileStatus.queue) {
-        _updateReceivedItem(item.id, (f) => f.copyWith(status: FileStatus.sending, errorMessage: null));
+      await _ensureChunkedUpload(latestItem);
+      if (latestItem.status == FileStatus.queue) {
+        _updateReceivedItem(latestItem.id, (f) => f.copyWith(status: FileStatus.sending, errorMessage: null));
         _broadcastReceivedUpdated();
       }
 
       final receivedBytes = await _chunkedStore.appendChunk(
-        uploadId: item.id,
+        uploadId: latestItem.id,
         offset: offset,
         bytes: bytes,
       );
@@ -894,8 +971,11 @@ class WebWorkspaceController {
 
     String? expectedSha256 = request.uri.queryParameters['sha256'];
     if (expectedSha256 == null) {
+      final raw = await request.readStringBoundedOrRespond413(16 * 1024);
+      if (raw == null) {
+        return;
+      }
       try {
-        final raw = await request.readAsString();
         if (raw.trim().isNotEmpty) {
           final decoded = jsonDecode(raw);
           if (decoded is Map && decoded['sha256'] is String) {
@@ -905,8 +985,18 @@ class WebWorkspaceController {
       } catch (_) {}
     }
 
+    final latestItem = _state?.receivedFiles[item.id];
+    if (latestItem == null ||
+        _state?.isAcceptingRequests != true ||
+        (latestItem.status != FileStatus.queue && latestItem.status != FileStatus.sending)) {
+      return await request.respondJson(409, message: 'Upload item is no longer active.');
+    }
+    if (latestItem.size > 0 && _chunkedStore.getStatus(latestItem.id) == null) {
+      return await request.respondJson(404, message: 'Chunked upload not found or aborted.');
+    }
+
     try {
-      await _ensureChunkedUpload(item);
+      await _ensureChunkedUpload(latestItem);
       final result = await _chunkedStore.finalize(
         uploadId: item.id,
         createdDirectories: _createdDirectories,
@@ -989,8 +1079,11 @@ class WebWorkspaceController {
     }
 
     final Map<String, dynamic> body;
+    final raw = await request.readStringBoundedOrRespond413(256 * 1024);
+    if (raw == null) {
+      return;
+    }
     try {
-      final raw = await request.readAsString();
       final decoded = jsonDecode(raw);
       if (decoded is! Map<String, dynamic>) {
         return await request.respondJson(400, message: 'Request body malformed.');

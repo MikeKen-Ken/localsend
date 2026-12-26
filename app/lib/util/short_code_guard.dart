@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:dart_mappable/dart_mappable.dart';
+import 'package:localsend_app/util/ip_helper.dart';
 
 part 'short_code_guard.mapper.dart';
 
@@ -9,6 +10,8 @@ const kShortCodeCooldownThreshold = 3;
 const kShortCodeBlockThreshold = 5;
 const kShortCodeCooldownDuration = Duration(seconds: 30);
 const kShortCodeGlobalAlertThreshold = 15;
+const kShortCodeGlobalBlockThreshold = 30;
+const kShortCodeMaxIpRecords = 512;
 
 final _sixDigitRegex = RegExp(r'^\d{6}$');
 final _separatorRegex = RegExp(r'[\s\-–—]+');
@@ -139,8 +142,12 @@ class ShortCodeGuardState with ShortCodeGuardStateMappable {
     required String ip,
     DateTime? now,
   }) {
+    if (totalFailedAttempts >= kShortCodeGlobalBlockThreshold) {
+      return ShortCodeVerifyResult.blocked(state: this);
+    }
     final nowTime = now ?? DateTime.now();
-    final record = ipRecords[ip] ?? const ShortCodeIpRecord();
+    final key = rateLimitKeyForIp(ip);
+    final record = ipRecords[key] ?? const ShortCodeIpRecord();
 
     if (record.failedAttempts >= kShortCodeBlockThreshold) {
       return ShortCodeVerifyResult.blocked(state: this);
@@ -172,7 +179,8 @@ class ShortCodeGuardState with ShortCodeGuardStateMappable {
       return blockedOrCooldown;
     }
 
-    final record = ipRecords[ip] ?? const ShortCodeIpRecord();
+    final key = rateLimitKeyForIp(ip);
+    final record = ipRecords[key] ?? const ShortCodeIpRecord();
     final trimmed = submittedCode?.trim() ?? '';
     if (trimmed.isEmpty) {
       return ShortCodeVerifyResult.invalid(
@@ -184,10 +192,10 @@ class ShortCodeGuardState with ShortCodeGuardStateMappable {
 
     final normalized = normalizeShortCode(trimmed);
     if (normalized != null && normalized == expectedCode) {
-      if (!ipRecords.containsKey(ip)) {
+      if (!ipRecords.containsKey(key)) {
         return ShortCodeVerifyResult.matched(state: this);
       }
-      final nextRecords = Map<String, ShortCodeIpRecord>.from(ipRecords)..remove(ip);
+      final nextRecords = Map<String, ShortCodeIpRecord>.from(ipRecords)..remove(key);
       return ShortCodeVerifyResult.matched(
         state: copyWith(ipRecords: nextRecords),
       );
@@ -207,13 +215,25 @@ class ShortCodeGuardState with ShortCodeGuardStateMappable {
       return blockedOrCooldown;
     }
 
-    final record = ipRecords[ip] ?? const ShortCodeIpRecord();
+    final key = rateLimitKeyForIp(ip);
+    final record = ipRecords[key] ?? const ShortCodeIpRecord();
     final nextFailed = record.failedAttempts + 1;
     final nextTotal = totalFailedAttempts + 1;
     final nextRecords = Map<String, ShortCodeIpRecord>.from(ipRecords);
 
+    if (nextRecords.length >= kShortCodeMaxIpRecords && !nextRecords.containsKey(key)) {
+      String? evictKey;
+      for (final entry in nextRecords.entries) {
+        if (entry.value.failedAttempts < kShortCodeBlockThreshold) {
+          evictKey = entry.key;
+          break;
+        }
+      }
+      nextRecords.remove(evictKey ?? nextRecords.keys.first);
+    }
+
     if (nextFailed >= kShortCodeBlockThreshold) {
-      nextRecords[ip] = ShortCodeIpRecord(
+      nextRecords[key] = ShortCodeIpRecord(
         failedAttempts: nextFailed,
         cooldownUntil: null,
       );
@@ -226,7 +246,7 @@ class ShortCodeGuardState with ShortCodeGuardStateMappable {
     }
 
     if (nextFailed == kShortCodeCooldownThreshold) {
-      nextRecords[ip] = ShortCodeIpRecord(
+      nextRecords[key] = ShortCodeIpRecord(
         failedAttempts: nextFailed,
         cooldownUntil: nowTime.add(kShortCodeCooldownDuration),
       );
@@ -239,7 +259,7 @@ class ShortCodeGuardState with ShortCodeGuardStateMappable {
       );
     }
 
-    nextRecords[ip] = ShortCodeIpRecord(
+    nextRecords[key] = ShortCodeIpRecord(
       failedAttempts: nextFailed,
       cooldownUntil: null,
     );

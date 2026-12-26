@@ -41,7 +41,7 @@ Future<void> setupChildIsolateHelper<S, R>({
 }) async {
   initLogger(initialData.logLevel);
 
-  _isolateContainer.set(
+  await _isolateContainer.set(
     syncProvider.overrideWithNotifier(
       (ref) => SyncService(
         initial: initialData.syncState,

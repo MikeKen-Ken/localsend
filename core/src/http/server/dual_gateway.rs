@@ -1,18 +1,18 @@
-use crate::http::server::{create_tls_config, TlsConfig};
+use crate::http::server::TlsConfig;
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Empty};
 use hyper::body::Incoming;
 use hyper::header::{HeaderName, HeaderValue};
+use hyper::server::conn::http1;
 use hyper::{Request, Response, StatusCode};
-use hyper_util::rt::{TokioExecutor, TokioIo};
-use hyper_util::server::conn::auto::Builder as ServerBuilder;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::watch;
+use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 use tokio_rustls::TlsAcceptor;
 
 pub const HEADER_PROXY_SECRET: &str = "x-pulsedrop-proxy-secret";
@@ -20,6 +20,9 @@ pub const HEADER_CLIENT_IP: &str = "x-pulsedrop-client-ip";
 pub const HEADER_CLIENT_PROTO: &str = "x-pulsedrop-client-proto";
 
 const PEEK_TIMEOUT: Duration = Duration::from_secs(5);
+const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(15);
+const UPSTREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_CONCURRENT_CONNECTIONS: usize = 512;
 
 #[derive(Clone, Debug)]
 pub struct DualGatewayConfig {
@@ -82,12 +85,14 @@ struct GatewayRuntimeContext {
     upstream_addr: SocketAddr,
     tls_acceptor: Option<TlsAcceptor>,
     proxy_secret: Arc<String>,
+    conn_semaphore: Arc<Semaphore>,
 }
 
 fn bind_ipv6_only_listener(port: u16) -> std::io::Result<TcpListener> {
     let addr = SocketAddr::new(Ipv6Addr::UNSPECIFIED.into(), port);
     let socket = Socket::new(Domain::IPV6, Type::STREAM, Some(Protocol::TCP))?;
     socket.set_only_v6(true)?;
+    #[cfg(not(windows))]
     socket.set_reuse_address(true)?;
     socket.set_nonblocking(true)?;
     socket.bind(&addr.into())?;
@@ -125,6 +130,7 @@ pub async fn start_dual_gateway(config: DualGatewayConfig) -> anyhow::Result<Dua
         upstream_addr: SocketAddr::new(Ipv4Addr::LOCALHOST.into(), config.upstream_port),
         tls_acceptor,
         proxy_secret: Arc::new(config.proxy_secret),
+        conn_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS)),
     };
 
     let (watch_tx, watch_rx) = watch::channel(false);
@@ -144,13 +150,14 @@ pub async fn start_dual_gateway(config: DualGatewayConfig) -> anyhow::Result<Dua
 }
 
 fn create_tls_config_no_client_auth(tls_config: &TlsConfig) -> anyhow::Result<TlsAcceptor> {
-    // Reuse existing PEM parsing validation via create_tls_config when verifying config,
-    // or build a standard server-only TLS config that accepts browsers & LocalSend v2 clients cleanly.
-    let _ = create_tls_config(tls_config)?;
     use rustls::pki_types::pem::PemObject;
     use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
-    let certs = vec![CertificateDer::from_pem_slice(tls_config.cert.as_bytes())?];
+    let certs = CertificateDer::pem_slice_iter(tls_config.cert.as_bytes())
+        .collect::<Result<Vec<_>, _>>()?;
+    if certs.is_empty() {
+        anyhow::bail!("No certificates found in TLS PEM chain");
+    }
     let key = PrivateKeyDer::from_pem_slice(tls_config.private_key.as_bytes())?;
     let server_config = rustls::ServerConfig::builder()
         .with_no_client_auth()
@@ -174,10 +181,15 @@ fn spawn_accept_loop(
                 accept_res = listener.accept() => {
                     match accept_res {
                         Ok((stream, remote_addr)) => {
+                            let Ok(permit) = ctx.conn_semaphore.clone().try_acquire_owned() else {
+                                tracing::warn!("DualGateway max concurrent connections ({}) reached; dropping {}", MAX_CONCURRENT_CONNECTIONS, remote_addr);
+                                drop(stream);
+                                continue;
+                            };
                             let conn_ctx = ctx.clone();
                             let conn_shutdown = shutdown_rx.clone();
                             tokio::spawn(async move {
-                                handle_connection(stream, remote_addr, conn_ctx, conn_shutdown).await;
+                                handle_connection(stream, remote_addr, conn_ctx, conn_shutdown, permit).await;
                             });
                         }
                         Err(err) => {
@@ -196,6 +208,7 @@ async fn handle_connection(
     remote_addr: SocketAddr,
     ctx: GatewayRuntimeContext,
     mut shutdown_rx: watch::Receiver<bool>,
+    _permit: OwnedSemaphorePermit,
 ) {
     let _ = tcp_stream.set_nodelay(true);
     let mut first = [0u8; 1];
@@ -233,8 +246,11 @@ async fn handle_connection(
         let service = hyper::service::service_fn(move |req| {
             proxy_request(req, ctx.upstream_addr, client_ip.clone(), "https", ctx.proxy_secret.clone())
         });
-        let builder = ServerBuilder::new(TokioExecutor::new());
-        let conn = builder.serve_connection(TokioIo::new(tls_stream), service);
+        let conn = http1::Builder::new()
+            .timer(TokioTimer::new())
+            .header_read_timeout(HEADER_READ_TIMEOUT)
+            .keep_alive(true)
+            .serve_connection(TokioIo::new(tls_stream), service);
         tokio::select! {
             res = conn => {
                 if let Err(err) = res {
@@ -247,8 +263,11 @@ async fn handle_connection(
         let service = hyper::service::service_fn(move |req| {
             proxy_request(req, ctx.upstream_addr, client_ip.clone(), "http", ctx.proxy_secret.clone())
         });
-        let builder = ServerBuilder::new(TokioExecutor::new());
-        let conn = builder.serve_connection(TokioIo::new(tcp_stream), service);
+        let conn = http1::Builder::new()
+            .timer(TokioTimer::new())
+            .header_read_timeout(HEADER_READ_TIMEOUT)
+            .keep_alive(true)
+            .serve_connection(TokioIo::new(tcp_stream), service);
         tokio::select! {
             res = conn => {
                 if let Err(err) = res {
@@ -278,10 +297,14 @@ async fn proxy_request(
             .unwrap()
     };
 
-    let upstream_stream = match TcpStream::connect(upstream_addr).await {
-        Ok(s) => s,
-        Err(err) => {
+    let upstream_stream = match tokio::time::timeout(UPSTREAM_CONNECT_TIMEOUT, TcpStream::connect(upstream_addr)).await {
+        Ok(Ok(s)) => s,
+        Ok(Err(err)) => {
             tracing::warn!("DualGateway upstream connect failed ({}): {}", upstream_addr, err);
+            return Ok(bad_gateway());
+        }
+        Err(_) => {
+            tracing::warn!("DualGateway upstream connect timed out ({})", upstream_addr);
             return Ok(bad_gateway());
         }
     };
@@ -499,7 +522,7 @@ qqsPsY3pRq93zkKNx1xRtURBiJEvA/Js2+hHWrU=
                                         .unwrap())
                                 }
                             });
-                            let _ = ServerBuilder::new(TokioExecutor::new()).serve_connection(TokioIo::new(stream), svc).await;
+                            let _ = http1::Builder::new().serve_connection(TokioIo::new(stream), svc).await;
                         });
                     }
                 }
