@@ -81,6 +81,22 @@ struct PoolReturnBody {
     saw_error: bool,
 }
 
+impl PoolReturnBody {
+    fn return_sender(&mut self) {
+        if let Some(sender) = self.sender.take() {
+            self.pool.put_if_space(sender);
+        }
+    }
+}
+
+impl Drop for PoolReturnBody {
+    fn drop(&mut self) {
+        if !self.saw_error && self.inner.is_end_stream() {
+            self.return_sender();
+        }
+    }
+}
+
 impl hyper::body::Body for PoolReturnBody {
     type Data = Bytes;
     type Error = hyper::Error;
@@ -90,7 +106,12 @@ impl hyper::body::Body for PoolReturnBody {
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
         match Pin::new(&mut self.inner).poll_frame(cx) {
-            Poll::Ready(Some(Ok(frame))) => Poll::Ready(Some(Ok(frame))),
+            Poll::Ready(Some(Ok(frame))) => {
+                if self.inner.is_end_stream() {
+                    self.return_sender();
+                }
+                Poll::Ready(Some(Ok(frame)))
+            }
             Poll::Ready(Some(Err(err))) => {
                 self.saw_error = true;
                 self.sender = None;
@@ -98,9 +119,7 @@ impl hyper::body::Body for PoolReturnBody {
             }
             Poll::Ready(None) => {
                 if !self.saw_error {
-                    if let Some(sender) = self.sender.take() {
-                        self.pool.put_if_space(sender);
-                    }
+                    self.return_sender();
                 }
                 Poll::Ready(None)
             }
