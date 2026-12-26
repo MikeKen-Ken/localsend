@@ -5,6 +5,7 @@ import 'package:archive/archive_io.dart';
 import 'package:flutter/foundation.dart';
 import 'package:localsend_app/features/app_update/windows_updater_scripts.dart';
 import 'package:localsend_app/util/native/channel/android_channel.dart' as android_channel;
+import 'package:localsend_app/util/shared_preferences/shared_preferences_file.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -104,6 +105,7 @@ class AppUpdateInstaller {
     );
 
     await Future<void>.delayed(const Duration(milliseconds: 800));
+    SharedPreferencesFile.flushCurrentSync();
     exit(0);
   }
 }

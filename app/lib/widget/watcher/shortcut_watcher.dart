@@ -7,6 +7,7 @@ import 'package:localsend_app/pages/home_page_controller.dart';
 import 'package:localsend_app/provider/window_dimensions_provider.dart';
 import 'package:localsend_app/util/native/file_picker.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
+import 'package:localsend_app/util/shared_preferences/shared_preferences_file.dart';
 import 'package:localsend_app/widget/watcher/window_watcher.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
@@ -46,6 +47,7 @@ class ShortcutWatcher extends StatelessWidget {
                   await context.ref.read(windowDimensionProvider).storeCurrentBounds();
                 } catch (_) {}
               }
+              SharedPreferencesFile.flushCurrentSync();
               exit(0);
             },
           ),

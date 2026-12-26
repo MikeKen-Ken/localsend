@@ -82,6 +82,16 @@ class _MemPersistenceService implements PersistenceService {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _CountingProgressNotifier extends ProgressNotifier {
+  int notifications = 0;
+
+  @override
+  void notifyListeners() {
+    notifications++;
+    super.notifyListeners();
+  }
+}
+
 void main() {
   group('getFileSpeed zero/negative deltaTime guard', () {
     test('does not throw division-by-zero when start == end on ultra-fast transfers', () {
@@ -120,6 +130,29 @@ void main() {
       notifier.setProgress(sessionId: 's_fallback', fileId: 'f1', progress: 0.5);
       notifier.setProgress(sessionId: 's_fallback', fileId: 'f_neg', progress: 0.8);
       expect(notifier.getTotalTransferredBytes(sessionId: 's_fallback', files: mixedFiles), 500);
+      notifier.dispose();
+    });
+
+    test('coalesces intermediate notifications to <=30 Hz while keeping endpoints immediate', () async {
+      final notifier = _CountingProgressNotifier();
+      addTearDown(notifier.dispose);
+
+      // First intermediate tick emits immediately (leading edge)
+      notifier.setProgress(sessionId: 'batch', fileId: 'f1', progress: 0.1, fileSize: 1000);
+      expect(notifier.notifications, 1);
+
+      // Burst of 10 rapid intermediate ticks within <33ms is coalesced into 1 trailing notification
+      for (var i = 2; i <= 11; i++) {
+        notifier.setProgress(sessionId: 'batch', fileId: 'f1', progress: i * 0.05, fileSize: 1000);
+      }
+      expect(notifier.notifications, 1);
+
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(notifier.notifications, 2);
+
+      // Endpoint 1.0 flushes immediately
+      notifier.setProgress(sessionId: 'batch', fileId: 'f1', progress: 1.0, fileSize: 1000);
+      expect(notifier.notifications, 3);
     });
   });
 

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:localsend_app/util/native/native_hash.dart';
 import 'package:path/path.dart' as p;
 
 const int _zipReadChunkBytes = 1024 * 1024; // 1 MiB streaming read buffer
@@ -89,27 +90,7 @@ class _WrittenCentralRecord {
   });
 }
 
-final Uint32List _crc32Table = _buildCrc32Table();
-
-Uint32List _buildCrc32Table() {
-  final table = Uint32List(256);
-  for (var i = 0; i < 256; i++) {
-    var c = i;
-    for (var j = 0; j < 8; j++) {
-      c = (c & 1) != 0 ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
-    }
-    table[i] = c;
-  }
-  return table;
-}
-
-int _updateCrc32(int crc, List<int> data) {
-  var c = crc ^ 0xFFFFFFFF;
-  for (var i = 0; i < data.length; i++) {
-    c = _crc32Table[(c ^ data[i]) & 0xFF] ^ (c >>> 8);
-  }
-  return (c ^ 0xFFFFFFFF) & 0xFFFFFFFF;
-}
+int _updateCrc32(int crc, Uint8List data) => NativeHash.crc32Update(crc, data);
 
 /// Sanitizes an entry path inside a ZIP archive (removes leading slashes and `..`).
 String sanitizeZipArchivePath(String rawPath) {

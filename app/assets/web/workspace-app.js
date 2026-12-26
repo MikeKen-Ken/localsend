@@ -1,6 +1,7 @@
 (function () {
   var BASE_API = '/api/localsend/v2/workspace';
   var CHUNK_SIZE = 8 * 1024 * 1024;
+  var MAX_CONCURRENT_FILES = 2;
   var token = getQueryParam('token');
 
   var I18N = {
@@ -114,8 +115,8 @@
     sseState: 'connecting',
     isBusy: false,
     canceled: false,
-    activeXhr: null,
-    activeFileMeta: null,
+    activeXhrs: [],
+    activeFileMetas: {},
     sse: null,
     expiresAtMs: null,
     clockOffsetMs: 0,
@@ -439,7 +440,22 @@
     es.addEventListener('received_updated', function (evt) {
       try {
         var d = JSON.parse(evt.data);
-        state.receivedFiles = d.receivedFiles || [];
+        if (d.mode === 'delta' && d.item && d.item.id) {
+          var foundIdx = -1;
+          for (var i = 0; i < state.receivedFiles.length; i++) {
+            if (state.receivedFiles[i].id === d.item.id) {
+              foundIdx = i;
+              break;
+            }
+          }
+          if (foundIdx >= 0) {
+            state.receivedFiles[foundIdx] = d.item;
+          } else {
+            state.receivedFiles.unshift(d.item);
+          }
+        } else if (Array.isArray(d.receivedFiles)) {
+          state.receivedFiles = d.receivedFiles;
+        }
       } catch (e) {}
     });
 
@@ -455,7 +471,11 @@
     es.addEventListener('clipboard_updated', function (evt) {
       try {
         var d = JSON.parse(evt.data);
-        state.clipboardEntries = d.clipboardEntries || [];
+        if (d.mode === 'delta' && d.entry) {
+          prependClipboardEntryUnique(d.entry);
+        } else if (Array.isArray(d.clipboardEntries)) {
+          state.clipboardEntries = d.clipboardEntries;
+        }
         renderClipboardList();
       } catch (e) {}
     });
@@ -579,6 +599,16 @@
     }
   }
 
+  function prependClipboardEntryUnique(entry) {
+    if (!entry || !entry.id) return;
+    for (var i = 0; i < state.clipboardEntries.length; i++) {
+      if (state.clipboardEntries[i].id === entry.id) {
+        return;
+      }
+    }
+    state.clipboardEntries.unshift(entry);
+  }
+
   function sendClipboard() {
     var text = el.clipInput.value;
     if (!text || !text.trim()) return;
@@ -590,9 +620,9 @@
       if (xhr.readyState !== 4) return;
       if (xhr.status === 200) {
         el.clipInput.value = '';
-        var res = JSON.parse(xhr.responseText);
-        if (res.entry) {
-          state.clipboardEntries.unshift(res.entry);
+        var res = safeJsonParse(xhr.responseText);
+        if (res && res.entry) {
+          prependClipboardEntryUnique(res.entry);
           renderClipboardList();
         }
       } else {
@@ -612,10 +642,45 @@
         id: 'u_' + Date.now() + '_' + i + '_' + Math.random().toString(36).slice(2, 6),
         file: fileList[i],
         status: 'queue',
-        loaded: 0
+        loaded: 0,
+        lastUiUpdateMs: 0,
+        _dom: null
       });
     }
     renderUploadList();
+  }
+
+  function updateUploadItemDom(item, force) {
+    if (!item || !item._dom) {
+      return;
+    }
+    var now = Date.now();
+    if (!force && item.lastUiUpdateMs && (now - item.lastUiUpdateMs) < 80) {
+      return;
+    }
+    item.lastUiUpdateMs = now;
+
+    var statusText = tr(item.status);
+    if (item.status === 'sending') {
+      var pct = item.file.size > 0 ? Math.round((item.loaded / item.file.size) * 100) : 100;
+      var batchLoaded = 0;
+      for (var j = 0; j < state.uploadQueue.length; j++) {
+        var q = state.uploadQueue[j];
+        if (q.status === 'finished') batchLoaded += q.file.size;
+        else if (q.status === 'sending') batchLoaded += (q.loaded || 0);
+      }
+      var elapsedSec = state.batchStartTimeMs > 0 ? Math.max(0.1, (now - state.batchStartTimeMs) / 1000) : 1;
+      var speedStr = formatBytes(Math.round(batchLoaded / elapsedSec)) + '/s';
+      statusText = tr('sending') + ' ' + pct + '% · ' + speedStr;
+    }
+    item._dom.metaEl.textContent = formatBytes(item.file.size) + ' · ' + statusText;
+
+    var showBar = item.status === 'sending' || item.status === 'finished';
+    item._dom.trackEl.style.display = showBar ? '' : 'none';
+    if (showBar) {
+      var ratio = item.status === 'finished' ? 100 : (item.file.size > 0 ? Math.min(100, (item.loaded / item.file.size) * 100) : 100);
+      item._dom.fillEl.style.width = ratio + '%';
+    }
   }
 
   function renderUploadList() {
@@ -644,47 +709,53 @@
       nameEl.className = 'item-name';
       nameEl.textContent = item.file.name;
 
-      var statusText = tr(item.status);
-      if (item.status === 'sending') {
-        var pct = item.file.size > 0 ? Math.round((item.loaded / item.file.size) * 100) : 100;
-        var batchLoaded = 0;
-        for (var j = 0; j < state.uploadQueue.length; j++) {
-          var q = state.uploadQueue[j];
-          if (q.status === 'finished') batchLoaded += q.file.size;
-          else if (q.status === 'sending') batchLoaded += (q.loaded || 0);
-        }
-        var elapsedSec = state.batchStartTimeMs > 0 ? Math.max(0.1, (Date.now() - state.batchStartTimeMs) / 1000) : 1;
-        var speedStr = formatBytes(Math.round(batchLoaded / elapsedSec)) + '/s';
-        statusText = tr('sending') + ' ' + pct + '% · ' + speedStr;
-      }
-
       var right = document.createElement('div');
       right.className = 'item-meta';
-      right.textContent = formatBytes(item.file.size) + ' · ' + statusText;
 
       top.appendChild(nameEl);
       top.appendChild(right);
       row.appendChild(top);
 
-      if (item.status === 'sending' || item.status === 'finished') {
-        var track = document.createElement('div');
-        track.className = 'progress-track';
-        var fill = document.createElement('div');
-        fill.className = 'progress-fill';
-        var ratio = item.status === 'finished' ? 100 : (item.file.size > 0 ? Math.min(100, (item.loaded / item.file.size) * 100) : 100);
-        fill.style.width = ratio + '%';
-        track.appendChild(fill);
-        row.appendChild(track);
-      }
+      var track = document.createElement('div');
+      track.className = 'progress-track';
+      var fill = document.createElement('div');
+      fill.className = 'progress-fill';
+      track.appendChild(fill);
+      row.appendChild(track);
 
+      item._dom = { row: row, metaEl: right, trackEl: track, fillEl: fill };
+      updateUploadItemDom(item, true);
       el.uploadList.appendChild(row);
     }
 
     el.uploadSummary.textContent = state.uploadQueue.length + ' · ' + formatBytes(totalBytes);
   }
 
+  function trackXhr(xhr) {
+    state.activeXhrs.push(xhr);
+  }
+
+  function untrackXhr(xhr) {
+    var idx = state.activeXhrs.indexOf(xhr);
+    if (idx >= 0) {
+      state.activeXhrs.splice(idx, 1);
+    }
+  }
+
   function startUploads() {
     if (state.isBusy || state.uploadQueue.length === 0) return;
+    var pendingItems = [];
+    for (var p = 0; p < state.uploadQueue.length; p++) {
+      if (state.uploadQueue[p].status !== 'finished') {
+        pendingItems.push(state.uploadQueue[p]);
+      }
+    }
+    if (pendingItems.length === 0) {
+      state.uploadQueue = [];
+      renderUploadList();
+      return;
+    }
+
     state.isBusy = true;
     state.canceled = false;
     state.batchStartTimeMs = Date.now();
@@ -693,13 +764,25 @@
       showBanner('warn', tr('waitingApproval'));
     }
 
+    var toInit = [];
+    for (var k = 0; k < pendingItems.length; k++) {
+      if (!pendingItems[k].serverId || !pendingItems[k].fileToken) {
+        toInit.push(pendingItems[k]);
+      }
+    }
+
+    if (toInit.length === 0) {
+      runUploadWorkers(pendingItems, CHUNK_SIZE);
+      return;
+    }
+
     var xhr = new XMLHttpRequest();
-    state.activeXhr = xhr;
+    trackXhr(xhr);
     xhr.open('POST', buildUrl(BASE_API + '/upload/init'), true);
     xhr.setRequestHeader('Content-Type', 'application/json');
     xhr.onreadystatechange = function () {
       if (xhr.readyState !== 4) return;
-      state.activeXhr = null;
+      untrackXhr(xhr);
       if (state.canceled) {
         finishUploadBatch('warn', tr('uploadCanceled'));
         return;
@@ -724,55 +807,113 @@
       var tokens = res.files || {};
       var chunkSize = res.chunkSize || CHUNK_SIZE;
       var serverIds = Object.keys(tokens);
-      for (var i = 0; i < state.uploadQueue.length && i < serverIds.length; i++) {
-        state.uploadQueue[i].serverId = serverIds[i];
-        state.uploadQueue[i].fileToken = tokens[serverIds[i]];
+      for (var i = 0; i < toInit.length && i < serverIds.length; i++) {
+        toInit[i].serverId = serverIds[i];
+        toInit[i].fileToken = tokens[serverIds[i]];
       }
-      uploadFileAt(0, chunkSize);
+      runUploadWorkers(pendingItems, chunkSize);
     };
     xhr.send(JSON.stringify({
       senderName: el.senderNameInput.value.trim(),
-      files: state.uploadQueue.map(function (it) {
+      files: toInit.map(function (it) {
         return { fileName: it.file.name, size: it.file.size };
       })
     }));
   }
 
-  function uploadFileAt(index, chunkSize) {
-    if (state.canceled) {
-      finishUploadBatch('warn', tr('uploadCanceled'));
-      return;
-    }
-    if (index >= state.uploadQueue.length) {
-      state.uploadQueue = [];
-      finishUploadBatch('ok', tr('uploadOk'));
-      return;
-    }
+  function runUploadWorkers(items, chunkSize) {
+    var cursor = 0;
+    var activeWorkers = 0;
+    var anyFailed = false;
+    var concurrency = Math.min(MAX_CONCURRENT_FILES, items.length);
 
-    var item = state.uploadQueue[index];
-    item.status = 'sending';
-    item.loaded = 0;
-    state.activeFileMeta = { fileId: item.serverId, fileToken: item.fileToken };
-    renderUploadList();
-
-    uploadChunkWithResume(item, 0, chunkSize, 0, function (ok) {
-      if (!ok) {
-        item.status = 'failed';
+    function checkDone() {
+      if (activeWorkers > 0) return;
+      if (state.canceled) {
+        finishUploadBatch('warn', tr('uploadCanceled'));
+        return;
+      }
+      if (anyFailed) {
         finishUploadBatch('err', tr('failed'));
         return;
       }
-      finalizeChunkedFile(item, function (finOk) {
-        if (!finOk) {
-          item.status = 'failed';
-          finishUploadBatch('err', tr('failed'));
-          return;
-        }
-        item.status = 'finished';
-        item.loaded = item.file.size;
-        renderUploadList();
-        uploadFileAt(index + 1, chunkSize);
-      });
-    });
+      state.uploadQueue = [];
+      finishUploadBatch('ok', tr('uploadOk'));
+    }
+
+    function next() {
+      if (state.canceled || cursor >= items.length) {
+        checkDone();
+        return;
+      }
+      var item = items[cursor++];
+      activeWorkers++;
+      item.status = 'sending';
+      item.loaded = 0;
+      state.activeFileMetas[item.serverId] = { fileId: item.serverId, fileToken: item.fileToken };
+      updateUploadItemDom(item, true);
+
+      function startFrom(startOffset) {
+        uploadChunkWithResume(item, startOffset, chunkSize, 0, function (ok) {
+          if (!ok) {
+            item.status = 'failed';
+            delete state.activeFileMetas[item.serverId];
+            anyFailed = true;
+            updateUploadItemDom(item, true);
+            activeWorkers--;
+            next();
+            return;
+          }
+          finalizeChunkedFile(item, function (finOk) {
+            delete state.activeFileMetas[item.serverId];
+            if (!finOk) {
+              item.status = 'failed';
+              anyFailed = true;
+            } else {
+              item.status = 'finished';
+              item.loaded = item.file.size;
+            }
+            updateUploadItemDom(item, true);
+            activeWorkers--;
+            next();
+          });
+        });
+      }
+
+      if (item._needsResumeProbe) {
+        item._needsResumeProbe = false;
+        queryStatusAndResume(item, chunkSize, 0, function (ok) {
+          if (!ok) {
+            item.status = 'failed';
+            delete state.activeFileMetas[item.serverId];
+            anyFailed = true;
+            updateUploadItemDom(item, true);
+            activeWorkers--;
+            next();
+            return;
+          }
+          finalizeChunkedFile(item, function (finOk) {
+            delete state.activeFileMetas[item.serverId];
+            if (!finOk) {
+              item.status = 'failed';
+              anyFailed = true;
+            } else {
+              item.status = 'finished';
+              item.loaded = item.file.size;
+            }
+            updateUploadItemDom(item, true);
+            activeWorkers--;
+            next();
+          });
+        });
+      } else {
+        startFrom(0);
+      }
+    }
+
+    for (var w = 0; w < concurrency; w++) {
+      next();
+    }
   }
 
   function uploadChunkWithResume(item, offset, chunkSize, retries, done) {
@@ -783,7 +924,7 @@
     var slice = item.file.slice(offset, end);
 
     var xhr = new XMLHttpRequest();
-    state.activeXhr = xhr;
+    trackXhr(xhr);
     xhr.open('POST', buildUrl(BASE_API + '/upload/chunk', {
       fileId: item.serverId,
       fileToken: item.fileToken,
@@ -794,34 +935,33 @@
     xhr.upload.onprogress = function (evt) {
       if (!evt.lengthComputable) return;
       item.loaded = offset + evt.loaded;
-      renderUploadList();
+      updateUploadItemDom(item, false);
     };
 
     xhr.onreadystatechange = function () {
       if (xhr.readyState !== 4) return;
-      state.activeXhr = null;
+      untrackXhr(xhr);
       if (state.canceled) { done(false); return; }
 
       if (xhr.status === 200) {
         var res = safeJsonParse(xhr.responseText) || {};
         var nextOffset = typeof res.receivedBytes === 'number' ? res.receivedBytes : end;
         item.loaded = nextOffset;
-        renderUploadList();
+        updateUploadItemDom(item, true);
         uploadChunkWithResume(item, nextOffset, chunkSize, 0, done);
         return;
       }
 
       if (xhr.status === 409 && retries < 3) {
-        try {
-          var conflict = JSON.parse(xhr.responseText || '{}');
-          if (typeof conflict.receivedBytes === 'number') {
-            uploadChunkWithResume(item, conflict.receivedBytes, chunkSize, retries + 1, done);
-            return;
-          }
-        } catch (e) {}
+        var conflict = safeJsonParse(xhr.responseText);
+        if (conflict && typeof conflict.receivedBytes === 'number') {
+          uploadChunkWithResume(item, conflict.receivedBytes, chunkSize, retries + 1, done);
+          return;
+        }
       }
 
       if (retries < 3) {
+        item._needsResumeProbe = true;
         queryStatusAndResume(item, chunkSize, retries + 1, done);
         return;
       }
@@ -834,12 +974,14 @@
     setTimeout(function () {
       if (state.canceled) { done(false); return; }
       var sxhr = new XMLHttpRequest();
+      trackXhr(sxhr);
       sxhr.open('GET', buildUrl(BASE_API + '/upload/status', {
         fileId: item.serverId,
         fileToken: item.fileToken
       }), true);
       sxhr.onreadystatechange = function () {
         if (sxhr.readyState !== 4) return;
+        untrackXhr(sxhr);
         if (sxhr.status === 200) {
           var d = safeJsonParse(sxhr.responseText) || {};
           uploadChunkWithResume(item, d.receivedBytes || 0, chunkSize, retries, done);
@@ -853,7 +995,7 @@
 
   function finalizeChunkedFile(item, done) {
     var xhr = new XMLHttpRequest();
-    state.activeXhr = xhr;
+    trackXhr(xhr);
     xhr.open('POST', buildUrl(BASE_API + '/upload/finish', {
       fileId: item.serverId,
       fileToken: item.fileToken
@@ -861,7 +1003,7 @@
     xhr.setRequestHeader('Content-Type', 'application/json');
     xhr.onreadystatechange = function () {
       if (xhr.readyState !== 4) return;
-      state.activeXhr = null;
+      untrackXhr(xhr);
       done(xhr.status === 200);
     };
     xhr.send('{}');
@@ -870,22 +1012,27 @@
   function cancelUploads() {
     if (!state.isBusy) return;
     state.canceled = true;
-    if (state.activeXhr) {
-      state.activeXhr.abort();
-      state.activeXhr = null;
+    var xhrs = state.activeXhrs.slice();
+    state.activeXhrs = [];
+    for (var i = 0; i < xhrs.length; i++) {
+      try { xhrs[i].abort(); } catch (e) {}
     }
-    if (state.activeFileMeta) {
-      var ax = new XMLHttpRequest();
-      ax.open('POST', buildUrl(BASE_API + '/upload/abort', state.activeFileMeta), true);
-      ax.send();
-      state.activeFileMeta = null;
+    var metas = state.activeFileMetas;
+    state.activeFileMetas = {};
+    for (var key in metas) {
+      if (Object.prototype.hasOwnProperty.call(metas, key)) {
+        var ax = new XMLHttpRequest();
+        ax.open('POST', buildUrl(BASE_API + '/upload/abort', metas[key]), true);
+        ax.send();
+      }
     }
     finishUploadBatch('warn', tr('uploadCanceled'));
   }
 
   function finishUploadBatch(bannerType, message) {
     state.isBusy = false;
-    state.activeFileMeta = null;
+    state.activeXhrs = [];
+    state.activeFileMetas = {};
     renderUploadList();
     showBanner(bannerType, message);
   }

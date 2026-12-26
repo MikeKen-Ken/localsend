@@ -11,6 +11,7 @@ import 'package:localsend_app/model/state/server/web_receive_state.dart';
 import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/network/server/controller/web_receive_controller.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
+import 'package:localsend_app/provider/progress_provider.dart';
 import 'package:localsend_app/util/file_size_helper.dart';
 import 'package:localsend_app/util/ip_helper.dart';
 import 'package:localsend_app/util/native/open_file.dart';
@@ -572,16 +573,18 @@ class _ConnectionCard extends StatelessWidget {
                       color: colorScheme.outlineVariant.withValues(alpha: 0.5),
                     ),
                   ),
-                  child: SizedBox(
-                    width: 164,
-                    height: 164,
-                    child: PrettyQrView.data(
-                      errorCorrectLevel: QrErrorCorrectLevel.Q,
-                      data: primaryUrl!,
-                      decoration: const PrettyQrDecoration(
-                        shape: PrettyQrSmoothSymbol(
-                          roundFactor: 0,
-                          color: Colors.black,
+                  child: RepaintBoundary(
+                    child: SizedBox(
+                      width: 164,
+                      height: 164,
+                      child: PrettyQrView.data(
+                        errorCorrectLevel: QrErrorCorrectLevel.Q,
+                        data: primaryUrl!,
+                        decoration: const PrettyQrDecoration(
+                          shape: PrettyQrSmoothSymbol(
+                            roundFactor: 0,
+                            color: Colors.black,
+                          ),
                         ),
                       ),
                     ),
@@ -1286,13 +1289,38 @@ class _SessionCard extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(width: 8),
-                            Text(
-                              file.status == FileStatus.sending
-                                  ? '${file.savedBytes.asReadableFileSize} / ${file.size.asReadableFileSize}'
-                                  : file.size.asReadableFileSize,
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: colorScheme.onSurfaceVariant,
-                                  ),
+                            Builder(
+                              builder: (context) {
+                                final isSending = file.status == FileStatus.sending;
+                                final hasRefenaScope = isSending && context.findAncestorWidgetOfExactType<RefenaScope>() != null;
+                                if (!hasRefenaScope) {
+                                  return Text(
+                                    isSending
+                                        ? '${file.savedBytes.asReadableFileSize} / ${file.size.asReadableFileSize}'
+                                        : file.size.asReadableFileSize,
+                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                          color: colorScheme.onSurfaceVariant,
+                                        ),
+                                  );
+                                }
+                                return Consumer(
+                                  builder: (context, ref) {
+                                    final progress = ref.watch(progressProvider).getProgress(
+                                          sessionId: 'web_receive_${session.sessionId}',
+                                          fileId: file.id,
+                                        );
+                                    final displayedBytes = (file.size > 0 && progress > 0)
+                                        ? (progress * file.size).round()
+                                        : file.savedBytes;
+                                    return Text(
+                                      '${displayedBytes.asReadableFileSize} / ${file.size.asReadableFileSize}',
+                                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                            color: colorScheme.onSurfaceVariant,
+                                          ),
+                                    );
+                                  },
+                                );
+                              },
                             ),
                             if (file.status == FileStatus.finished && file.path != null) ...[
                               IconButton(

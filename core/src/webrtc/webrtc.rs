@@ -13,7 +13,7 @@ use std::future::Future;
 use std::io::{Read, Write};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, Notify};
 use uuid::Uuid;
 use webrtc::api::APIBuilder;
 use webrtc::data_channel::data_channel_init::RTCDataChannelInit;
@@ -217,11 +217,26 @@ pub async fn send_offer(
         })
     }));
 
+    let low_water_notify = Arc::new(Notify::new());
+    data_channel
+        .set_buffered_amount_low_threshold(LOW_WATER_AMOUNT)
+        .await;
+    {
+        let notify_cb = Arc::clone(&low_water_notify);
+        data_channel.on_buffered_amount_low(Box::new(move || {
+            let notify = Arc::clone(&notify_cb);
+            Box::pin(async move {
+                notify.notify_waiters();
+            })
+        }));
+    }
+
     let mut receive_rx = to_receive_stream(&data_channel, 16);
 
     let send_task = {
         let data_channel = Arc::clone(&data_channel);
         let status_tx = status_tx.clone();
+        let low_water_notify = Arc::clone(&low_water_notify);
         tokio::spawn(async move {
             connected_rx
                 .recv()
@@ -536,10 +551,13 @@ pub async fn send_offer(
                 let result = process_in_chunks(
                     Arc::clone(&data_channel),
                     message.binary_rx,
-                    |data_channel, chunk| async move {
-                        wait_buffer_below_high_water(&data_channel).await;
-                        data_channel.send(&chunk).await?;
-                        Ok(data_channel)
+                    |data_channel, chunk| {
+                        let notify = Arc::clone(&low_water_notify);
+                        async move {
+                            wait_buffer_below_high_water(&data_channel, &notify).await;
+                            data_channel.send(&chunk).await?;
+                            Ok(data_channel)
+                        }
                     },
                 )
                 .await;
@@ -1353,8 +1371,8 @@ fn encode_sdp(s: &str) -> String {
 
 const MAX_SDP_DECOMPRESSED_BYTES: usize = 256 * 1024; // 256 KiB ceiling against zlib bombs
 const MAX_CONTROL_MESSAGE_BYTES: usize = 16 * 1024 * 1024; // 16 MiB ceiling for chunked JSON control frames
-const MAX_BUFFERED_AMOUNT: usize = 1024 * 1024; // 1 MiB SCTP send buffer high-water mark
-const LOW_WATER_AMOUNT: usize = 256 * 1024; // 256 KiB SCTP send buffer resume mark
+const MAX_BUFFERED_AMOUNT: usize = 2 * 1024 * 1024; // 2 MiB SCTP send buffer high-water mark
+const LOW_WATER_AMOUNT: usize = 512 * 1024; // 512 KiB SCTP send buffer resume mark
 
 fn decode_sdp(s: &str) -> Result<String> {
     let decoded_data =
@@ -1391,15 +1409,24 @@ async fn wait_buffer_empty(data_channel: &Arc<RTCDataChannel>) {
     }
 }
 
-async fn wait_buffer_below_high_water(data_channel: &Arc<RTCDataChannel>) {
-    if data_channel.ready_state() == RTCDataChannelState::Open
-        && data_channel.buffered_amount().await >= MAX_BUFFERED_AMOUNT
+async fn wait_buffer_below_high_water(
+    data_channel: &Arc<RTCDataChannel>,
+    low_water_notify: &Arc<Notify>,
+) {
+    if data_channel.ready_state() != RTCDataChannelState::Open
+        || data_channel.buffered_amount().await < MAX_BUFFERED_AMOUNT
     {
-        while data_channel.ready_state() == RTCDataChannelState::Open
-            && data_channel.buffered_amount().await > LOW_WATER_AMOUNT
+        return;
+    }
+    loop {
+        // Register waiter BEFORE checking buffered_amount to prevent lost wakeups.
+        let notified = low_water_notify.notified();
+        if data_channel.ready_state() != RTCDataChannelState::Open
+            || data_channel.buffered_amount().await <= LOW_WATER_AMOUNT
         {
-            tokio::time::sleep(Duration::from_millis(2)).await;
+            break;
         }
+        let _ = tokio::time::timeout(Duration::from_millis(50), notified).await;
     }
 }
 

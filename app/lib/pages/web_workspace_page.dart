@@ -627,14 +627,16 @@ class _ConnectionPanel extends StatelessWidget {
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(color: colorScheme.outlineVariant),
                     ),
-                    child: SizedBox(
-                      width: 156,
-                      height: 156,
-                      child: PrettyQrView.data(
-                        errorCorrectLevel: QrErrorCorrectLevel.Q,
-                        data: primaryUrl!,
-                        decoration: const PrettyQrDecoration(
-                          shape: PrettyQrSmoothSymbol(roundFactor: 0, color: Colors.black),
+                    child: RepaintBoundary(
+                      child: SizedBox(
+                        width: 156,
+                        height: 156,
+                        child: PrettyQrView.data(
+                          errorCorrectLevel: QrErrorCorrectLevel.Q,
+                          data: primaryUrl!,
+                          decoration: const PrettyQrDecoration(
+                            shape: PrettyQrSmoothSymbol(roundFactor: 0, color: Colors.black),
+                          ),
                         ),
                       ),
                     ),

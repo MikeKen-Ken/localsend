@@ -279,5 +279,57 @@ void main() {
       final leftover = await tempDir.list().where((e) => e.path.endsWith('.pulsedrop.part')).toList();
       expect(leftover, isEmpty);
     });
+
+    test('appendChunkStream truncates on overflow and recomputes valid SHA-256 on retry', () async {
+      final first = Uint8List.fromList(List<int>.generate(1024, (i) => i & 0xFF));
+      final second = Uint8List.fromList(List<int>.generate(2048, (i) => (i * 7 + 3) & 0xFF));
+      final full = Uint8List.fromList([...first, ...second]);
+      final expectedHash = sha256.convert(full).toString();
+
+      final snap = await store.initUpload(
+        uploadId: 'stream_rollback',
+        destinationDirectory: tempDir.path,
+        fileName: 'stream.bin',
+        expectedSize: full.length,
+      );
+
+      final r1 = await store.appendChunkStream(
+        uploadId: 'stream_rollback',
+        offset: 0,
+        stream: Stream.fromIterable([first.sublist(0, 400), first.sublist(400)]),
+        maxChunkBytes: 4096,
+      );
+      expect(r1, first.length);
+
+      // Exceed maxChunkBytes mid-stream -> must truncate back to first.length
+      await expectLater(
+        store.appendChunkStream(
+          uploadId: 'stream_rollback',
+          offset: first.length,
+          stream: Stream.fromIterable([Uint8List(900), Uint8List(900)]),
+          maxChunkBytes: 1500,
+        ),
+        throwsA(isA<ChunkedUploadChunkTooLargeException>()),
+      );
+      expect(store.getStatus('stream_rollback')?.receivedBytes, first.length);
+      expect(await File(snap.partPath).length(), first.length);
+
+      // Retry valid second chunk and verify finalize recomputes correct SHA-256 from disk
+      final r2 = await store.appendChunkStream(
+        uploadId: 'stream_rollback',
+        offset: first.length,
+        stream: Stream.fromIterable([second.sublist(0, 1000), second.sublist(1000)]),
+        maxChunkBytes: 4096,
+      );
+      expect(r2, full.length);
+
+      final finalized = await store.finalize(
+        uploadId: 'stream_rollback',
+        expectedSha256: expectedHash,
+        createdDirectories: {},
+      );
+      expect(finalized.sha256, expectedHash);
+      expect(await File(finalized.finalPath).readAsBytes(), full);
+    });
   });
 }

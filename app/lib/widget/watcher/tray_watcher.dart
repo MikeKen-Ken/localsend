@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:localsend_app/provider/window_dimensions_provider.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/native/tray_helper.dart';
+import 'package:localsend_app/util/shared_preferences/shared_preferences_file.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:tray_manager/tray_manager.dart';
 
@@ -61,6 +62,7 @@ class _TrayWatcherState extends State<TrayWatcher> with TrayListener {
           await context.ref.read(windowDimensionProvider).storeCurrentBounds();
         } catch (_) {}
         await destroyTray();
+        SharedPreferencesFile.flushCurrentSync();
         exit(0);
       default:
     }

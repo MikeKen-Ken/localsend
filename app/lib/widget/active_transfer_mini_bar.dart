@@ -103,11 +103,22 @@ class _ActiveTransferMiniBarState extends State<ActiveTransferMiniBar> {
     final sending = target.status == SessionStatus.sending;
     final title = isReceive ? t.progressPage.titleReceiving : t.progressPage.titleSending;
 
-    _updateSpeedSample(
-      sessionId: target.sessionId,
-      status: target.status,
-      currBytes: currBytes,
-    );
+    final capturedSessionId = target.sessionId;
+    final capturedStatus = target.status;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      final prevSpeed = _bytesPerSecond;
+      _updateSpeedSample(
+        sessionId: capturedSessionId,
+        status: capturedStatus,
+        currBytes: currBytes,
+      );
+      if (prevSpeed != _bytesPerSecond) {
+        setState(() {});
+      }
+    });
 
     return TransferMiniPanel(
       title: title,

@@ -1,16 +1,14 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:convert/convert.dart';
-import 'package:crypto/crypto.dart';
 import 'package:gal/gal.dart';
 import 'package:legalize/legalize.dart';
 import 'package:localsend_app/util/file_path_helper.dart';
 import 'package:localsend_app/util/native/channel/android_channel.dart' as android_channel;
 import 'package:localsend_app/util/native/content_uri_helper.dart';
 import 'package:localsend_app/util/native/directories.dart';
+import 'package:localsend_app/util/native/native_hash.dart';
 import 'package:logging/logging.dart';
 import 'package:mime/mime.dart';
 import 'package:path/path.dart' as p;
@@ -135,6 +133,7 @@ Future<(bool, String?)> saveFile({
   int? expectedSize,
   String? expectedSha256,
   void Function(String sha256Hex)? onSha256Computed,
+  bool computeSha256 = true,
   int? androidSdkInt,
   DateTime? lastModified,
   DateTime? lastAccessed,
@@ -186,6 +185,7 @@ Future<(bool, String?)> saveFile({
           expectedSize: expectedSize,
           expectedSha256: expectedSha256,
           onSha256Computed: onSha256Computed,
+          computeSha256: computeSha256,
           onProgress: onProgress,
           writeAsync: (data, offset, length) async {
             final slice = (offset == 0 && length == data.length) ? data : Uint8List.sublistView(data, offset, offset + length);
@@ -215,6 +215,7 @@ Future<(bool, String?)> saveFile({
         expectedSize: expectedSize,
         expectedSha256: expectedSha256,
         onSha256Computed: onSha256Computed,
+        computeSha256: computeSha256,
         onProgress: onProgress,
         lastModified: lastModified,
         lastAccessed: lastAccessed,
@@ -234,6 +235,7 @@ Future<(bool, String?)> saveFile({
       expectedSize: expectedSize,
       expectedSha256: expectedSha256,
       onSha256Computed: onSha256Computed,
+      computeSha256: computeSha256,
       onProgress: onProgress,
       writeAsync: (data, offset, length) async {
         await raf.writeFrom(data, offset, offset + length);
@@ -272,6 +274,7 @@ Future<(bool, String?)> _saveSmallFileAtomically({
   required int expectedSize,
   required String? expectedSha256,
   required void Function(String sha256Hex)? onSha256Computed,
+  required bool computeSha256,
   required void Function(int) onProgress,
   required DateTime? lastModified,
   required DateTime? lastAccessed,
@@ -316,15 +319,20 @@ Future<(bool, String?)> _saveSmallFileAtomically({
     }
 
     final payload = singleChunk ?? assembled ?? Uint8List(0);
-    final actualSha256 = sha256.convert(payload).toString();
     final normalizedExpected = expectedSha256?.trim().toLowerCase();
-    if (normalizedExpected != null && normalizedExpected.isNotEmpty && normalizedExpected != actualSha256) {
-      throw FileSystemException(
-        'SHA-256 mismatch: expected $normalizedExpected, got $actualSha256',
-        destinationPath,
-      );
+    final needHash = computeSha256 || (normalizedExpected != null && normalizedExpected.isNotEmpty) || onSha256Computed != null;
+    if (needHash) {
+      final hasher = StreamingSha256();
+      hasher.add(payload);
+      final actualSha256 = hasher.finishHex();
+      if (normalizedExpected != null && normalizedExpected.isNotEmpty && normalizedExpected != actualSha256) {
+        throw FileSystemException(
+          'SHA-256 mismatch: expected $normalizedExpected, got $actualSha256',
+          destinationPath,
+        );
+      }
+      onSha256Computed?.call(actualSha256);
     }
-    onSha256Computed?.call(actualSha256);
 
     await file.writeAsBytes(payload, flush: false);
 
@@ -388,12 +396,14 @@ Future<(bool, String?)> _saveFile({
   required int? expectedSize,
   required String? expectedSha256,
   required void Function(String sha256Hex)? onSha256Computed,
+  required bool computeSha256,
   required void Function(int) onProgress,
   required Future<void> Function(Uint8List data, int offset, int length) writeAsync,
   required Future<void> Function() close,
 }) async {
-  final digestSink = AccumulatorSink<Digest>();
-  final ByteConversionSink hashInput = sha256.startChunkedConversion(digestSink);
+  final normalizedExpected = expectedSha256?.trim().toLowerCase();
+  final needHash = computeSha256 || (normalizedExpected != null && normalizedExpected.isNotEmpty) || onSha256Computed != null;
+  final StreamingSha256? hasher = needHash ? StreamingSha256() : null;
   var hashClosed = false;
   try {
     int savedBytes = 0;
@@ -419,7 +429,7 @@ Future<(bool, String?)> _saveFile({
         );
       }
 
-      hashInput.add(event);
+      hasher?.add(event);
 
       if (bufferedOffset == 0 && (event.length >= bufferCap || event.length == expectedSize)) {
         // Fast zero-copy direct write when chunk already fills buffer or is the entire small file
@@ -462,17 +472,17 @@ Future<(bool, String?)> _saveFile({
       bufferedOffset = 0;
     }
 
-    hashInput.close();
-    hashClosed = true;
-    final actualSha256 = digestSink.events.single.toString();
-    final normalizedExpected = expectedSha256?.trim().toLowerCase();
-    if (normalizedExpected != null && normalizedExpected.isNotEmpty && normalizedExpected != actualSha256) {
-      throw FileSystemException(
-        'SHA-256 mismatch: expected $normalizedExpected, got $actualSha256',
-        destinationPath,
-      );
+    if (hasher != null) {
+      hashClosed = true;
+      final actualSha256 = hasher.finishHex();
+      if (normalizedExpected != null && normalizedExpected.isNotEmpty && normalizedExpected != actualSha256) {
+        throw FileSystemException(
+          'SHA-256 mismatch: expected $normalizedExpected, got $actualSha256',
+          destinationPath,
+        );
+      }
+      onSha256Computed?.call(actualSha256);
     }
-    onSha256Computed?.call(actualSha256);
 
     await close();
 
@@ -510,9 +520,7 @@ Future<(bool, String?)> _saveFile({
     return (false, destinationPath); // Saved to destination (not gallery)
   } catch (_) {
     if (!hashClosed) {
-      try {
-        hashInput.close();
-      } catch (_) {}
+      hasher?.dispose();
     }
     try {
       await close();

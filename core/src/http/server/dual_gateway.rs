@@ -8,11 +8,14 @@ use hyper::server::conn::http1;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use socket2::{Domain, Protocol, Socket, Type};
+use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{watch, Mutex, OwnedSemaphorePermit, Semaphore};
 use tokio_rustls::TlsAcceptor;
 
 pub const HEADER_PROXY_SECRET: &str = "x-pulsedrop-proxy-secret";
@@ -23,6 +26,96 @@ const PEEK_TIMEOUT: Duration = Duration::from_secs(5);
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(15);
 const UPSTREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_CONCURRENT_CONNECTIONS: usize = 512;
+const MAX_IDLE_UPSTREAM: usize = 32;
+const UPSTREAM_IDLE_TTL: Duration = Duration::from_secs(30);
+
+struct PooledUpstream {
+    sender: hyper::client::conn::http1::SendRequest<Incoming>,
+    last_used: Instant,
+}
+
+struct UpstreamPool {
+    idle: Mutex<VecDeque<PooledUpstream>>,
+}
+
+impl UpstreamPool {
+    fn new() -> Self {
+        Self {
+            idle: Mutex::new(VecDeque::new()),
+        }
+    }
+
+    async fn pop_fresh(&self) -> Option<hyper::client::conn::http1::SendRequest<Incoming>> {
+        let mut guard = self.idle.lock().await;
+        while let Some(mut entry) = guard.pop_front() {
+            if entry.last_used.elapsed() >= UPSTREAM_IDLE_TTL || entry.sender.is_closed() {
+                continue;
+            }
+            if entry.sender.ready().await.is_ok() {
+                return Some(entry.sender);
+            }
+        }
+        None
+    }
+
+    fn put_if_space(&self, sender: hyper::client::conn::http1::SendRequest<Incoming>) {
+        if sender.is_closed() {
+            return;
+        }
+        if let Ok(mut guard) = self.idle.try_lock() {
+            while guard.len() >= MAX_IDLE_UPSTREAM {
+                guard.pop_back();
+            }
+            guard.push_front(PooledUpstream {
+                sender,
+                last_used: Instant::now(),
+            });
+        }
+    }
+}
+
+struct PoolReturnBody {
+    inner: Incoming,
+    sender: Option<hyper::client::conn::http1::SendRequest<Incoming>>,
+    pool: Arc<UpstreamPool>,
+    saw_error: bool,
+}
+
+impl hyper::body::Body for PoolReturnBody {
+    type Data = Bytes;
+    type Error = hyper::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+        match Pin::new(&mut self.inner).poll_frame(cx) {
+            Poll::Ready(Some(Ok(frame))) => Poll::Ready(Some(Ok(frame))),
+            Poll::Ready(Some(Err(err))) => {
+                self.saw_error = true;
+                self.sender = None;
+                Poll::Ready(Some(Err(err)))
+            }
+            Poll::Ready(None) => {
+                if !self.saw_error {
+                    if let Some(sender) = self.sender.take() {
+                        self.pool.put_if_space(sender);
+                    }
+                }
+                Poll::Ready(None)
+            }
+            Poll::Pending => Poll::Pending,
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.inner.size_hint()
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct DualGatewayConfig {
@@ -86,6 +179,7 @@ struct GatewayRuntimeContext {
     tls_acceptor: Option<TlsAcceptor>,
     proxy_secret: Arc<String>,
     conn_semaphore: Arc<Semaphore>,
+    upstream_pool: Arc<UpstreamPool>,
 }
 
 fn bind_ipv6_only_listener(port: u16) -> std::io::Result<TcpListener> {
@@ -131,6 +225,7 @@ pub async fn start_dual_gateway(config: DualGatewayConfig) -> anyhow::Result<Dua
         tls_acceptor,
         proxy_secret: Arc::new(config.proxy_secret),
         conn_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS)),
+        upstream_pool: Arc::new(UpstreamPool::new()),
     };
 
     let (watch_tx, watch_rx) = watch::channel(false);
@@ -244,7 +339,14 @@ async fn handle_connection(
         };
 
         let service = hyper::service::service_fn(move |req| {
-            proxy_request(req, ctx.upstream_addr, client_ip.clone(), "https", ctx.proxy_secret.clone())
+            proxy_request(
+                req,
+                ctx.upstream_addr,
+                client_ip.clone(),
+                "https",
+                ctx.proxy_secret.clone(),
+                ctx.upstream_pool.clone(),
+            )
         });
         let conn = http1::Builder::new()
             .timer(TokioTimer::new())
@@ -261,7 +363,14 @@ async fn handle_connection(
         }
     } else {
         let service = hyper::service::service_fn(move |req| {
-            proxy_request(req, ctx.upstream_addr, client_ip.clone(), "http", ctx.proxy_secret.clone())
+            proxy_request(
+                req,
+                ctx.upstream_addr,
+                client_ip.clone(),
+                "http",
+                ctx.proxy_secret.clone(),
+                ctx.upstream_pool.clone(),
+            )
         });
         let conn = http1::Builder::new()
             .timer(TokioTimer::new())
@@ -279,12 +388,22 @@ async fn handle_connection(
     }
 }
 
+fn header_has_token(headers: &hyper::HeaderMap, name: &HeaderName, token: &str) -> bool {
+    headers
+        .get_all(name)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|s| s.split(','))
+        .any(|part| part.trim().eq_ignore_ascii_case(token))
+}
+
 async fn proxy_request(
     mut req: Request<Incoming>,
     upstream_addr: SocketAddr,
     client_ip: String,
     client_proto: &'static str,
     proxy_secret: Arc<String>,
+    upstream_pool: Arc<UpstreamPool>,
 ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, hyper::Error> {
     let bad_gateway = || {
         Response::builder()
@@ -297,31 +416,45 @@ async fn proxy_request(
             .unwrap()
     };
 
-    let upstream_stream = match tokio::time::timeout(UPSTREAM_CONNECT_TIMEOUT, TcpStream::connect(upstream_addr)).await {
-        Ok(Ok(s)) => s,
-        Ok(Err(err)) => {
-            tracing::warn!("DualGateway upstream connect failed ({}): {}", upstream_addr, err);
-            return Ok(bad_gateway());
-        }
-        Err(_) => {
-            tracing::warn!("DualGateway upstream connect timed out ({})", upstream_addr);
-            return Ok(bad_gateway());
-        }
-    };
-    let _ = upstream_stream.set_nodelay(true);
+    let req_close = header_has_token(req.headers(), &hyper::header::CONNECTION, "close");
 
-    let (mut sender, conn) = match hyper::client::conn::http1::handshake(TokioIo::new(upstream_stream)).await {
-        Ok(pair) => pair,
-        Err(err) => {
-            tracing::warn!("DualGateway upstream handshake failed: {}", err);
-            return Ok(bad_gateway());
+    let mut sender = match upstream_pool.pop_fresh().await {
+        Some(pooled) => pooled,
+        None => {
+            let upstream_stream = match tokio::time::timeout(
+                UPSTREAM_CONNECT_TIMEOUT,
+                TcpStream::connect(upstream_addr),
+            )
+            .await
+            {
+                Ok(Ok(s)) => s,
+                Ok(Err(err)) => {
+                    tracing::warn!("DualGateway upstream connect failed ({}): {}", upstream_addr, err);
+                    return Ok(bad_gateway());
+                }
+                Err(_) => {
+                    tracing::warn!("DualGateway upstream connect timed out ({})", upstream_addr);
+                    return Ok(bad_gateway());
+                }
+            };
+            let _ = upstream_stream.set_nodelay(true);
+
+            let (sender, conn) =
+                match hyper::client::conn::http1::handshake(TokioIo::new(upstream_stream)).await {
+                    Ok(pair) => pair,
+                    Err(err) => {
+                        tracing::warn!("DualGateway upstream handshake failed: {}", err);
+                        return Ok(bad_gateway());
+                    }
+                };
+            tokio::spawn(async move {
+                if let Err(err) = conn.await {
+                    tracing::debug!("DualGateway upstream conn closed: {}", err);
+                }
+            });
+            sender
         }
     };
-    tokio::spawn(async move {
-        if let Err(err) = conn.await {
-            tracing::debug!("DualGateway upstream conn closed: {}", err);
-        }
-    });
 
     // Strip any untrusted spoofing headers from remote client before injecting verified headers.
     let headers = req.headers_mut();
@@ -341,7 +474,32 @@ async fn proxy_request(
     );
 
     match sender.send_request(req).await {
-        Ok(resp) => Ok(resp.map(|b| b.boxed())),
+        Ok(resp) => {
+            let resp_close = header_has_token(resp.headers(), &hyper::header::CONNECTION, "close");
+            let is_sse = resp
+                .headers()
+                .get(hyper::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .map(|v| v.to_ascii_lowercase().contains("text/event-stream"))
+                .unwrap_or(false);
+            let can_reuse = !req_close
+                && !resp_close
+                && !is_sse
+                && resp.status() != StatusCode::SWITCHING_PROTOCOLS;
+
+            if can_reuse {
+                let (parts, body) = resp.into_parts();
+                let pooled_body = PoolReturnBody {
+                    inner: body,
+                    sender: Some(sender),
+                    pool: upstream_pool,
+                    saw_error: false,
+                };
+                Ok(Response::from_parts(parts, pooled_body.boxed()))
+            } else {
+                Ok(resp.map(|b| b.boxed()))
+            }
+        }
         Err(err) => {
             tracing::warn!("DualGateway upstream request failed: {}", err);
             Ok(bad_gateway())
@@ -683,5 +841,73 @@ qqsPsY3pRq93zkKNx1xRtURBiJEvA/Js2+hHWrU=
         rebound_handle.shutdown_and_wait().await;
 
         let _ = upstream_stop.send(());
+    }
+
+    #[tokio::test]
+    async fn upstream_keepalive_pool_reuses_loopback_connection() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let accept_count = Arc::new(AtomicUsize::new(0));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_port = listener.local_addr().unwrap().port();
+        let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+
+        let counter_clone = accept_count.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = &mut stop_rx => break,
+                    res = listener.accept() => {
+                        let Ok((stream, _)) = res else { break };
+                        counter_clone.fetch_add(1, Ordering::SeqCst);
+                        tokio::spawn(async move {
+                            let svc = hyper::service::service_fn(|_req: Request<Incoming>| async move {
+                                Ok::<_, hyper::Error>(Response::new(
+                                    Full::new(Bytes::from_static(b"ok"))
+                                        .map_err(|never| -> hyper::Error { match never {} })
+                                        .boxed(),
+                                ))
+                            });
+                            let _ = http1::Builder::new()
+                                .keep_alive(true)
+                                .serve_connection(TokioIo::new(stream), svc)
+                                .await;
+                        });
+                    }
+                }
+            }
+        });
+
+        let handle = start_dual_gateway(DualGatewayConfig {
+            listen_port: 0,
+            upstream_port,
+            tls_config: None,
+            proxy_secret: "pool-secret".to_string(),
+        })
+        .await
+        .unwrap();
+        let port = handle.bound_port();
+
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        for _ in 0..5 {
+            let text = client
+                .get(format!("http://127.0.0.1:{}/ping", port))
+                .send()
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap();
+            assert_eq!(text, "ok");
+        }
+
+        assert_eq!(
+            accept_count.load(Ordering::SeqCst),
+            1,
+            "expected all 5 sequential proxied requests to reuse a single pooled upstream connection"
+        );
+
+        handle.shutdown_and_wait().await;
+        let _ = stop_tx.send(());
     }
 }

@@ -382,10 +382,40 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     );
 
     final queue = Queue<SendingFile>()..addAll(files.values);
-    final isolateCount = ref.read(parentIsolateProvider).uploadIsolateCount;
+    var isolateCount = ref.read(parentIsolateProvider).uploadIsolateCount;
+    final desiredIsolates = files.length > 1 ? (files.length < maxUploadIsolateCount ? files.length : maxUploadIsolateCount) : 1;
+    if (isolateCount > 0 && isolateCount < desiredIsolates) {
+      await ref.redux(parentIsolateProvider).dispatchAsync(EnsureUploadIsolatesAction(desiredIsolates));
+      isolateCount = ref.read(parentIsolateProvider).uploadIsolateCount;
+    }
     final maxPipelineConcurrency = isolateCount <= 0 ? 1 : isolateCount * 4;
     final workerCount = files.length < maxPipelineConcurrency ? (files.isEmpty ? 1 : files.length) : maxPipelineConcurrency;
-    _logger.info('Sending ${files.length} files using $workerCount concurrent workers across $isolateCount isolates');
+    _logger.info('Sending ${files.length} files using $workerCount concurrent workers across $isolateCount isolates (large capped at 3)');
+
+    // Tiered concurrency: tiny files run at full pipeline width while large files (>512 KiB)
+    // share a 3-slot semaphore to prevent disk/buffer thrashing.
+    const largeFileThresholdBytes = 512 * 1024;
+    const maxLargeFileConcurrency = 3;
+    var activeLargeFiles = 0;
+    final largeWaiters = Queue<Completer<void>>();
+
+    Future<void> acquireLargeSlot() async {
+      if (activeLargeFiles < maxLargeFileConcurrency) {
+        activeLargeFiles++;
+        return;
+      }
+      final completer = Completer<void>();
+      largeWaiters.add(completer);
+      await completer.future;
+    }
+
+    void releaseLargeSlot() {
+      if (largeWaiters.isNotEmpty) {
+        largeWaiters.removeFirst().complete();
+      } else if (activeLargeFiles > 0) {
+        activeLargeFiles--;
+      }
+    }
 
     final futures = List.generate(workerCount, (workerIndex) async {
       final isolateIndex = isolateCount <= 0 ? 0 : workerIndex % isolateCount;
@@ -399,12 +429,26 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
           break;
         }
 
-        await sendFile(
-          sessionId: sessionId,
-          isolateIndex: isolateIndex,
-          file: file,
-          isRetry: false,
-        );
+        final isLarge = file.file.size > largeFileThresholdBytes;
+        if (isLarge) {
+          await acquireLargeSlot();
+        }
+        final bool shouldContinue;
+        try {
+          shouldContinue = await sendFile(
+            sessionId: sessionId,
+            isolateIndex: isolateIndex,
+            file: file,
+            isRetry: false,
+          );
+        } finally {
+          if (isLarge) {
+            releaseLargeSlot();
+          }
+        }
+        if (!shouldContinue) {
+          break;
+        }
       }
     });
 
@@ -514,10 +558,16 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       _logger.info('Sending ${file.file.fileName}');
     }
 
-    state = state.updateSession(
-      sessionId: sessionId,
-      state: (s) => s?.withFileStatus(file.file.id, FileStatus.sending, null),
-    );
+    final isLargeBatchTinyFile = !isRetry &&
+        (state[sessionId]?.files.length ?? 0) > 16 &&
+        file.file.size >= 0 &&
+        file.file.size <= 256 * 1024;
+    if (!isLargeBatchTinyFile) {
+      state = state.updateSession(
+        sessionId: sessionId,
+        state: (s) => s?.withFileStatus(file.file.id, FileStatus.sending, null),
+      );
+    }
 
     final taskResult = ref
         .redux(parentIsolateProvider)

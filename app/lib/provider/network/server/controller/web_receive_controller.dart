@@ -18,6 +18,7 @@ import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/network/server/controller/common.dart';
 import 'package:localsend_app/provider/network/server/controller/short_code_controller.dart';
 import 'package:localsend_app/provider/network/server/server_utils.dart';
+import 'package:localsend_app/provider/progress_provider.dart';
 import 'package:localsend_app/provider/receive_history_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/util/chunked_upload_store.dart';
@@ -640,11 +641,12 @@ class WebReceiveController {
         expectedSize: receivingFile.size >= 0 ? receivingFile.size : null,
         onSha256Computed: (digest) => computedSha256 = digest,
         onProgress: (savedBytes) {
-          _updateSessionFile(
-            sessionId,
-            fileId,
-            (file) => file.copyWith(savedBytes: savedBytes),
-          );
+          server.ref.notifier(progressProvider).setProgress(
+                sessionId: 'web_receive_$sessionId',
+                fileId: fileId,
+                progress: receivingFile.size > 0 ? savedBytes / receivingFile.size : 1,
+                fileSize: receivingFile.size >= 0 ? receivingFile.size : null,
+              );
         },
         createdDirectories: session.createdDirectories,
         androidSdkInt: server.ref.read(deviceInfoProvider).androidSdkInt,
@@ -662,6 +664,12 @@ class WebReceiveController {
           sha256: computedSha256,
         ),
       );
+      server.ref.notifier(progressProvider).setProgress(
+            sessionId: 'web_receive_$sessionId',
+            fileId: fileId,
+            progress: 1,
+            fileSize: receivingFile.size >= 0 ? receivingFile.size : null,
+          );
 
       unawaited(
         server.ref
@@ -793,11 +801,12 @@ class WebReceiveController {
       isImage: file.fileType == FileType.image,
       androidSdkInt: server.ref.read(deviceInfoProvider).androidSdkInt,
       onProgress: (savedBytes) {
-        _updateSessionFile(
-          session.sessionId,
-          file.id,
-          (f) => f.copyWith(status: FileStatus.sending, savedBytes: savedBytes, errorMessage: null),
-        );
+        server.ref.notifier(progressProvider).setProgress(
+              sessionId: 'web_receive_${session.sessionId}',
+              fileId: file.id,
+              progress: file.size > 0 ? savedBytes / file.size : 1,
+              fileSize: file.size >= 0 ? file.size : null,
+            );
       },
     );
   }
@@ -837,9 +846,13 @@ class WebReceiveController {
       return await request.respondJson(400, message: 'Invalid offset.');
     }
 
-    final chunkBytes = await request.readBytesBoundedOrRespond413(kDefaultWebUploadChunkSize);
-    if (chunkBytes == null) {
-      return;
+    if (request.contentLength > kDefaultWebUploadChunkSize) {
+      request.response.persistentConnection = false;
+      request.response.headers.set(HttpHeaders.connectionHeader, 'close');
+      return await request.respondJson(
+        HttpStatus.requestEntityTooLarge,
+        message: 'Chunk exceeds maximum size of $kDefaultWebUploadChunkSize bytes.',
+      );
     }
 
     final latestSession = _webReceiveState?.sessions[validated.session.sessionId];
@@ -869,12 +882,32 @@ class WebReceiveController {
         );
       }
 
-      final receivedBytes = await _chunkedStore.appendChunk(
+      var responded413 = false;
+      Future<void> send413() async {
+        if (responded413) {
+          return;
+        }
+        responded413 = true;
+        request.response
+          ..persistentConnection = false
+          ..statusCode = HttpStatus.requestEntityTooLarge
+          ..headers.set(HttpHeaders.connectionHeader, 'close')
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode({'message': 'Chunk exceeds maximum size of $kDefaultWebUploadChunkSize bytes.'}));
+        await request.response.flush();
+        await request.response.close();
+      }
+
+      final receivedBytes = await _chunkedStore.appendChunkStream(
         uploadId: validated.uploadId,
         offset: offset,
-        bytes: chunkBytes,
+        stream: request,
+        maxChunkBytes: kDefaultWebUploadChunkSize,
+        onChunkTooLarge: send413,
       );
       return await request.respondJson(200, body: {'receivedBytes': receivedBytes});
+    } on ChunkedUploadChunkTooLargeException {
+      return;
     } on ChunkedUploadBusyException catch (e) {
       return await request.respondJson(409, message: e.toString());
     } on ChunkedUploadNotFoundException catch (e) {
@@ -1086,7 +1119,9 @@ class WebReceiveController {
       (oldState) => oldState?.copyWith(webReceiveState: null),
     );
     if (current != null) {
+      final progressNotifier = server.ref.notifier(progressProvider);
       for (final session in current.sessions.values) {
+        progressNotifier.removeSession('web_receive_${session.sessionId}');
         final controller = session.responseHandler;
         if (controller != null && !controller.isClosed) {
           controller.add(false);
