@@ -2,7 +2,7 @@ use crate::http::server::TlsConfig;
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Empty};
-use hyper::body::Incoming;
+use hyper::body::{Body, Incoming};
 use hyper::header::{HeaderName, HeaderValue};
 use hyper::server::conn::http1;
 use hyper::{Request, Response, StatusCode};
@@ -46,8 +46,11 @@ impl UpstreamPool {
     }
 
     async fn pop_fresh(&self) -> Option<hyper::client::conn::http1::SendRequest<Incoming>> {
-        let mut guard = self.idle.lock().await;
-        while let Some(mut entry) = guard.pop_front() {
+        loop {
+            let entry = { self.idle.lock().await.pop_front() };
+            let Some(mut entry) = entry else {
+                return None;
+            };
             if entry.last_used.elapsed() >= UPSTREAM_IDLE_TTL || entry.sender.is_closed() {
                 continue;
             }
@@ -55,7 +58,6 @@ impl UpstreamPool {
                 return Some(entry.sender);
             }
         }
-        None
     }
 
     fn put_if_space(&self, sender: hyper::client::conn::http1::SendRequest<Incoming>) {
@@ -75,7 +77,7 @@ impl UpstreamPool {
 }
 
 struct PoolReturnBody {
-    inner: Incoming,
+    inner: Option<Incoming>,
     sender: Option<hyper::client::conn::http1::SendRequest<Incoming>>,
     pool: Arc<UpstreamPool>,
     saw_error: bool,
@@ -91,7 +93,12 @@ impl PoolReturnBody {
 
 impl Drop for PoolReturnBody {
     fn drop(&mut self) {
-        if !self.saw_error && self.inner.is_end_stream() {
+        let done = match &self.inner {
+            Some(b) => b.is_end_stream(),
+            None => true,
+        };
+        self.inner = None;
+        if !self.saw_error && done {
             self.return_sender();
         }
     }
@@ -105,19 +112,26 @@ impl hyper::body::Body for PoolReturnBody {
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
-        match Pin::new(&mut self.inner).poll_frame(cx) {
+        let next = match self.inner.as_mut() {
+            Some(inner) => Pin::new(inner).poll_frame(cx),
+            None => return Poll::Ready(None),
+        };
+        match next {
             Poll::Ready(Some(Ok(frame))) => {
-                if self.inner.is_end_stream() {
+                if matches!(&self.inner, Some(b) if b.is_end_stream()) {
+                    self.inner = None;
                     self.return_sender();
                 }
                 Poll::Ready(Some(Ok(frame)))
             }
             Poll::Ready(Some(Err(err))) => {
                 self.saw_error = true;
+                self.inner = None;
                 self.sender = None;
                 Poll::Ready(Some(Err(err)))
             }
             Poll::Ready(None) => {
+                self.inner = None;
                 if !self.saw_error {
                     self.return_sender();
                 }
@@ -128,11 +142,17 @@ impl hyper::body::Body for PoolReturnBody {
     }
 
     fn is_end_stream(&self) -> bool {
-        self.inner.is_end_stream()
+        match &self.inner {
+            Some(b) => b.is_end_stream(),
+            None => true,
+        }
     }
 
     fn size_hint(&self) -> hyper::body::SizeHint {
-        self.inner.size_hint()
+        match &self.inner {
+            Some(b) => b.size_hint(),
+            None => hyper::body::SizeHint::with_exact(0),
+        }
     }
 }
 
@@ -509,7 +529,7 @@ async fn proxy_request(
             if can_reuse {
                 let (parts, body) = resp.into_parts();
                 let pooled_body = PoolReturnBody {
-                    inner: body,
+                    inner: Some(body),
                     sender: Some(sender),
                     pool: upstream_pool,
                     saw_error: false,
