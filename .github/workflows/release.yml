@@ -41,7 +41,7 @@ permissions:
 
 env:
   FLUTTER_VERSION: "3.38.10"
-  RUST_VERSION: "1.91.0"
+  RUST_VERSION: "1.93.1"
   APK_BUILD_DIR: "/tmp/build"
 
 jobs:
@@ -100,10 +100,9 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
 
       - name: Install Rust
-        uses: actions-rs/toolchain@v1
+        uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: stable
-          override: ${{ env.RUST_VERSION }}
+          toolchain: ${{ env.RUST_VERSION }}
 
       - name: Check rust-toolchain.toml
         working-directory: ${{ env.APK_BUILD_DIR }}/app
@@ -143,10 +142,9 @@ jobs:
           channel: "stable"
 
       - name: Install Rust
-        uses: actions-rs/toolchain@v1
+        uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: stable
-          override: ${{ env.RUST_VERSION }}
+          toolchain: ${{ env.RUST_VERSION }}
 
       - name: Check rust-toolchain.toml
         working-directory: app
@@ -224,10 +222,9 @@ jobs:
           channel: "stable"
 
       - name: Install Rust
-        uses: actions-rs/toolchain@v1
+        uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: stable
-          override: ${{ env.RUST_VERSION }}
+          toolchain: ${{ env.RUST_VERSION }}
 
       - name: Check rust-toolchain.toml
         working-directory: app
@@ -326,10 +323,9 @@ jobs:
           channel: "stable"
 
       - name: Install Rust
-        uses: actions-rs/toolchain@v1
+        uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: stable
-          override: ${{ env.RUST_VERSION }}
+          toolchain: ${{ env.RUST_VERSION }}
 
       - name: Check rust-toolchain.toml
         working-directory: app
@@ -393,13 +389,18 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
-          # 3.38.2+ supports VS 2026 on windows-latest; pin 3.38.10 to match CI.
-          flutter-version: "3.38.10"
+          # 3.38.2+ supports VS 2026 on windows-latest; pin to match CI.
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: "stable"
 
       - name: Dependencies
         working-directory: app
         run: flutter pub get
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
 
       - name: Build MSIX helper package
         run: .\scripts\compile_windows_msix_helper.ps1

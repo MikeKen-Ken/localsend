@@ -62,6 +62,7 @@ final _logger = Logger('ReceiveController');
 /// Handles all requests for receiving files.
 class ReceiveController {
   final ServerUtils server;
+  final Set<String> _inFlightUploadFileIds = <String>{};
 
   ReceiveController(this.server);
 
@@ -179,7 +180,10 @@ class ReceiveController {
     required int port,
     required bool https,
   }) async {
-    final payload = await request.readAsString();
+    final payload = await request.readStringBoundedOrRespond413(64 * 1024);
+    if (payload == null) {
+      return;
+    }
     final RegisterDto requestDto;
     try {
       requestDto = RegisterDto.fromJson(jsonDecode(payload));
@@ -237,7 +241,10 @@ class ReceiveController {
 
     final PrepareUploadRequestDto dto;
     try {
-      final payload = await request.readAsString();
+      final payload = await request.readStringBoundedOrRespond413(2 * 1024 * 1024);
+      if (payload == null) {
+        return;
+      }
       dto = PrepareUploadRequestDto.fromJson(jsonDecode(payload));
     } catch (e) {
       return await request.respondJson(400, message: 'Request body malformed');
@@ -521,8 +528,14 @@ class ReceiveController {
       return await request.respondJson(409, message: 'File already received or in progress');
     }
 
+    final flightKey = '${receiveState.sessionId}:$fileId';
+    if (!_inFlightUploadFileIds.add(flightKey)) {
+      return await request.respondJson(409, message: 'File already received or in progress');
+    }
+
     final expectedSize = receivingFile.file.size;
     if (expectedSize >= 0 && request.contentLength >= 0 && request.contentLength != expectedSize) {
+      _inFlightUploadFileIds.remove(flightKey);
       _logger.warning('Content-Length mismatch for $fileId: header=${request.contentLength}, declared=$expectedSize');
       return await request.respondJson(400, message: 'Content-Length mismatch');
     }
@@ -530,133 +543,137 @@ class ReceiveController {
     // begin of actual file transfer (must derive from latest oldState.session to prevent lost updates across concurrent uploads!)
     // For tiny files (<= 256 KiB) in large multi-file batches, skip the sub-millisecond intermediate FileStatus.sending full-map clone
     // if startTime is already recorded, cutting O(N^2) session map allocations in half.
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
-    final isLargeBatchTinyFile = receiveState.files.length > 16 && expectedSize >= 0 && expectedSize <= 256 * 1024;
-    if (!isLargeBatchTinyFile || server.getStateOrNull()?.session?.startTime == null || server.getStateOrNull()?.session?.status != SessionStatus.sending) {
-      server.setState(
-        (oldState) {
-          final currentSession = oldState?.session;
-          if (currentSession == null) {
-            return oldState;
-          }
-          if (isLargeBatchTinyFile && currentSession.startTime != null && currentSession.status == SessionStatus.sending) {
-            return oldState;
-          }
-          final currentEntry = currentSession.files[fileId] ?? receivingFile;
-          return oldState!.copyWith(
-            session: currentSession.copyWith(
-              files: {...currentSession.files}
-                ..update(
-                  fileId,
-                  (_) => currentEntry.copyWith(
-                    status: FileStatus.sending,
-                    errorMessage: null,
-                  ),
-                ),
-              startTime: currentSession.startTime ?? nowMs,
-              status: SessionStatus.sending, // in case it was finishedWithErrors and user retries a failed file
-            ),
-          );
-        },
-      );
-    }
-    final fileType = receivingFile.file.fileType;
-    final shouldSaveToGallery = receiveState.saveToGallery && (fileType == FileType.image || fileType == FileType.video);
-
     String? filePath;
     bool savedToGallery = false;
-    String? computedSha256;
+    final fileType = receivingFile.file.fileType;
+    final shouldSaveToGallery = receiveState.saveToGallery && (fileType == FileType.image || fileType == FileType.video);
     try {
-      _logger.info('Saving ${receivingFile.file.fileName}');
-
-      (savedToGallery, filePath) = await saveFile(
-        destinationDirectory: receiveState.destinationDirectory,
-        fileName: receivingFile.desiredName!,
-        saveToGallery: shouldSaveToGallery,
-        isImage: fileType == FileType.image,
-        stream: request,
-        expectedSize: expectedSize >= 0 ? expectedSize : null,
-        expectedSha256: receivingFile.file.hash,
-        onSha256Computed: (digest) => computedSha256 = digest,
-        onProgress: (savedBytes) {
-          if (expectedSize > 0) {
-            server.ref
-                .notifier(progressProvider)
-                .setProgress(
-                  sessionId: receiveState.sessionId,
-                  fileId: fileId,
-                  progress: savedBytes / expectedSize,
-                  fileSize: expectedSize,
-                );
-          }
-        },
-        lastModified: receivingFile.file.metadata?.lastModified,
-        lastAccessed: receivingFile.file.metadata?.lastAccessed,
-        androidSdkInt: server.ref.read(deviceInfoProvider).androidSdkInt,
-        createdDirectories: receiveState.createdDirectories,
-      );
-      final currentSessionAfterSave = server.getStateOrNull()?.session;
-      if (currentSessionAfterSave == null || !allowedStates.contains(currentSessionAfterSave.status)) {
-        return await request.respondJson(500, message: 'Server is in invalid state');
-      }
-      server.setState(
-        (oldState) => oldState?.copyWith(
-          session: oldState.session?.fileFinished(
-            fileId: fileId,
-            status: FileStatus.finished,
-            path: filePath,
-            savedToGallery: savedToGallery,
-            errorMessage: null,
-          ),
-        ),
-      );
-
-      // Track in history: update in-memory state immediately and coalesce disk writes off the HTTP critical path
-      unawaited(
-        server.ref
-            .redux(receiveHistoryProvider)
-            .dispatchAsync(
-              AddHistoryEntryAction(
-                entryId: fileId,
-                fileName: receivingFile.desiredName!,
-                fileType: receivingFile.file.fileType,
-                path: filePath,
-                savedToGallery: savedToGallery,
-                isMessage: false,
-                fileSize: receivingFile.file.size,
-                senderAlias: receiveState.senderAlias,
-                senderFingerprint: receiveState.sender.fingerprint,
-                senderAvatarUrl: receiveState.sender.avatarUrl,
-                senderDeviceType: receiveState.sender.deviceType,
-                sha256: computedSha256,
-                timestamp: DateTime.now().toUtc(),
-                persistImmediately: false,
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final isLargeBatchTinyFile = receiveState.files.length > 16 && expectedSize >= 0 && expectedSize <= 256 * 1024;
+      if (!isLargeBatchTinyFile || server.getStateOrNull()?.session?.startTime == null || server.getStateOrNull()?.session?.status != SessionStatus.sending) {
+        server.setState(
+          (oldState) {
+            final currentSession = oldState?.session;
+            if (currentSession == null) {
+              return oldState;
+            }
+            if (isLargeBatchTinyFile && currentSession.startTime != null && currentSession.status == SessionStatus.sending) {
+              return oldState;
+            }
+            final currentEntry = currentSession.files[fileId] ?? receivingFile;
+            return oldState!.copyWith(
+              session: currentSession.copyWith(
+                files: {...currentSession.files}
+                  ..update(
+                    fileId,
+                    (_) => currentEntry.copyWith(
+                      status: FileStatus.sending,
+                      errorMessage: null,
+                    ),
+                  ),
+                startTime: currentSession.startTime ?? nowMs,
+                status: SessionStatus.sending, // in case it was finishedWithErrors and user retries a failed file
               ),
-            ),
-      );
+            );
+          },
+        );
+      }
 
-      _logger.info('Saved ${receivingFile.file.fileName}.');
-    } catch (e, st) {
-      server.setState(
-        (oldState) => oldState?.copyWith(
-          session: oldState.session?.fileFinished(
-            fileId: fileId,
-            status: FileStatus.failed,
-            path: null,
-            savedToGallery: false,
-            errorMessage: e.toString(),
+      String? computedSha256;
+      try {
+        _logger.info('Saving ${receivingFile.file.fileName}');
+
+        (savedToGallery, filePath) = await saveFile(
+          destinationDirectory: receiveState.destinationDirectory,
+          fileName: receivingFile.desiredName!,
+          saveToGallery: shouldSaveToGallery,
+          isImage: fileType == FileType.image,
+          stream: request,
+          expectedSize: expectedSize >= 0 ? expectedSize : null,
+          expectedSha256: receivingFile.file.hash,
+          onSha256Computed: (digest) => computedSha256 = digest,
+          onProgress: (savedBytes) {
+            if (expectedSize > 0) {
+              server.ref
+                  .notifier(progressProvider)
+                  .setProgress(
+                    sessionId: receiveState.sessionId,
+                    fileId: fileId,
+                    progress: savedBytes / expectedSize,
+                    fileSize: expectedSize,
+                  );
+            }
+          },
+          lastModified: receivingFile.file.metadata?.lastModified,
+          lastAccessed: receivingFile.file.metadata?.lastAccessed,
+          androidSdkInt: server.ref.read(deviceInfoProvider).androidSdkInt,
+          createdDirectories: receiveState.createdDirectories,
+        );
+        final currentSessionAfterSave = server.getStateOrNull()?.session;
+        if (currentSessionAfterSave == null || !allowedStates.contains(currentSessionAfterSave.status)) {
+          return await request.respondJson(500, message: 'Server is in invalid state');
+        }
+        server.setState(
+          (oldState) => oldState?.copyWith(
+            session: oldState.session?.fileFinished(
+              fileId: fileId,
+              status: FileStatus.finished,
+              path: filePath,
+              savedToGallery: savedToGallery,
+              errorMessage: null,
+            ),
           ),
-        ),
-      );
-      server.ref
-          .notifier(progressProvider)
-          .setProgress(
-            sessionId: receiveState.sessionId,
-            fileId: fileId,
-            progress: 0,
-            fileSize: expectedSize >= 0 ? expectedSize : null,
-          );
-      _logger.severe('Failed to save file', e, st);
+        );
+
+        // Track in history: update in-memory state immediately and coalesce disk writes off the HTTP critical path
+        unawaited(
+          server.ref
+              .redux(receiveHistoryProvider)
+              .dispatchAsync(
+                AddHistoryEntryAction(
+                  entryId: fileId,
+                  fileName: receivingFile.desiredName!,
+                  fileType: receivingFile.file.fileType,
+                  path: filePath,
+                  savedToGallery: savedToGallery,
+                  isMessage: false,
+                  fileSize: receivingFile.file.size,
+                  senderAlias: receiveState.senderAlias,
+                  senderFingerprint: receiveState.sender.fingerprint,
+                  senderAvatarUrl: receiveState.sender.avatarUrl,
+                  senderDeviceType: receiveState.sender.deviceType,
+                  sha256: computedSha256,
+                  timestamp: DateTime.now().toUtc(),
+                  persistImmediately: false,
+                ),
+              ),
+        );
+
+        _logger.info('Saved ${receivingFile.file.fileName}.');
+      } catch (e, st) {
+        server.setState(
+          (oldState) => oldState?.copyWith(
+            session: oldState.session?.fileFinished(
+              fileId: fileId,
+              status: FileStatus.failed,
+              path: null,
+              savedToGallery: false,
+              errorMessage: e.toString(),
+            ),
+          ),
+        );
+        server.ref
+            .notifier(progressProvider)
+            .setProgress(
+              sessionId: receiveState.sessionId,
+              fileId: fileId,
+              progress: 0,
+              fileSize: expectedSize >= 0 ? expectedSize : null,
+            );
+        _logger.severe('Failed to save file', e, st);
+      }
+    } finally {
+      _inFlightUploadFileIds.remove(flightKey);
     }
 
     final fileSucceeded = server.getStateOrNull()?.session?.files[fileId]?.status == FileStatus.finished;
@@ -759,6 +776,7 @@ class ReceiveController {
       }
 
       _cancelBySender(server);
+      _inFlightUploadFileIds.clear();
       return await request.respondJson(200);
     } else {
       // We are not receiving files so we may be sending files.
@@ -817,19 +835,24 @@ class ReceiveController {
         _logger.severe('Failed to show from tray', e);
       });
 
-      // ignore: unawaited_futures
-      request.readAsString().then((body) async {
-        if (body.isEmpty) {
-          return;
+      final body = await request.readStringBoundedOrRespond413(64 * 1024);
+      if (body == null) {
+        return;
+      }
+      if (body.isNotEmpty) {
+        try {
+          final jsonBody = jsonDecode(body);
+          if (jsonBody is Map<String, dynamic>) {
+            final List<String> args = (jsonBody['args'] as List?)?.cast<String>() ?? <String>[];
+            final filesAdded = await server.ref.redux(selectedSendingFilesProvider).dispatchAsyncTakeResult(LoadSelectionFromArgsAction(args));
+            if (filesAdded) {
+              server.ref.redux(homePageControllerProvider).dispatch(ChangeTabAction(HomeTab.send));
+            }
+          }
+        } catch (e) {
+          _logger.warning('Failed to parse /show request body', e);
         }
-
-        final Map<String, dynamic> jsonBody = jsonDecode(body);
-        final List<String> args = (jsonBody['args'] as List?)?.cast<String>() ?? <String>[];
-        final filesAdded = await server.ref.redux(selectedSendingFilesProvider).dispatchAsyncTakeResult(LoadSelectionFromArgsAction(args));
-        if (filesAdded) {
-          server.ref.redux(homePageControllerProvider).dispatch(ChangeTabAction(HomeTab.send));
-        }
-      });
+      }
 
       return await request.respondJson(200);
     }
@@ -913,6 +936,7 @@ class ReceiveController {
   }
 
   void closeSession() {
+    _inFlightUploadFileIds.clear();
     final session = server.getStateOrNull()?.session;
     if (session == null) {
       return;

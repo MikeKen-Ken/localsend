@@ -89,9 +89,9 @@ class ServerService extends Notifier<ServerState?> {
   late final _webWorkspaceController = WebWorkspaceController(_serverUtils);
   late final _shortCodeController = ShortCodeController(
     _serverUtils,
-    getHttpSharePort: () => _sendController.httpSharePort,
-    getHttpReceivePort: () => _webReceiveController.httpReceivePort,
-    getHttpWorkspacePort: () => _webWorkspaceController.httpWorkspacePort,
+    getHttpSharePort: () => state?.dualProtocolEnabled == true ? state?.port : _sendController.httpSharePort,
+    getHttpReceivePort: () => state?.dualProtocolEnabled == true ? state?.port : _webReceiveController.httpReceivePort,
+    getHttpWorkspacePort: () => state?.dualProtocolEnabled == true ? state?.port : _webWorkspaceController.httpWorkspacePort,
   );
 
   RustDualGatewayHandle? _dualGatewayHandle;
@@ -203,7 +203,7 @@ class ServerService extends Notifier<ServerState?> {
         trustedProxySecret: proxySecret,
       );
 
-      final gatewayHandle = RustDualGateway.tryStart(
+      final gatewayHandle = await RustDualGateway.tryStart(
         listenPort: port,
         upstreamPort: loopbackHttp.port,
         proxySecret: proxySecret,
@@ -216,7 +216,9 @@ class ServerService extends Notifier<ServerState?> {
         server = loopbackSimple;
         boundPort = gatewayHandle.boundPort;
         dualProtocolEnabled = true;
-        _logger.info('Rust dual-protocol gateway started. (Port: $boundPort, HTTP+HTTPS same port, upstream: ${loopbackHttp.port})');
+        _logger.info(
+          'Rust dual-protocol gateway started. (Port: $boundPort, HTTP+HTTPS same port, ipv6: ${gatewayHandle.ipv6Enabled}, upstream: ${loopbackHttp.port})',
+        );
       } else {
         await loopbackSimple.close();
       }

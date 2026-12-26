@@ -32,6 +32,7 @@ class WebSendPage extends StatefulWidget {
 class _WebSendPageState extends State<WebSendPage> with Refena {
   _ServerState _stateEnum = _ServerState.initializing;
   bool _encrypted = false;
+  bool _didRestartServer = false;
   String? _initializedError;
 
   @override
@@ -52,13 +53,18 @@ class _WebSendPageState extends State<WebSendPage> with Refena {
     });
     await sleepAsync(500);
     try {
-      await ref
-          .notifier(serverProvider)
-          .restartServer(
-            alias: settings.alias,
-            port: settings.port,
-            https: _encrypted,
-          );
+      final currentServer = ref.read(serverProvider);
+      final canReuseRunningServer = currentServer != null && (currentServer.dualProtocolEnabled || currentServer.https == _encrypted);
+      if (!canReuseRunningServer) {
+        await ref
+            .notifier(serverProvider)
+            .restartServer(
+              alias: settings.alias,
+              port: settings.port,
+              https: _encrypted,
+            );
+        _didRestartServer = true;
+      }
       await ref.notifier(serverProvider).initializeWebSend(widget.files);
       if (beforeAutoAccept != null) {
         ref.notifier(serverProvider).setWebSendAutoAccept(beforeAutoAccept);
@@ -77,9 +83,14 @@ class _WebSendPageState extends State<WebSendPage> with Refena {
     }
   }
 
-  /// Web share uses unencrypted http, so we need to revert to the previous state.
+  /// Web share uses unencrypted http, so we need to revert to the previous state
+  /// only when this page restarted the server.
   Future<void> _revertServerState() async {
-    await ref.notifier(serverProvider).restartServerFromSettings();
+    if (_didRestartServer) {
+      await ref.notifier(serverProvider).restartServerFromSettings();
+    } else {
+      ref.notifier(serverProvider).clearWebSend();
+    }
   }
 
   @override

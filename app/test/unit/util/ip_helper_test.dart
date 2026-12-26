@@ -1,5 +1,5 @@
+import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/util/ip_helper.dart';
-import 'package:test/test.dart';
 
 void main() {
   group('IPv6 & LAN helpers', () {

@@ -152,6 +152,32 @@ bool isPrivateOrLanIp(String rawIp) {
   return false;
 }
 
+/// Normalizes [rawIp] into a rate-limit bucket key.
+///
+/// External public IPv6 addresses are grouped by `/64` prefix so rotating interface
+/// identifiers within the same allocation cannot bypass per-client rate limiting.
+String rateLimitKeyForIp(String rawIp) {
+  final clean = stripIpv6ZoneId(rawIp.trim());
+  final parsed = InternetAddress.tryParse(clean);
+  if (parsed == null) {
+    return clean;
+  }
+
+  final bytes = parsed.rawAddress;
+  if (parsed.type == InternetAddressType.IPv6 && bytes.length == 16) {
+    final isV4Mapped = bytes.sublist(0, 10).every((b) => b == 0) && bytes[10] == 0xFF && bytes[11] == 0xFF;
+    if (isV4Mapped) {
+      return '${bytes[12]}.${bytes[13]}.${bytes[14]}.${bytes[15]}';
+    }
+    if (!isPrivateOrLanIp(clean)) {
+      String hextet(int offset) => ((bytes[offset] << 8) | bytes[offset + 1]).toRadixString(16).padLeft(4, '0');
+      return '${hextet(0)}:${hextet(2)}:${hextet(4)}:${hextet(6)}::/64';
+    }
+  }
+
+  return clean;
+}
+
 class IpHelper {
   /// Sorts Ip addresses with first being the most likely primary local address
   /// Currently,

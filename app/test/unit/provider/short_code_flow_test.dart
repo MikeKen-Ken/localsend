@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -7,6 +6,7 @@ import 'package:common/model/device.dart';
 import 'package:common/model/device_info_result.dart';
 import 'package:common/model/file_type.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/features/avatar/avatar_provider.dart';
 import 'package:localsend_app/model/cross_file.dart';
 import 'package:localsend_app/model/persistence/color_mode.dart';
@@ -26,7 +26,6 @@ import 'package:localsend_app/util/short_code_client.dart';
 import 'package:localsend_app/util/simple_server.dart';
 import 'package:mockito/mockito.dart';
 import 'package:refena_flutter/refena_flutter.dart';
-import 'package:test/test.dart';
 
 import '../../mocks.mocks.dart';
 
@@ -434,6 +433,46 @@ void main() {
         code: activeCode,
       );
       expect(manualTailRes.status, ShortCodeResolveStatus.matched);
+    });
+
+    test('blocks oversized resolve JSON with 413 and blocks Sec-Fetch-Dest image without consuming attempts', () async {
+      await host.webReceiveController.initializeWebReceive(
+        maxUses: 3,
+        destinationDirectoryOverride: host.tempDir.path,
+      );
+      final code = host.serverState!.webReceiveState!.shortCode;
+      final wrongCode = code == '000000' ? '111111' : '000000';
+
+      // 1) Sec-Fetch-Dest: image on GET /<code> returns 403 and does NOT increment failed attempts
+      final cli = HttpClient();
+      try {
+        final req = await cli.getUrl(host.uri('/$wrongCode'));
+        req.headers.set('sec-fetch-dest', 'image');
+        final res = await req.close();
+        await res.drain<void>();
+        expect(res.statusCode, HttpStatus.forbidden);
+        expect(host.serverState!.webReceiveState!.shortCodeGuard.totalFailedAttempts, 0);
+
+        // 2) Cross-site POST to /short-code/resolve returns 403 without consuming attempts
+        final crossReq = await cli.postUrl(host.uri(shortCodeResolveRoute));
+        crossReq.headers.set('sec-fetch-site', 'cross-site');
+        crossReq.headers.contentType = ContentType.json;
+        crossReq.write(jsonEncode({'code': wrongCode}));
+        final crossRes = await crossReq.close();
+        await crossRes.drain<void>();
+        expect(crossRes.statusCode, HttpStatus.forbidden);
+        expect(host.serverState!.webReceiveState!.shortCodeGuard.totalFailedAttempts, 0);
+
+        // 3) Oversized body (>16 KiB) returns 413
+        final bigReq = await cli.postUrl(host.uri(shortCodeResolveRoute));
+        bigReq.headers.contentType = ContentType.json;
+        bigReq.write(jsonEncode({'code': wrongCode, 'pad': 'x' * (20 * 1024)}));
+        final bigRes = await bigReq.close();
+        await bigRes.drain<void>();
+        expect(bigRes.statusCode, HttpStatus.requestEntityTooLarge);
+      } finally {
+        cli.close(force: true);
+      }
     });
   });
 }

@@ -345,8 +345,11 @@ class WebReceiveController {
     }
 
     final Map<String, dynamic> body;
+    final rawBody = await request.readStringBoundedOrRespond413(512 * 1024);
+    if (rawBody == null) {
+      return;
+    }
     try {
-      final rawBody = await request.readAsString();
       final decoded = jsonDecode(rawBody);
       if (decoded is! Map<String, dynamic>) {
         return await request.respondJson(400, message: 'Request body malformed.');
@@ -839,17 +842,29 @@ class WebReceiveController {
       return;
     }
 
+    final latestSession = _webReceiveState?.sessions[validated.session.sessionId];
+    final latestFile = latestSession?.files[validated.file.id];
+    if (latestSession == null ||
+        (latestSession.status != SessionStatus.sending && latestSession.status != SessionStatus.finishedWithErrors) ||
+        latestFile == null ||
+        (latestFile.status != FileStatus.queue && latestFile.status != FileStatus.sending)) {
+      return await request.respondJson(409, message: 'Upload session is no longer active.');
+    }
+    if (offset > 0 && _chunkedStore.getStatus(validated.uploadId) == null) {
+      return await request.respondJson(404, message: 'Chunked upload not found or aborted.');
+    }
+
     try {
       await _ensureChunkedUploadInitialized(
-        session: validated.session,
-        file: validated.file,
+        session: latestSession,
+        file: latestFile,
         uploadId: validated.uploadId,
       );
 
-      if (validated.file.status == FileStatus.queue) {
+      if (latestFile.status == FileStatus.queue) {
         _updateSessionFile(
-          validated.session.sessionId,
-          validated.file.id,
+          latestSession.sessionId,
+          latestFile.id,
           (f) => f.copyWith(status: FileStatus.sending, errorMessage: null),
         );
       }
@@ -885,8 +900,11 @@ class WebReceiveController {
 
     String? expectedSha256 = request.uri.queryParameters['sha256'];
     if (expectedSha256 == null) {
+      final bodyStr = await request.readStringBoundedOrRespond413(16 * 1024);
+      if (bodyStr == null) {
+        return;
+      }
       try {
-        final bodyStr = await request.readAsString();
         if (bodyStr.trim().isNotEmpty) {
           final decoded = jsonDecode(bodyStr);
           if (decoded is Map && decoded['sha256'] is String) {
@@ -896,10 +914,22 @@ class WebReceiveController {
       } catch (_) {}
     }
 
+    final latestSession = _webReceiveState?.sessions[validated.session.sessionId];
+    final latestFile = latestSession?.files[validated.file.id];
+    if (latestSession == null ||
+        (latestSession.status != SessionStatus.sending && latestSession.status != SessionStatus.finishedWithErrors) ||
+        latestFile == null ||
+        (latestFile.status != FileStatus.queue && latestFile.status != FileStatus.sending)) {
+      return await request.respondJson(409, message: 'Upload session is no longer active.');
+    }
+    if (latestFile.size > 0 && _chunkedStore.getStatus(validated.uploadId) == null) {
+      return await request.respondJson(404, message: 'Chunked upload not found or aborted.');
+    }
+
     try {
       await _ensureChunkedUploadInitialized(
-        session: validated.session,
-        file: validated.file,
+        session: latestSession,
+        file: latestFile,
         uploadId: validated.uploadId,
       );
 

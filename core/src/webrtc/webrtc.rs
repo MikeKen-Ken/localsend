@@ -18,6 +18,7 @@ use uuid::Uuid;
 use webrtc::api::APIBuilder;
 use webrtc::data_channel::data_channel_init::RTCDataChannelInit;
 use webrtc::data_channel::data_channel_message::DataChannelMessage;
+use webrtc::data_channel::data_channel_state::RTCDataChannelState;
 use webrtc::data_channel::RTCDataChannel;
 use webrtc::ice_transport::ice_server::RTCIceServer;
 use webrtc::peer_connection::configuration::RTCConfiguration;
@@ -543,6 +544,9 @@ pub async fn send_offer(
                 )
                 .await;
 
+                // Drain already-returned file acks so >16 files never backpressure the bounded receive channel.
+                while receive_rx.try_recv().is_ok() {}
+
                 if let Err(e) = result {
                     let _ = error_tx
                         .send(RTCFileError {
@@ -558,7 +562,7 @@ pub async fn send_offer(
 
             send_delimiter(&data_channel).await?;
 
-            receive_rx.recv().await;
+            let _ = tokio::time::timeout(Duration::from_secs(5), receive_rx.recv()).await;
 
             Ok(())
         })
@@ -1130,6 +1134,26 @@ where
         }
     }
 
+    if let Some(mut dangling) = file_state.take() {
+        drop(dangling.binary_tx.take());
+        if dangling.overflow_error.is_none() && dangling.received_bytes != dangling.size {
+            let err_msg = format!(
+                "Incomplete file transfer before channel closed: received {} of {} bytes",
+                dangling.received_bytes, dangling.size
+            );
+            let _ = error_tx
+                .send(RTCFileError {
+                    file_id: dangling.file_id.clone(),
+                    error: err_msg,
+                })
+                .await;
+            return Err(anyhow::anyhow!(
+                "Channel closed with incomplete file: {}",
+                dangling.file_id
+            ));
+        }
+    }
+
     Ok(())
 }
 
@@ -1151,7 +1175,12 @@ async fn create_peer_connection(
     let (done_tx, done_rx) = mpsc::channel::<()>(1);
 
     peer_connection.on_peer_connection_state_change(Box::new(move |s: RTCPeerConnectionState| {
-        if s == RTCPeerConnectionState::Disconnected {
+        if matches!(
+            s,
+            RTCPeerConnectionState::Disconnected
+                | RTCPeerConnectionState::Failed
+                | RTCPeerConnectionState::Closed
+        ) {
             let _ = done_tx.try_send(());
         }
         Box::pin(async {})
@@ -1355,14 +1384,20 @@ fn is_delimiter(msg: &DataChannelMessage) -> bool {
 }
 
 async fn wait_buffer_empty(data_channel: &Arc<RTCDataChannel>) {
-    while data_channel.buffered_amount().await != 0 {
+    while data_channel.ready_state() == RTCDataChannelState::Open
+        && data_channel.buffered_amount().await != 0
+    {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
 
 async fn wait_buffer_below_high_water(data_channel: &Arc<RTCDataChannel>) {
-    if data_channel.buffered_amount().await >= MAX_BUFFERED_AMOUNT {
-        while data_channel.buffered_amount().await > LOW_WATER_AMOUNT {
+    if data_channel.ready_state() == RTCDataChannelState::Open
+        && data_channel.buffered_amount().await >= MAX_BUFFERED_AMOUNT
+    {
+        while data_channel.ready_state() == RTCDataChannelState::Open
+            && data_channel.buffered_amount().await > LOW_WATER_AMOUNT
+        {
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
     }
@@ -1427,8 +1462,10 @@ async fn receive_string_from_chunks(
     receive_rx: &mut mpsc::Receiver<DataChannelMessage>,
 ) -> Result<Bytes> {
     let mut buffer = BytesMut::new();
+    let mut saw_delimiter = false;
     while let Some(msg) = receive_rx.recv().await {
         if msg.is_string {
+            saw_delimiter = true;
             break;
         }
 
@@ -1439,6 +1476,10 @@ async fn receive_string_from_chunks(
         }
 
         buffer.extend_from_slice(&msg.data);
+    }
+
+    if !saw_delimiter {
+        return Err(anyhow::anyhow!("Channel closed before string delimiter"));
     }
 
     Ok(buffer.freeze())

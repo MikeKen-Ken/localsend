@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -10,6 +9,7 @@ import 'package:common/model/file_status.dart';
 import 'package:common/model/file_type.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/features/avatar/avatar_provider.dart';
 import 'package:localsend_app/model/cross_file.dart';
 import 'package:localsend_app/model/persistence/color_mode.dart';
@@ -28,7 +28,6 @@ import 'package:localsend_app/util/short_code_client.dart';
 import 'package:localsend_app/util/simple_server.dart';
 import 'package:mockito/mockito.dart';
 import 'package:refena_flutter/refena_flutter.dart';
-import 'package:test/test.dart';
 
 import '../../mocks.mocks.dart';
 
@@ -675,6 +674,77 @@ void main() {
       } finally {
         await sock.close();
       }
+    });
+
+    test('short-circuits manual approval on first decline and rejects offset > 0 chunk after abort with 404', () async {
+      final harness = await _WorkspaceHarness.start();
+      addTearDown(harness.dispose);
+
+      await harness.workspaceController.initializeWebWorkspace(
+        autoAcceptUploads: false,
+        destinationDirectoryOverride: harness.tempDir.path,
+      );
+      final token = harness.serverState!.webWorkspaceState!.shareToken;
+
+      // 1) Multi-file manual approval: declining the first file immediately resolves the pending HTTP init request
+      final initFuture = _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceUploadInitRoute, {'token': token}),
+        jsonBody: {
+          'files': [
+            {'fileName': 'a.bin', 'size': 16},
+            {'fileName': 'b.bin', 'size': 16},
+          ],
+        },
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final pendingIds = harness.serverState!.webWorkspaceState!.receivedFiles.keys.toList();
+      expect(pendingIds, hasLength(2));
+
+      harness.workspaceController.declineUpload(pendingIds.first);
+      final initRes = await initFuture.timeout(const Duration(seconds: 2));
+      expect(initRes.statusCode, HttpStatus.forbidden);
+      for (final id in pendingIds) {
+        final item = harness.serverState!.webWorkspaceState!.receivedFiles[id]!;
+        expect(item.status, FileStatus.skipped);
+        expect(item.approvalHandler, isNull);
+      }
+
+      // 2) Switch to auto-accept, init, and verify offset > 0 chunk without existing chunked session returns 404
+      harness.workspaceController.setAutoAcceptUploads(true);
+      final okInit = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceUploadInitRoute, {'token': token}),
+        jsonBody: {
+          'files': [
+            {'fileName': 'recheck.bin', 'size': 100},
+          ],
+        },
+      );
+      final filesMap = (jsonDecode(utf8.decode(okInit.body)) as Map<String, dynamic>)['files'] as Map<String, dynamic>;
+      final fid = filesMap.keys.single;
+      final ftok = filesMap[fid] as String;
+
+      final orphanChunk = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceUploadChunkRoute, {'token': token, 'fileId': fid, 'fileToken': ftok, 'offset': '10'}),
+        rawBody: List.filled(10, 2),
+      );
+      expect(orphanChunk.statusCode, HttpStatus.notFound);
+
+      final orphanFinish = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceUploadFinishRoute, {'token': token, 'fileId': fid, 'fileToken': ftok}),
+      );
+      expect(orphanFinish.statusCode, HttpStatus.notFound);
+
+      final c0 = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceUploadChunkRoute, {'token': token, 'fileId': fid, 'fileToken': ftok, 'offset': '0'}),
+        rawBody: List.filled(10, 1),
+      );
+      expect(c0.statusCode, 200);
+      await harness.workspaceController.clearWebWorkspace();
     });
   });
 }

@@ -4,11 +4,11 @@ import 'dart:io';
 
 import 'package:common/api_route_builder.dart';
 import 'package:common/constants.dart';
-import 'package:common/isolate.dart';
 import 'package:common/model/device.dart';
 import 'package:common/model/dto/multicast_dto.dart';
 import 'package:common/model/dto/register_dto.dart';
 import 'package:common/src/isolate/child/http_provider.dart';
+import 'package:common/src/isolate/child/sync_provider.dart';
 import 'package:common/util/network_interfaces.dart';
 import 'package:common/util/sleep.dart';
 import 'package:logging/logging.dart';

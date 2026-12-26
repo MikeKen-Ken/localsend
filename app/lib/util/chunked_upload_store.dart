@@ -160,6 +160,8 @@ class ChunkedUploadStore {
   final Future<String> Function() _cacheDirectoryProvider;
   final Map<String, _ChunkedUploadEntry> _entries = {};
   final Map<String, Future<ChunkedUploadSessionSnapshot>> _initInFlight = {};
+  final Set<String> _abortedInitIds = <String>{};
+  int _cleanupGeneration = 0;
   Timer? _idleCleanupTimer;
 
   ChunkedUploadStore({
@@ -211,8 +213,11 @@ class ChunkedUploadStore {
       return inFlight;
     }
 
+    final generation = _cleanupGeneration;
+    _abortedInitIds.remove(uploadId);
     final future = _initUploadInternal(
       uploadId: uploadId,
+      generation: generation,
       destinationDirectory: destinationDirectory,
       fileName: fileName,
       expectedSize: expectedSize,
@@ -222,16 +227,26 @@ class ChunkedUploadStore {
       onProgress: onProgress,
     );
     _initInFlight[uploadId] = future;
-    future.whenComplete(() {
-      if (_initInFlight[uploadId] == future) {
-        _initInFlight.remove(uploadId);
-      }
-    });
+    unawaited(
+      future.then<void>(
+        (_) {
+          if (_initInFlight[uploadId] == future) {
+            _initInFlight.remove(uploadId);
+          }
+        },
+        onError: (Object _, StackTrace __) {
+          if (_initInFlight[uploadId] == future) {
+            _initInFlight.remove(uploadId);
+          }
+        },
+      ),
+    );
     return future;
   }
 
   Future<ChunkedUploadSessionSnapshot> _initUploadInternal({
     required String uploadId,
+    required int generation,
     required String destinationDirectory,
     required String fileName,
     required int expectedSize,
@@ -267,6 +282,11 @@ class ChunkedUploadStore {
     // Create empty staging file immediately so disk permissions/path issues surface at init.
     final raf = await File(partPath).open(mode: FileMode.write);
     await raf.close();
+
+    if (generation != _cleanupGeneration || _abortedInitIds.remove(uploadId)) {
+      await _deletePartFile(partPath);
+      throw ChunkedUploadNotFoundException(uploadId);
+    }
 
     final entry = _ChunkedUploadEntry(
       uploadId: uploadId,
@@ -485,9 +505,29 @@ class ChunkedUploadStore {
   }
 
   Future<void> abort(String uploadId) async {
+    final inFlight = _initInFlight[uploadId];
+    if (inFlight != null) {
+      _abortedInitIds.add(uploadId);
+    }
     final entry = _entries.remove(uploadId);
     _cancelIdleTimerIfEmpty();
     if (entry == null) {
+      if (inFlight != null) {
+        try {
+          await inFlight;
+        } catch (_) {}
+        final lateEntry = _entries.remove(uploadId);
+        _cancelIdleTimerIfEmpty();
+        if (lateEntry != null) {
+          await lateEntry.enqueue(() async {
+            lateEntry.closed = true;
+            try {
+              lateEntry.hashInput.close();
+            } catch (_) {}
+            await _deletePartFile(lateEntry.partPath);
+          });
+        }
+      }
       return;
     }
     await entry.enqueue(() async {
@@ -513,10 +553,22 @@ class ChunkedUploadStore {
   }
 
   Future<void> cleanupAll() async {
+    _cleanupGeneration++;
+    final pendingInFlight = _initInFlight.values.toList();
     final ids = _entries.keys.toList();
     for (final id in ids) {
       await abort(id);
     }
+    for (final future in pendingInFlight) {
+      try {
+        await future;
+      } catch (_) {}
+    }
+    final lateIds = _entries.keys.toList();
+    for (final id in lateIds) {
+      await abort(id);
+    }
+    _abortedInitIds.clear();
     _idleCleanupTimer?.cancel();
     _idleCleanupTimer = null;
   }

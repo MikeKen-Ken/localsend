@@ -2,9 +2,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/util/chunked_upload_store.dart';
 import 'package:localsend_app/util/streaming_zip_writer.dart';
-import 'package:test/test.dart';
 
 void main() {
   test('Wave 2 streaming ZIP & 8 MB chunked upload throughput benchmark (32 MiB)', () async {

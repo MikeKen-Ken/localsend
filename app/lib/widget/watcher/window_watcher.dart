@@ -71,7 +71,7 @@ class _WindowWatcherState extends State<WindowWatcher> with WindowListener, Widg
   }
 
   void _scheduleSaveBounds() {
-    if (!checkPlatformIsDesktop() || !_windowReady) {
+    if (!checkPlatformIsDesktop() || !_windowReady || WindowDimensionsController.isRestoringStartupState) {
       return;
     }
     _saveDebounceTimer?.cancel();
@@ -82,7 +82,7 @@ class _WindowWatcherState extends State<WindowWatcher> with WindowListener, Widg
 
   Future<void> _saveBoundsNow() async {
     _saveDebounceTimer?.cancel();
-    if (!checkPlatformIsDesktop()) {
+    if (!checkPlatformIsDesktop() || WindowDimensionsController.isRestoringStartupState) {
       return;
     }
     try {

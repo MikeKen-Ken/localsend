@@ -1,7 +1,24 @@
 import 'dart:io';
 
 import 'package:localsend_app/provider/network/server/server_utils.dart';
+import 'package:localsend_app/util/ip_helper.dart';
 import 'package:localsend_app/util/simple_server.dart';
+
+const int _maxPinAttemptRecords = 512;
+
+void _evictPinAttemptIfFull(Map<String, int> attemptsMap, String newKey) {
+  if (attemptsMap.length < _maxPinAttemptRecords || attemptsMap.containsKey(newKey)) {
+    return;
+  }
+  String? evictKey;
+  for (final entry in attemptsMap.entries) {
+    if (entry.value < 3) {
+      evictKey = entry.key;
+      break;
+    }
+  }
+  attemptsMap.remove(evictKey ?? attemptsMap.keys.first);
+}
 
 /// Responds with 401 or 429 if the pin is invalid or too many attempts.
 /// Returns true if the pin is correct, or if no pin is set.
@@ -12,7 +29,8 @@ Future<bool> checkPin({
   required HttpRequest request,
 }) async {
   if (pin != null) {
-    final attempts = pinAttempts[request.ip] ?? 0;
+    final key = rateLimitKeyForIp(request.ip);
+    final attempts = pinAttempts[key] ?? 0;
     if (attempts >= 3) {
       await request.respondJson(429, message: 'Too many attempts.');
       return false;
@@ -21,7 +39,8 @@ Future<bool> checkPin({
     final requestPin = request.uri.queryParameters['pin'];
     if (requestPin != pin) {
       if (requestPin?.isNotEmpty ?? false) {
-        pinAttempts[request.ip] = attempts + 1;
+        _evictPinAttemptIfFull(pinAttempts, key);
+        pinAttempts[key] = attempts + 1;
 
         if (attempts == 2) {
           // it was 2 before incrementing
@@ -49,8 +68,8 @@ Future<bool> checkPinWithAtomicUpdate({
   if (pin == null) {
     return true;
   }
-  final ip = request.ip;
-  final currentAttempts = readPinAttempts()[ip] ?? 0;
+  final key = rateLimitKeyForIp(request.ip);
+  final currentAttempts = readPinAttempts()[key] ?? 0;
   if (currentAttempts >= 3) {
     await request.respondJson(429, message: 'Too many attempts.');
     return false;
@@ -62,12 +81,13 @@ Future<bool> checkPinWithAtomicUpdate({
     if (requestPin?.isNotEmpty ?? false) {
       updatePinAttempts((latest) {
         final next = Map<String, int>.from(latest);
-        final latestAttempts = next[ip] ?? 0;
+        final latestAttempts = next[key] ?? 0;
         if (latestAttempts >= 3) {
           shouldRateLimit = true;
           return next;
         }
-        next[ip] = latestAttempts + 1;
+        _evictPinAttemptIfFull(next, key);
+        next[key] = latestAttempts + 1;
         if (latestAttempts >= 2) {
           shouldRateLimit = true;
         }

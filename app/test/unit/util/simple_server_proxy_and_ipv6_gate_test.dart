@@ -9,7 +9,7 @@ import 'package:common/model/dto/file_dto.dart';
 import 'package:common/model/file_type.dart';
 import 'package:dart_mappable/dart_mappable.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_test/flutter_test.dart' show TestWidgetsFlutterBinding;
+import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/features/avatar/avatar_provider.dart';
 import 'package:localsend_app/features/avatar/avatar_server_helper.dart';
 import 'package:localsend_app/features/avatar/avatar_service.dart';
@@ -29,7 +29,6 @@ import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/util/simple_server.dart';
 import 'package:mockito/mockito.dart';
 import 'package:refena_flutter/refena_flutter.dart';
-import 'package:test/test.dart';
 
 import '../../mocks.mocks.dart';
 
@@ -229,7 +228,10 @@ void main() {
         setState: (b) => serverState = b(serverState),
       );
 
-      final sendController = SendController(serverUtils);
+      final sendController = SendController(
+        serverUtils,
+        loadAsset: (asset) async => asset,
+      );
       final shortCodeController = ShortCodeController(
         serverUtils,
         loadAsset: (asset) async => asset,

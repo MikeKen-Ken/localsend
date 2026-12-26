@@ -78,7 +78,7 @@ class FileDtoMapper extends SimpleMapper<FileDto> {
       fileName: map['fileName'] as String,
       size: map['size'] as int,
       fileType: fileType,
-      hash: map['hash'] as String?,
+      hash: (map['sha256'] ?? map['hash']) as String?,
       preview: map['preview'] as String?,
       metadata: switch (map['metadata']) {
         Map<String, dynamic> metadata => FileMetadataMapper.fromJson(metadata),
@@ -95,6 +95,7 @@ class FileDtoMapper extends SimpleMapper<FileDto> {
       'size': self.size,
       'fileType': self.lookupMime(),
       if (self.hash != null) 'hash': self.hash,
+      if (self.hash != null) 'sha256': self.hash,
       if (self.preview != null) 'preview': self.preview,
       if (self.metadata != null) 'metadata': self.metadata!.toJson(),
     };

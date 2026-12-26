@@ -468,6 +468,11 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       return false;
     }
 
+    final currentFile = state[sessionId]?.files[file.file.id];
+    if (currentFile == null || currentFile.status == FileStatus.sending || currentFile.status == FileStatus.finished) {
+      return true;
+    }
+
     final remoteSessionId = state[sessionId]!.remoteSessionId;
     final target = state[sessionId]!.target;
 

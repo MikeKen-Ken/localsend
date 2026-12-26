@@ -137,14 +137,21 @@ Future<RefenaContainer> preInit(List<String> args) async {
       startHidden = await isLaunchedAsLoginItem() && await getLaunchAtLoginMinimized();
     }
 
+    if (startHidden) {
+      WindowDimensionsController.pendingMaximizeOnShow = shouldStartMaximized;
+    } else {
+      WindowDimensionsController.isRestoringStartupState = true;
+    }
+
     doWhenWindowReady(() {
       if (startHidden) {
         unawaited(hideToTray());
       } else {
         unawaited(() async {
-          await showFromTray();
-          if (shouldStartMaximized) {
-            await WindowManager.instance.maximize();
+          try {
+            await showFromTray(maximize: shouldStartMaximized);
+          } finally {
+            WindowDimensionsController.isRestoringStartupState = false;
           }
         }());
       }

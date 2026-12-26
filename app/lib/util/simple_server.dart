@@ -168,7 +168,10 @@ extension RequestExt on HttpRequest {
 
   /// Streams request body up to [maxBytes], immediately flushing a 413 response
   /// before canceling the request stream if the payload exceeds [maxBytes].
-  Future<Uint8List?> readBytesBoundedOrRespond413(int maxBytes) async {
+  Future<Uint8List?> readBytesBoundedOrRespond413(
+    int maxBytes, {
+    String? tooLargeMessage,
+  }) async {
     Future<void> rejectTooLarge() async {
       response.persistentConnection = false;
       response.headers.set(HttpHeaders.connectionHeader, 'close');
@@ -176,7 +179,7 @@ extension RequestExt on HttpRequest {
       response.headers.contentType = ContentType.json;
       response.write(
         jsonEncode({
-          'message': 'Chunk exceeds maximum size of $maxBytes bytes.',
+          'message': tooLargeMessage ?? 'Chunk exceeds maximum size of $maxBytes bytes.',
         }),
       );
       await response.flush();
@@ -228,6 +231,21 @@ extension RequestExt on HttpRequest {
     );
 
     return completer.future;
+  }
+
+  /// Reads UTF-8 request body up to [maxBytes], returning `null` after sending 413 if exceeded.
+  Future<String?> readStringBoundedOrRespond413(
+    int maxBytes, {
+    String? tooLargeMessage,
+  }) async {
+    final bytes = await readBytesBoundedOrRespond413(
+      maxBytes,
+      tooLargeMessage: tooLargeMessage ?? 'Request body exceeds maximum size of $maxBytes bytes.',
+    );
+    if (bytes == null) {
+      return null;
+    }
+    return utf8.decode(bytes);
   }
 
   /// Syntax sugar for creating an API response.

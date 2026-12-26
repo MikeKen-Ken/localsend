@@ -6,7 +6,7 @@ import 'package:common/model/dto/prepare_upload_request_dto.dart';
 import 'package:common/model/dto/prepare_upload_response_dto.dart';
 import 'package:common/model/file_type.dart';
 import 'package:dart_mappable/dart_mappable.dart';
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   MapperContainer.globals.use(const FileDtoMapper());
@@ -136,6 +136,38 @@ void main() {
       expect(parsed.files.length, 1);
       expect(parsed.files.values.first.fileType, FileType.apk);
     });
+
+    test('should parse sha256, legacy hash, and prefer sha256 when both exist', () {
+      Map<String, dynamic> buildDto(Map<String, dynamic> fileExtra) => {
+            'info': {
+              'alias': 'Nice Banana',
+              'deviceModel': 'Samsung',
+              'deviceType': 'mobile',
+            },
+            'files': {
+              'f1': {
+                'id': 'f1',
+                'fileName': 'demo.bin',
+                'size': 42,
+                'fileType': 'application/octet-stream',
+                ...fileExtra,
+              },
+            },
+          };
+
+      expect(
+        PrepareUploadRequestDto.fromJson(buildDto({'sha256': 'rust-sha'})).files['f1']?.hash,
+        'rust-sha',
+      );
+      expect(
+        PrepareUploadRequestDto.fromJson(buildDto({'hash': 'dart-hash'})).files['f1']?.hash,
+        'dart-hash',
+      );
+      expect(
+        PrepareUploadRequestDto.fromJson(buildDto({'sha256': 'rust-sha', 'hash': 'dart-hash'})).files['f1']?.hash,
+        'rust-sha',
+      );
+    });
   });
 
   group('serialize PrepareUploadRequestDto', () {
@@ -183,6 +215,8 @@ void main() {
       expect(serialized['info']['deviceType'], 'mobile');
       expect(serialized['files'].length, 2);
       expect(serialized['files']['some id']['fileType'], 'image/jpeg');
+      expect(serialized['files']['some id']['sha256'], '*hash*');
+      expect(serialized['files']['some id']['hash'], '*hash*');
       expect(serialized['files']['some id 2']['fileType'], 'application/vnd.android.package-archive');
       expect(serialized['files']['some id 2']['metadata'], {
         'modified': '2020-01-01T00:00:00.000Z',

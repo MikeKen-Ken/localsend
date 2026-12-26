@@ -3,9 +3,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/util/chunked_upload_store.dart';
 import 'package:path/path.dart' as p;
-import 'package:test/test.dart';
 
 void main() {
   group('ChunkedUploadStore', () {
@@ -167,6 +167,38 @@ void main() {
       }
     });
 
+    test('repeated high-concurrency identical filename finalizes never collide (TOCTOU stress)', () async {
+      const rounds = 5;
+      const count = 16;
+      for (var round = 0; round < rounds; round++) {
+        final roundDir = await Directory.systemTemp.createTemp('chunked_toctou_stress_${round}_');
+        addTearDown(() async {
+          if (await roundDir.exists()) {
+            await roundDir.delete(recursive: true);
+          }
+        });
+        final futures = List.generate(count, (idx) async {
+          final uploadId = 'stress_${round}_$idx';
+          final payload = Uint8List.fromList([round, idx, ...List.filled(62, (round * 31 + idx) & 0xFF)]);
+          await store.initUpload(
+            uploadId: uploadId,
+            destinationDirectory: roundDir.path,
+            fileName: 'same_name.bin',
+            expectedSize: payload.length,
+          );
+          await store.appendChunk(uploadId: uploadId, offset: 0, bytes: payload);
+          return store.finalize(uploadId: uploadId, createdDirectories: {});
+        });
+        final results = await Future.wait(futures);
+        final paths = results.map((r) => r.finalPath).toSet();
+        expect(paths, hasLength(count));
+        for (var i = 0; i < count; i++) {
+          final expected = [round, i, ...List.filled(62, (round * 31 + i) & 0xFF)];
+          expect(await File(results[i].finalPath).readAsBytes(), expected);
+        }
+      }
+    });
+
     test('coalesces concurrent initUpload calls, cleans up stale .part files, and stages content:// in cache dir', () async {
       // 1. Concurrent initUpload on same uploadId coalesces onto the same staging file
       final initFutures = List.generate(
@@ -224,6 +256,28 @@ void main() {
       );
       expect(safSnap.partPath.startsWith(cacheDir.path), isTrue);
       expect(File(safSnap.partPath).existsSync(), isTrue);
+    });
+
+    test('abort racing with initUpload prevents late .part resurrection', () async {
+      final initFuture = store
+          .initUpload(
+            uploadId: 'race_abort_init',
+            destinationDirectory: tempDir.path,
+            fileName: 'race.bin',
+            expectedSize: 128,
+          )
+          .then<Object?>((snap) => snap)
+          .catchError((Object err) => err);
+      await store.abort('race_abort_init');
+      final outcome = await initFuture;
+      if (outcome is ChunkedUploadSessionSnapshot) {
+        expect(store.getStatus('race_abort_init'), isNull);
+      } else {
+        expect(outcome, isA<ChunkedUploadNotFoundException>());
+      }
+      expect(store.getStatus('race_abort_init'), isNull);
+      final leftover = await tempDir.list().where((e) => e.path.endsWith('.pulsedrop.part')).toList();
+      expect(leftover, isEmpty);
     });
   });
 }

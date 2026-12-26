@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:common/api_route_builder.dart';
 import 'package:common/constants.dart';
@@ -12,14 +11,15 @@ import 'package:common/model/dto/info_dto.dart';
 import 'package:common/model/dto/receive_request_response_dto.dart';
 import 'package:common/model/file_type.dart';
 import 'package:common/util/stream.dart';
+import 'package:flutter/services.dart';
+import 'package:localsend_app/features/avatar/avatar_server_helper.dart';
 import 'package:localsend_app/gen/assets.gen.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/cross_file.dart';
-import 'package:localsend_app/util/file_path_helper.dart';
 import 'package:localsend_app/model/state/send/web/web_send_file.dart';
 import 'package:localsend_app/model/state/send/web/web_send_session.dart';
 import 'package:localsend_app/model/state/send/web/web_send_state.dart';
-import 'package:localsend_app/features/avatar/avatar_server_helper.dart';
+import 'package:localsend_app/util/file_path_helper.dart';
 import 'package:localsend_app/features/avatar/avatar_service.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/network/server/controller/common.dart';
@@ -50,8 +50,28 @@ bool isPublicClassicShareBlocked(WebSendState? webSendState, HttpRequest request
 /// Handles all requests for sending files.
 class SendController {
   final ServerUtils server;
+  final Future<String> Function(String assetPath)? _loadAsset;
 
-  SendController(this.server);
+  SendController(
+    this.server, {
+    Future<String> Function(String assetPath)? loadAsset,
+  }) : _loadAsset = loadAsset;
+
+  Future<void> _respondAsset(
+    HttpRequest request,
+    int statusCode,
+    String assetPath, [
+    String contentType = 'text/html; charset=utf-8',
+  ]) async {
+    final loader = _loadAsset ?? rootBundle.loadString;
+    final body = await loader(assetPath);
+    request.response
+      ..statusCode = statusCode
+      ..headers.contentType = ContentType.parse(contentType)
+      ..headers.set('cache-control', 'no-store')
+      ..write(body);
+    await request.response.close();
+  }
 
   SimpleServer? _httpShareServer;
   int? httpSharePort;
@@ -184,6 +204,7 @@ class SendController {
         _installAvatarRoute(router);
         ShortCodeController(
           server,
+          loadAsset: _loadAsset,
           getHttpSharePort: () => httpSharePort,
         ).installRoutes(
           router: router,
@@ -231,30 +252,30 @@ class SendController {
     if (installRootRoute) {
       router.get('/', (HttpRequest request) async {
         if (_webSendState == null) {
-          return await request.respondAsset(403, Assets.web.error403);
+          return await _respondAsset(request, 403, Assets.web.error403);
         }
 
         if (!_isWebShareActive() || isPublicClassicShareBlocked(_webSendState, request)) {
-          return await request.respondAsset(403, Assets.web.error403);
+          return await _respondAsset(request, 403, Assets.web.error403);
         }
 
-        return await request.respondAsset(200, Assets.web.index);
+        return await _respondAsset(request, 200, Assets.web.index);
       });
     }
 
     router.get('/main.js', (HttpRequest request) async {
       final webSendState = _webSendState;
       if (webSendState == null) {
-        return await request.respondAsset(403, Assets.web.error403);
+        return await _respondAsset(request, 403, Assets.web.error403);
       }
 
       if (!_isWebShareActive() ||
           !_isShareTokenValid(request.uri.queryParameters['token']) ||
           isPublicClassicShareBlocked(webSendState, request)) {
-        return await request.respondAsset(403, Assets.web.error403);
+        return await _respondAsset(request, 403, Assets.web.error403);
       }
 
-      return await request.respondAsset(200, Assets.web.main, 'text/javascript; charset=utf-8');
+      return await _respondAsset(request, 200, Assets.web.main, 'text/javascript; charset=utf-8');
     });
 
     router.get('/i18n.json', (HttpRequest request) async {

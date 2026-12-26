@@ -1,6 +1,6 @@
 import 'package:common/model/device.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/model/state/nearby_devices_state.dart';
-import 'package:test/test.dart';
 
 Device _device({
   required String fingerprint,
