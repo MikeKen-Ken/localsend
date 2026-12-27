@@ -262,9 +262,8 @@ class _ReceiveHistoryPageState extends State<ReceiveHistoryPage> with Refena {
                               onPressed: checkPlatform([TargetPlatform.iOS])
                                   ? null
                                   : () async {
-                                      // ignore: use_build_context_synchronously
-                                      final destination =
-                                          context.read(settingsProvider).destination ?? await getDefaultDestinationDirectory();
+                                      final customDestination = context.read(settingsProvider).destination;
+                                      final destination = customDestination ?? await getDefaultDestinationDirectory();
                                       await openFolder(folderPath: destination);
                                     },
                               icon: const Icon(Icons.folder_outlined),
