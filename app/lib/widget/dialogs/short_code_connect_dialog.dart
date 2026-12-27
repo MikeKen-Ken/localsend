@@ -9,6 +9,7 @@ import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/provider/selection/selected_sending_files_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
+import 'package:localsend_app/util/direct_link_router.dart';
 import 'package:localsend_app/util/ip_helper.dart';
 import 'package:localsend_app/util/short_code_client.dart';
 import 'package:localsend_app/util/short_code_guard.dart';
@@ -189,45 +190,17 @@ class _ShortCodeConnectDialogState extends State<ShortCodeConnectDialog> with Re
   }
 
   Future<void> _navigateFromDirectLink(ParsedDirectLink link) async {
-    if (link.mode == ShortCodeTargetMode.workspace) {
-      final url = Uri(
-        scheme: link.scheme,
-        host: link.host,
-        port: link.port,
-        path: '/workspace',
-        queryParameters: {
-          'token': link.token,
-          if (link.pin != null) 'pin': link.pin!,
-        },
-      );
-      await launchUrl(url, mode: LaunchMode.externalApplication);
-      return;
-    }
-
-    if (link.mode == ShortCodeTargetMode.send) {
-      await context.push(
-        () => WebShareDownloadPage(
-          url: WebShareUrl(
-            scheme: link.scheme,
-            host: link.host,
-            port: link.port,
-            token: link.token,
-            pin: link.pin,
-          ),
-        ),
-      );
-      return;
-    }
-
-    final files = ref.read(selectedSendingFilesProvider);
-    await context.push(
-      () => WebReceiveUploadPage(
+    await DirectLinkRouter.navigate(
+      context: context,
+      target: DirectLinkTarget(
+        mode: link.mode,
         scheme: link.scheme,
         host: link.host,
         port: link.port,
         token: link.token,
-        initialFiles: files,
+        pin: link.pin,
       ),
+      initialFiles: ref.read(selectedSendingFilesProvider),
     );
   }
 

@@ -76,6 +76,7 @@ class SettingsService extends PureNotifier<SettingsState> {
     autoCopyTextFromFavorites: _persistence.getAutoCopyTextFromFavorites(),
     discoveryTimeout: _persistence.getDiscoveryTimeout(),
     advancedSettings: _persistence.getAdvancedSettingsEnabled(),
+    enableWebrtc: _persistence.isWebrtcEnabled(),
   );
 
   Future<void> setAlias(String alias) async {
@@ -267,6 +268,13 @@ class SettingsService extends PureNotifier<SettingsState> {
     await _persistence.setAutoCopyTextFromFavorites(autoCopy);
     state = state.copyWith(
       autoCopyTextFromFavorites: autoCopy,
+    );
+  }
+
+  Future<void> setEnableWebrtc(bool enableWebrtc) async {
+    await _persistence.setWebrtcEnabled(enableWebrtc);
+    state = state.copyWith(
+      enableWebrtc: enableWebrtc,
     );
   }
 }

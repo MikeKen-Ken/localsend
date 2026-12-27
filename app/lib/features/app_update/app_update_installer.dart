@@ -10,6 +10,9 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 class AppUpdateInstaller {
+  static const primaryWindowsExeName = 'pulsedrop.exe';
+  static const legacyWindowsExeName = 'localsend_app.exe';
+
   bool get isSupported {
     if (kIsWeb) {
       return false;
@@ -19,7 +22,7 @@ class AppUpdateInstaller {
 
   Future<Directory> extractZip(File zipFile) async {
     final tempRoot = await getTemporaryDirectory();
-    final out = Directory(p.join(tempRoot.path, 'localsend_update_${DateTime.now().millisecondsSinceEpoch}'));
+    final out = Directory(p.join(tempRoot.path, 'pulsedrop_update_${DateTime.now().millisecondsSinceEpoch}'));
     if (await out.exists()) {
       await out.delete(recursive: true);
     }
@@ -29,29 +32,67 @@ class AppUpdateInstaller {
   }
 
   @visibleForTesting
+  static Future<({Directory rootDir, String exeName})> resolveWindowsPayload(
+    Directory extracted, {
+    String? preferredExeName,
+  }) async {
+    final candidates = <String>[];
+    final seenLower = <String>{};
+    for (final name in <String>[
+      primaryWindowsExeName,
+      if (preferredExeName != null && preferredExeName.trim().isNotEmpty) preferredExeName.trim(),
+      legacyWindowsExeName,
+    ]) {
+      final lower = name.toLowerCase();
+      if (seenLower.add(lower)) {
+        candidates.add(name);
+      }
+    }
+
+    final directExe = await _findCandidateExeInDir(extracted, candidates);
+    if (directExe != null) {
+      return (rootDir: extracted, exeName: directExe);
+    }
+
+    final dirs = (await extracted.list().toList()).whereType<Directory>().toList();
+    if (dirs.length == 1) {
+      final nestedExe = await _findCandidateExeInDir(dirs.first, candidates);
+      if (nestedExe != null) {
+        return (rootDir: dirs.first, exeName: nestedExe);
+      }
+    }
+    for (final dir in dirs) {
+      final nestedExe = await _findCandidateExeInDir(dir, candidates);
+      if (nestedExe != null) {
+        return (rootDir: dir, exeName: nestedExe);
+      }
+    }
+    return (
+      rootDir: extracted,
+      exeName: (preferredExeName != null && preferredExeName.trim().isNotEmpty) ? preferredExeName.trim() : primaryWindowsExeName,
+    );
+  }
+
+  static Future<String?> _findCandidateExeInDir(Directory dir, List<String> candidates) async {
+    for (final candidate in candidates) {
+      final file = File(p.join(dir.path, candidate));
+      if (await file.exists()) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  @visibleForTesting
   static Future<Directory> resolveWindowsPayloadRoot(
     Directory extracted, {
     String? exeFileName,
   }) async {
-    final exeName = exeFileName ?? (Platform.isWindows ? p.basename(Platform.resolvedExecutable) : 'localsend_app.exe');
-    final direct = File(p.join(extracted.path, exeName));
-    if (await direct.exists()) {
-      return extracted;
-    }
-    final dirs = (await extracted.list().toList()).whereType<Directory>().toList();
-    if (dirs.length == 1) {
-      final nested = File(p.join(dirs.first.path, exeName));
-      if (await nested.exists()) {
-        return dirs.first;
-      }
-    }
-    for (final dir in dirs) {
-      final nested = File(p.join(dir.path, exeName));
-      if (await nested.exists()) {
-        return dir;
-      }
-    }
-    return extracted;
+    final payload = await resolveWindowsPayload(
+      extracted,
+      preferredExeName: exeFileName ?? (Platform.isWindows ? p.basename(Platform.resolvedExecutable) : primaryWindowsExeName),
+    );
+    return payload.rootDir;
   }
 
   Future<void> installAndroidApk(File apkFile) async {
@@ -72,10 +113,12 @@ class AppUpdateInstaller {
     }
     final exePath = Platform.resolvedExecutable;
     final installDir = File(exePath).parent.path;
-    final payloadDir = await resolveWindowsPayloadRoot(extractedDir);
-    final scriptFile = File(p.join(Directory.systemTemp.path, 'localsend_updater_$pid.ps1'));
+    final payload = await resolveWindowsPayload(extractedDir, preferredExeName: p.basename(exePath));
+    final payloadDir = payload.rootDir;
+    final targetExePath = p.join(installDir, payload.exeName);
+    final scriptFile = File(p.join(Directory.systemTemp.path, 'pulsedrop_updater_$pid.ps1'));
     await scriptFile.writeAsBytes(utf8.encode('\uFEFF$windowsUpdaterScript'), flush: true);
-    final relaunchFile = File(p.join(Directory.systemTemp.path, 'localsend_relaunch_$pid.ps1'));
+    final relaunchFile = File(p.join(Directory.systemTemp.path, 'pulsedrop_relaunch_$pid.ps1'));
     await relaunchFile.writeAsBytes(utf8.encode('\uFEFF$windowsRelaunchScript'), flush: true);
 
     await _startDetachedPowershell(
@@ -86,6 +129,8 @@ class AppUpdateInstaller {
         '-SourceDir',
         payloadDir.path,
         '-ExePath',
+        targetExePath,
+        '-OldExePath',
         exePath,
         '-TargetPid',
         '$pid',
@@ -98,7 +143,7 @@ class AppUpdateInstaller {
         '-InstallDir',
         installDir,
         '-ExePath',
-        exePath,
+        targetExePath,
         '-TargetPid',
         '$pid',
       ],

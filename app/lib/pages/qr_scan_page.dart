@@ -3,13 +3,14 @@ import 'dart:async';
 import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:localsend_app/gen/strings.g.dart';
-import 'package:localsend_app/pages/web_share_download_page.dart';
+import 'package:localsend_app/provider/selection/selected_sending_files_provider.dart';
+import 'package:localsend_app/util/direct_link_router.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
-import 'package:localsend_app/util/web_share_url.dart';
 import 'package:localsend_app/widget/custom_basic_appbar.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
 
 class QrScanPage extends StatefulWidget {
@@ -60,7 +61,7 @@ class QrScanPage extends StatefulWidget {
   State<QrScanPage> createState() => _QrScanPageState();
 }
 
-class _QrScanPageState extends State<QrScanPage> {
+class _QrScanPageState extends State<QrScanPage> with Refena {
   final _controller = MobileScannerController(
     detectionSpeed: DetectionSpeed.noDuplicates,
     facing: CameraFacing.back,
@@ -83,8 +84,8 @@ class _QrScanPageState extends State<QrScanPage> {
       return;
     }
 
-    final url = WebShareUrl.tryParse(rawValue);
-    if (url == null) {
+    final target = DirectLinkRouter.tryParse(rawValue);
+    if (target == null) {
       context.showSnackBar(t.dialogs.qr.invalidCode);
       return;
     }
@@ -94,7 +95,12 @@ class _QrScanPageState extends State<QrScanPage> {
     if (!mounted) {
       return;
     }
-    await context.push(() => WebShareDownloadPage(url: url));
+    final files = ref.read(selectedSendingFilesProvider);
+    await DirectLinkRouter.navigate(
+      context: context,
+      target: target,
+      initialFiles: files,
+    );
     if (mounted) {
       _handled = false;
       await _controller.start();

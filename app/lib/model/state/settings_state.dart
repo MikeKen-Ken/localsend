@@ -37,6 +37,7 @@ class SettingsState with SettingsStateMappable {
   final bool autoCopyTextFromFavorites;
   final int discoveryTimeout;
   final bool advancedSettings;
+  final bool enableWebrtc;
 
   const SettingsState({
     required this.showToken,
@@ -67,5 +68,6 @@ class SettingsState with SettingsStateMappable {
     this.autoCopyTextFromFavorites = false,
     required this.discoveryTimeout,
     required this.advancedSettings,
+    this.enableWebrtc = false,
   });
 }

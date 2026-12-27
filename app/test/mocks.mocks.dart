@@ -112,6 +112,24 @@ class MockPersistenceService extends _i1.Mock
           as _i5.Future<_i3.KeyPair>);
 
   @override
+  bool isWebrtcEnabled() =>
+      (super.noSuchMethod(
+            Invocation.method(#isWebrtcEnabled, []),
+            returnValue: false,
+            returnValueForMissingStub: false,
+          )
+          as bool);
+
+  @override
+  _i5.Future<void> setWebrtcEnabled(bool? enabled) =>
+      (super.noSuchMethod(
+            Invocation.method(#setWebrtcEnabled, [enabled]),
+            returnValue: _i5.Future<void>.value(),
+            returnValueForMissingStub: _i5.Future<void>.value(),
+          )
+          as _i5.Future<void>);
+
+  @override
   _i5.Future<void> setSignalingServers(List<String>? servers) =>
       (super.noSuchMethod(
             Invocation.method(#setSignalingServers, [servers]),

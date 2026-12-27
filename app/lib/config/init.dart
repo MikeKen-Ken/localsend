@@ -18,6 +18,7 @@ import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/features/app_update/app_update_page.dart';
 import 'package:localsend_app/features/avatar/avatar_provider.dart';
 import 'package:localsend_app/features/avatar/avatar_service.dart';
+import 'package:localsend_app/model/state/settings_state.dart';
 import 'package:localsend_app/pages/home_page.dart';
 import 'package:localsend_app/pages/home_page_controller.dart';
 import 'package:localsend_app/provider/animation_provider.dart';
@@ -59,6 +60,9 @@ import 'package:share_handler/share_handler.dart';
 import 'package:window_manager/window_manager.dart';
 
 final _logger = Logger('Init');
+
+@visibleForTesting
+bool shouldAutoConnectSignaling(SettingsState settings) => settings.enableWebrtc;
 
 /// Will be called before the MaterialApp started
 Future<RefenaContainer> preInit(List<String> args) async {
@@ -254,7 +258,9 @@ Future<void> postInit(BuildContext context, Ref ref, bool appStart) async {
     _logger.warning('Starting multicast listener failed', e);
   }
 
-  ref.redux(signalingProvider).dispatch(SetupSignalingConnection());
+  if (shouldAutoConnectSignaling(ref.read(settingsProvider))) {
+    ref.redux(signalingProvider).dispatch(SetupSignalingConnection());
+  }
 
   if (appStart) {
     if (defaultTargetPlatform == TargetPlatform.macOS) {

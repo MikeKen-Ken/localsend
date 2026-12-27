@@ -5,10 +5,11 @@ param(
   [Parameter(Mandatory = \$true)][string]\$SourceDir,
   [Parameter(Mandatory = \$true)][string]\$ExePath,
   [Parameter(Mandatory = \$true)][int]\$TargetPid,
+  [string]\$OldExePath = '',
   [switch]\$SkipLaunch
 )
 \$ErrorActionPreference = 'Stop'
-\$log = Join-Path \$env:TEMP ("localsend_updater_" + \$TargetPid + ".log")
+\$log = Join-Path \$env:TEMP ("pulsedrop_updater_" + \$TargetPid + ".log")
 function Write-Log([string]\$msg) {
   \$line = ("[{0}] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), \$msg)
   Add-Content -LiteralPath \$log -Value \$line -Encoding UTF8
@@ -48,7 +49,7 @@ try {
   Start-Sleep -Seconds 2
   \$InstallDir = Get-CanonicalPath \$InstallDir
   \$SourceDir = Get-CanonicalPath \$SourceDir
-  \$ExePath = (Get-Item -LiteralPath \$ExePath).FullName
+  \$ExePath = [System.IO.Path]::GetFullPath(\$ExePath)
   Write-Log "InstallDir=\$InstallDir"
   Write-Log "SourceDir=\$SourceDir"
   \$n = 0
@@ -56,6 +57,10 @@ try {
     \$rel = Get-RelativePathFrom \$SourceDir \$_.FullName
     if ([string]::IsNullOrWhiteSpace(\$rel)) { return }
     \$dest = Join-Path \$InstallDir \$rel
+    if (\$rel -ieq 'settings.json' -and (Test-Path -LiteralPath \$dest)) {
+      Write-Log "Preserving existing settings.json"
+      return
+    }
     \$destParent = Split-Path -Parent \$dest
     if (-not (Test-Path -LiteralPath \$destParent)) {
       New-Item -ItemType Directory -Path \$destParent -Force | Out-Null
@@ -65,6 +70,72 @@ try {
   }
   if (\$n -le 0) { throw "No files copied from source dir" }
   if (-not (Test-Path -LiteralPath \$ExePath)) { throw "Exe missing after copy: \$ExePath" }
+  if (-not [string]::IsNullOrWhiteSpace(\$OldExePath)) {
+    \$oldFull = [System.IO.Path]::GetFullPath(\$OldExePath)
+    \$installPrefix = \$InstallDir.TrimEnd('\\') + '\\'
+    if (-not \$oldFull.Equals(\$ExePath, [StringComparison]::OrdinalIgnoreCase) -and \$oldFull.StartsWith(\$installPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+      Write-Log "Cleaning legacy exe: \$oldFull"
+      Remove-Item -LiteralPath \$oldFull -Force -ErrorAction SilentlyContinue
+      Remove-Item -LiteralPath (\$oldFull + '.manifest') -Force -ErrorAction SilentlyContinue
+      Remove-Item -LiteralPath (Join-Path \$InstallDir 'localsend_msix_helper.msix') -Force -ErrorAction SilentlyContinue
+      try {
+        \$runPath = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+        if (Test-Path -LiteralPath \$runPath) {
+          \$props = Get-ItemProperty -LiteralPath \$runPath -ErrorAction SilentlyContinue
+          foreach (\$keyName in @('LocalSend', 'PulseDrop')) {
+            \$val = \$null
+            if (\$props -and \$props.PSObject.Properties[\$keyName]) {
+              \$val = [string]\$props.PSObject.Properties[\$keyName].Value
+            }
+            if (-not [string]::IsNullOrWhiteSpace(\$val) -and \$val.IndexOf(\$oldFull, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+              \$suffix = ''
+              if (\$val -match '--hidden') { \$suffix = ' --hidden' }
+              Set-ItemProperty -LiteralPath \$runPath -Name 'PulseDrop' -Value ('"' + \$ExePath + '"' + \$suffix) -ErrorAction SilentlyContinue
+              if (\$keyName -eq 'LocalSend') {
+                Remove-ItemProperty -LiteralPath \$runPath -Name 'LocalSend' -ErrorAction SilentlyContinue
+              }
+            }
+          }
+        }
+      } catch {
+        Write-Log ("Run key migration warning: " + \$_.Exception.Message)
+      }
+      try {
+        if (-not [string]::IsNullOrWhiteSpace(\$env:APPDATA)) {
+          \$sendToDir = Join-Path \$env:APPDATA 'Microsoft\\Windows\\SendTo'
+          if (Test-Path -LiteralPath \$sendToDir) {
+            \$wsh = New-Object -ComObject WScript.Shell
+            \$legacyLnk = Join-Path \$sendToDir 'LocalSend.lnk'
+            \$pulseLnk = Join-Path \$sendToDir 'PulseDrop.lnk'
+            \$matchesOld = {
+              param([string]\$lnkFile)
+              if (-not (Test-Path -LiteralPath \$lnkFile)) { return \$false }
+              \$sc = \$wsh.CreateShortcut(\$lnkFile)
+              \$tp = [string]\$sc.TargetPath
+              if ([string]::IsNullOrWhiteSpace(\$tp)) { return \$false }
+              try {
+                return [System.IO.Path]::GetFullPath(\$tp).Equals(\$oldFull, [StringComparison]::OrdinalIgnoreCase)
+              } catch {
+                return \$false
+              }
+            }
+            \$pulseMatched = & \$matchesOld \$pulseLnk
+            \$legacyMatched = & \$matchesOld \$legacyLnk
+            if (\$pulseMatched -or \$legacyMatched) {
+              \$pulseSc = \$wsh.CreateShortcut(\$pulseLnk)
+              \$pulseSc.TargetPath = \$ExePath
+              \$pulseSc.Save()
+              if (\$legacyMatched) {
+                Remove-Item -LiteralPath \$legacyLnk -Force -ErrorAction SilentlyContinue
+              }
+            }
+          }
+        }
+      } catch {
+        Write-Log ("SendTo migration warning: " + \$_.Exception.Message)
+      }
+    }
+  }
   Write-Log "Copied \$n files"
   if (\$SkipLaunch) { Write-Log "SkipLaunch" }
   Remove-Item -LiteralPath \$SourceDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -84,13 +155,13 @@ param(
   [Parameter(Mandatory = \$true)][int]\$TargetPid
 )
 \$ErrorActionPreference = 'Stop'
-\$log = Join-Path \$env:TEMP ("localsend_relaunch_" + \$TargetPid + ".log")
-\$updLog = Join-Path \$env:TEMP ("localsend_updater_" + \$TargetPid + ".log")
+\$log = Join-Path \$env:TEMP ("pulsedrop_relaunch_" + \$TargetPid + ".log")
+\$updLog = Join-Path \$env:TEMP ("pulsedrop_updater_" + \$TargetPid + ".log")
 function Write-Log([string]\$msg) {
   \$line = ("[{0}] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), \$msg)
   Add-Content -LiteralPath \$log -Value \$line -Encoding UTF8
 }
-function Start-LocalSendApp([string]\$Exe, [string]\$Dir) {
+function Start-PulseDropApp([string]\$Exe, [string]\$Dir) {
   if (-not (Test-Path -LiteralPath \$Exe)) { return }
   \$running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
     \$_.Path -and \$_.Path.Equals(\$Exe, [StringComparison]::OrdinalIgnoreCase)
@@ -122,11 +193,11 @@ try {
     Start-Sleep -Milliseconds 400
   }
   Start-Sleep -Seconds 1
-  Start-LocalSendApp \$ExePath \$InstallDir
+  Start-PulseDropApp \$ExePath \$InstallDir
   Write-Log "Done"
 } catch {
   Write-Log ("Relaunch failed: " + \$_.Exception.Message)
-  try { Start-LocalSendApp \$ExePath \$InstallDir } catch { }
+  try { Start-PulseDropApp \$ExePath \$InstallDir } catch { }
 } finally {
   Remove-Item -LiteralPath \$PSCommandPath -Force -ErrorAction SilentlyContinue
 }

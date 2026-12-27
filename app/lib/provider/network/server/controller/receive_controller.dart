@@ -552,7 +552,7 @@ class ReceiveController {
       _logger.warning('Wrong fileId: $fileId (expected: ${receivingFile?.file.id})');
       return await request.respondJson(403, message: 'Invalid token');
     }
-    if (receivingFile.status != FileStatus.queue) {
+    if (receivingFile.status != FileStatus.queue && receivingFile.status != FileStatus.failed) {
       return await request.respondJson(409, message: 'File already received or in progress');
     }
 
@@ -577,15 +577,16 @@ class ReceiveController {
     final shouldSaveToGallery = receiveState.saveToGallery && (fileType == FileType.image || fileType == FileType.video);
     try {
       final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final isRetry = receivingFile.status == FileStatus.failed;
       final isLargeBatchTinyFile = receiveState.files.length > 16 && expectedSize >= 0 && expectedSize <= 256 * 1024;
-      if (!isLargeBatchTinyFile || server.getStateOrNull()?.session?.startTime == null || server.getStateOrNull()?.session?.status != SessionStatus.sending) {
+      if (isRetry || !isLargeBatchTinyFile || server.getStateOrNull()?.session?.startTime == null || server.getStateOrNull()?.session?.status != SessionStatus.sending) {
         server.setState(
           (oldState) {
             final currentSession = oldState?.session;
             if (currentSession == null) {
               return oldState;
             }
-            if (isLargeBatchTinyFile && currentSession.startTime != null && currentSession.status == SessionStatus.sending) {
+            if (!isRetry && isLargeBatchTinyFile && currentSession.startTime != null && currentSession.status == SessionStatus.sending) {
               return oldState;
             }
             final currentEntry = currentSession.files[fileId] ?? receivingFile;
@@ -723,14 +724,22 @@ class ReceiveController {
 
     if (allowedStates.contains(session.status) && session.files.values.map((e) => e.status).isFinishedOrError) {
       unawaited(server.ref.redux(receiveHistoryProvider).dispatchAsync(FlushReceiveHistoryAction()));
-      final hasError = session.files.values.any((f) => f.status == FileStatus.failed);
       server.setState(
-        (oldState) => oldState?.copyWith(
-          session: oldState.session!.copyWith(
-            status: hasError ? SessionStatus.finishedWithErrors : SessionStatus.finished,
-            endTime: DateTime.now().millisecondsSinceEpoch,
-          ),
-        ),
+        (oldState) {
+          final currentSession = oldState?.session;
+          if (currentSession == null ||
+              !allowedStates.contains(currentSession.status) ||
+              !currentSession.files.values.map((e) => e.status).isFinishedOrError) {
+            return oldState;
+          }
+          final hasError = currentSession.files.values.any((f) => f.status == FileStatus.failed);
+          return oldState!.copyWith(
+            session: currentSession.copyWith(
+              status: hasError ? SessionStatus.finishedWithErrors : SessionStatus.finished,
+              endTime: DateTime.now().millisecondsSinceEpoch,
+            ),
+          );
+        },
       );
       final settings = server.ref.read(settingsProvider);
       bool quickSave = settings.quickSave && server.getState().session?.message == null;
