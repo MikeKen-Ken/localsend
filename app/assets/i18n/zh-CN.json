@@ -169,7 +169,8 @@
       "networkOptions": {
         "all": "所有",
         "filtered": "已过滤"
-      }
+      },
+      "experimentalWebrtc": "实验性 WebRTC 信令连接"
     },
     "other": {
       "title": "其他",

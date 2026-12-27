@@ -52,8 +52,80 @@ void main() {
 
       final queryScript = WindowsFirewallHelper.buildQueryPowerShellScript(chineseExePath);
       final decodedQuery = _decodeUtf16LeBase64(encodePowerShellCommand(queryScript));
-      expect(decodedQuery, contains("Get-NetFirewallRule -DisplayName @('PulseDrop', 'pulsedrop.exe')"));
+      expect(
+        decodedQuery,
+        contains("Get-NetFirewallRule -DisplayName @('PulseDrop', 'LocalSend', 'pulsedrop.exe', 'localsend_app.exe')"),
+      );
       expect(decodedQuery, contains('[System.Text.Encoding]::UTF8'));
+      expect(decodedQuery, contains('DisplayName = \$_.DisplayName'));
+    });
+
+    test('allow and remove scripts expand env vars and scope by exact parent directory', () {
+      const exePath = r'C:\Apps\PulseDrop\pulsedrop.exe';
+      final allowScript = WindowsFirewallHelper.buildAllowPowerShellScript(exePath);
+      expect(allowScript, contains("DisplayName @('PulseDrop', 'LocalSend', 'pulsedrop.exe', 'localsend_app.exe')"));
+      expect(allowScript, contains('[System.Environment]::ExpandEnvironmentVariables'));
+      expect(allowScript, contains(r'$parentDir = Split-Path -Parent $expanded'));
+      expect(allowScript, contains(r'$parentDir -ieq $targetDir'));
+      expect(allowScript, contains("New-NetFirewallRule -DisplayName 'PulseDrop'"));
+
+      final removeScript = WindowsFirewallHelper.buildRemovePowerShellScript(exePath);
+      expect(removeScript, contains("DisplayName @('PulseDrop', 'LocalSend', 'pulsedrop.exe', 'localsend_app.exe')"));
+      expect(removeScript, contains(r'$parentDir -ieq $targetDir'));
+      expect(removeScript, contains('Remove-NetFirewallRule'));
+
+      // Deduplicates when exe basename is already localsend_app.exe
+      final legacyAllowScript = WindowsFirewallHelper.buildAllowPowerShellScript(r'C:\Apps\PulseDrop\localsend_app.exe');
+      expect(legacyAllowScript, contains("DisplayName @('PulseDrop', 'LocalSend', 'localsend_app.exe')"));
+
+      // Null/empty path fallback removes PulseDrop display name only
+      expect(
+        WindowsFirewallHelper.buildRemovePowerShellScript(),
+        "Remove-NetFirewallRule -DisplayName 'PulseDrop' -ErrorAction SilentlyContinue",
+      );
+    });
+  });
+
+  group('WindowsFirewallHelper.parseFirewallQueryDetails', () {
+    const exePath = r'C:\Program Files\PulseDrop\pulsedrop.exe';
+
+    test('detects hasLegacyRuleInSameDir for other exe in exact same directory while isolating subdirs and other installs', () {
+      const sameDirLegacyJson = '''
+[
+  {"Enabled":"True","Direction":"Inbound","Action":"Allow","Profile":"Any","Program":"%ProgramFiles%\\\\PulseDrop\\\\localsend_app.exe"}
+]
+''';
+      final legacyDetails = WindowsFirewallHelper.parseFirewallQueryDetails(
+        sameDirLegacyJson,
+        exePath,
+        environment: const {'ProgramFiles': r'C:\Program Files'},
+      );
+      expect(legacyDetails.status, WindowsFirewallStatus.notConfigured);
+      expect(legacyDetails.hasLegacyRuleInSameDir, isTrue);
+
+      // Rules in separate directories or subdirectories must NOT trigger hasLegacyRuleInSameDir
+      const isolatedDirsJson = '''
+[
+  {"Enabled":"True","Direction":"Inbound","Action":"Allow","Profile":"Any","Program":"C:\\\\Program Files\\\\LocalSend\\\\localsend_app.exe"},
+  {"Enabled":"True","Direction":"Inbound","Action":"Allow","Profile":"Any","Program":"C:\\\\Program Files\\\\PulseDrop\\\\sub\\\\localsend_app.exe"},
+  {"Enabled":"False","Direction":"Inbound","Action":"Allow","Profile":"Any","Program":"C:\\\\Program Files\\\\PulseDrop\\\\localsend_app.exe"},
+  {"Enabled":"True","Direction":"Outbound","Action":"Allow","Profile":"Any","Program":"C:\\\\Program Files\\\\PulseDrop\\\\localsend_app.exe"}
+]
+''';
+      final isolatedDetails = WindowsFirewallHelper.parseFirewallQueryDetails(isolatedDirsJson, exePath);
+      expect(isolatedDetails.status, WindowsFirewallStatus.notConfigured);
+      expect(isolatedDetails.hasLegacyRuleInSameDir, isFalse);
+
+      // Exact match + same-dir legacy rule reports allowed + hasLegacyRuleInSameDir=true
+      const mixedJson = '''
+[
+  {"Enabled":"True","Direction":"Inbound","Action":"Allow","Profile":"Any","Program":"C:\\\\Program Files\\\\PulseDrop\\\\pulsedrop.exe"},
+  {"Enabled":"True","Direction":"Inbound","Action":"Allow","Profile":"Any","Program":"C:\\\\Program Files\\\\PulseDrop\\\\localsend_app.exe"}
+]
+''';
+      final mixedDetails = WindowsFirewallHelper.parseFirewallQueryDetails(mixedJson, exePath);
+      expect(mixedDetails.status, WindowsFirewallStatus.allowed);
+      expect(mixedDetails.hasLegacyRuleInSameDir, isTrue);
     });
   });
 
@@ -173,6 +245,25 @@ void main() {
 
       final state = await helper.checkStatus();
       expect(state.status, WindowsFirewallStatus.unknown);
+    });
+
+    test('checkStatus populates hasLegacyRuleInSameDir with env expansion', () async {
+      final helper = WindowsFirewallHelper(
+        isWindows: true,
+        executablePath: r'C:\Program Files\PulseDrop\pulsedrop.exe',
+        environment: const {'ProgramFiles': r'C:\Program Files'},
+        runQuery: () async => (
+          exitCode: 0,
+          stdout:
+              '{"Enabled":"True","Direction":"Inbound","Action":"Allow","Profile":"Any","Program":"%ProgramFiles%\\\\PulseDrop\\\\localsend_app.exe"}',
+          stderr: '',
+        ),
+        runElevated: (_) async => true,
+      );
+
+      final state = await helper.checkStatus();
+      expect(state.status, WindowsFirewallStatus.notConfigured);
+      expect(state.hasLegacyRuleInSameDir, isTrue);
     });
 
     test('allowApp and removeRules invoke PowerShell scripts and refresh status', () async {

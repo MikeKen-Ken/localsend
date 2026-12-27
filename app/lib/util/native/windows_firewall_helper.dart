@@ -21,12 +21,14 @@ class WindowsFirewallState {
   final String? executablePath;
   final String? detail;
   final bool isBusy;
+  final bool hasLegacyRuleInSameDir;
 
   const WindowsFirewallState({
     required this.status,
     this.executablePath,
     this.detail,
     this.isBusy = false,
+    this.hasLegacyRuleInSameDir = false,
   });
 
   WindowsFirewallState copyWith({
@@ -34,12 +36,14 @@ class WindowsFirewallState {
     String? executablePath,
     String? detail,
     bool? isBusy,
+    bool? hasLegacyRuleInSameDir,
   }) {
     return WindowsFirewallState(
       status: status ?? this.status,
       executablePath: executablePath ?? this.executablePath,
       detail: detail ?? this.detail,
       isBusy: isBusy ?? this.isBusy,
+      hasLegacyRuleInSameDir: hasLegacyRuleInSameDir ?? this.hasLegacyRuleInSameDir,
     );
   }
 }
@@ -74,19 +78,32 @@ class WindowsFirewallHelper {
 
   static String _escapePowerShellSingleQuoted(String value) => value.replaceAll("'", "''");
 
-  static String buildQueryPowerShellScript(String executablePath) {
+  static List<String> _buildFirewallDisplayNames(String executablePath) {
     final exeBaseName = p.windows.basename(executablePath.trim());
-    final names = <String>{kWindowsFirewallRuleName};
-    if (exeBaseName.isNotEmpty) {
-      names.add(exeBaseName);
+    final seenLower = <String>{};
+    final names = <String>[];
+    for (final candidate in <String>[
+      kWindowsFirewallRuleName,
+      'LocalSend',
+      if (exeBaseName.isNotEmpty) exeBaseName,
+      'localsend_app.exe',
+    ]) {
+      if (seenLower.add(candidate.toLowerCase())) {
+        names.add(candidate);
+      }
     }
-    final nameLiterals = names.map((n) => "'${_escapePowerShellSingleQuoted(n)}'").join(', ');
+    return names;
+  }
+
+  static String buildQueryPowerShellScript(String executablePath) {
+    final nameLiterals = _buildFirewallDisplayNames(executablePath).map((n) => "'${_escapePowerShellSingleQuoted(n)}'").join(', ');
 
     return '''
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 \$rules = @(Get-NetFirewallRule -DisplayName @($nameLiterals) -ErrorAction SilentlyContinue | ForEach-Object {
   \$f = \$_ | Get-NetFirewallApplicationFilter
   [PSCustomObject]@{
+    DisplayName = \$_.DisplayName
     Enabled = \$_.Enabled.ToString()
     Direction = \$_.Direction.ToString()
     Action = \$_.Action.ToString()
@@ -136,20 +153,45 @@ if (\$rules.Count -eq 0) { '[]' } else { \$rules | ConvertTo-Json -Compress }
 
   /// Builds Unicode-safe PowerShell script for elevated rule creation (scoped by executable path).
   static String buildAllowPowerShellScript(String executablePath) {
-    final cleanPath = executablePath.trim();
+    final cleanPath = p.windows.normalize(executablePath.trim().replaceAll('/', '\\'));
+    final cleanDir = p.windows.dirname(cleanPath);
     final escapedPath = _escapePowerShellSingleQuoted(cleanPath);
+    final escapedDir = _escapePowerShellSingleQuoted(cleanDir);
+    final nameLiterals = _buildFirewallDisplayNames(cleanPath).map((n) => "'${_escapePowerShellSingleQuoted(n)}'").join(', ');
     return '''
-Get-NetFirewallRule -DisplayName '$kWindowsFirewallRuleName' -ErrorAction SilentlyContinue | Where-Object { (\$_ | Get-NetFirewallApplicationFilter).Program -eq '$escapedPath' } | Remove-NetFirewallRule -ErrorAction SilentlyContinue
-New-NetFirewallRule -DisplayName '$kWindowsFirewallRuleName' -Direction Inbound -Action Allow -Program '$escapedPath' -Profile Any -Enabled True | Out-Null
+\$targetPath = '$escapedPath'
+\$targetDir = '$escapedDir'
+Get-NetFirewallRule -DisplayName @($nameLiterals) -ErrorAction SilentlyContinue | Where-Object {
+  \$prog = (\$_ | Get-NetFirewallApplicationFilter).Program
+  if ([string]::IsNullOrWhiteSpace(\$prog)) { return \$false }
+  \$expanded = [System.Environment]::ExpandEnvironmentVariables(\$prog).Replace('/', '\\').Trim()
+  \$parentDir = Split-Path -Parent \$expanded
+  \$expanded -ieq \$targetPath -or (-not [string]::IsNullOrWhiteSpace(\$parentDir) -and \$parentDir -ieq \$targetDir)
+} | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+New-NetFirewallRule -DisplayName '$kWindowsFirewallRuleName' -Direction Inbound -Action Allow -Program \$targetPath -Profile Any -Enabled True | Out-Null
 ''';
   }
 
   /// Builds Unicode-safe PowerShell script for reversible rule removal (scoped by executable path when given).
   static String buildRemovePowerShellScript([String? executablePath]) {
-    final cleanPath = executablePath?.trim();
-    if (cleanPath != null && cleanPath.isNotEmpty) {
+    final raw = executablePath?.trim();
+    if (raw != null && raw.isNotEmpty) {
+      final cleanPath = p.windows.normalize(raw.replaceAll('/', '\\'));
+      final cleanDir = p.windows.dirname(cleanPath);
       final escapedPath = _escapePowerShellSingleQuoted(cleanPath);
-      return "Get-NetFirewallRule -DisplayName '$kWindowsFirewallRuleName' -ErrorAction SilentlyContinue | Where-Object { (\$_ | Get-NetFirewallApplicationFilter).Program -eq '$escapedPath' } | Remove-NetFirewallRule -ErrorAction SilentlyContinue";
+      final escapedDir = _escapePowerShellSingleQuoted(cleanDir);
+      final nameLiterals = _buildFirewallDisplayNames(cleanPath).map((n) => "'${_escapePowerShellSingleQuoted(n)}'").join(', ');
+      return '''
+\$targetPath = '$escapedPath'
+\$targetDir = '$escapedDir'
+Get-NetFirewallRule -DisplayName @($nameLiterals) -ErrorAction SilentlyContinue | Where-Object {
+  \$prog = (\$_ | Get-NetFirewallApplicationFilter).Program
+  if ([string]::IsNullOrWhiteSpace(\$prog)) { return \$false }
+  \$expanded = [System.Environment]::ExpandEnvironmentVariables(\$prog).Replace('/', '\\').Trim()
+  \$parentDir = Split-Path -Parent \$expanded
+  \$expanded -ieq \$targetPath -or (-not [string]::IsNullOrWhiteSpace(\$parentDir) -and \$parentDir -ieq \$targetDir)
+} | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+''';
     }
     return "Remove-NetFirewallRule -DisplayName '$kWindowsFirewallRuleName' -ErrorAction SilentlyContinue";
   }
@@ -163,16 +205,30 @@ New-NetFirewallRule -DisplayName '$kWindowsFirewallRuleName' -Direction Inbound 
     String executablePath, {
     Map<String, String>? environment,
   }) {
+    return parseFirewallQueryDetails(
+      rawJson,
+      executablePath,
+      environment: environment,
+    ).status;
+  }
+
+  /// Parses PowerShell `Get-NetFirewallRule` JSON output and also reports whether
+  /// any enabled inbound rule exists for a different executable in the exact same directory.
+  static ({WindowsFirewallStatus status, bool hasLegacyRuleInSameDir}) parseFirewallQueryDetails(
+    String rawJson,
+    String executablePath, {
+    Map<String, String>? environment,
+  }) {
     final trimmed = rawJson.trim();
     if (trimmed.isEmpty) {
-      return WindowsFirewallStatus.notConfigured;
+      return (status: WindowsFirewallStatus.notConfigured, hasLegacyRuleInSameDir: false);
     }
 
     final dynamic decoded;
     try {
       decoded = jsonDecode(trimmed);
     } catch (_) {
-      return WindowsFirewallStatus.unknown;
+      return (status: WindowsFirewallStatus.unknown, hasLegacyRuleInSameDir: false);
     }
 
     final List<dynamic> entries;
@@ -181,12 +237,16 @@ New-NetFirewallRule -DisplayName '$kWindowsFirewallRuleName' -Direction Inbound 
     } else if (decoded is Map) {
       entries = [decoded];
     } else {
-      return WindowsFirewallStatus.notConfigured;
+      return (status: WindowsFirewallStatus.notConfigured, hasLegacyRuleInSameDir: false);
     }
 
     final env = environment ?? const <String, String>{};
     final expectedPath = _normalizeExecutablePath(executablePath, env);
+    final expectedDir = p.windows.dirname(expectedPath);
     var hasMatchingAllow = false;
+    var hasBlockingRule = false;
+    var hasLegacyRuleInSameDir = false;
+
     for (final entry in entries) {
       if (entry is! Map) {
         continue;
@@ -198,24 +258,27 @@ New-NetFirewallRule -DisplayName '$kWindowsFirewallRuleName' -Direction Inbound 
       if (rawProgram == null || rawProgram.trim().isEmpty) {
         continue;
       }
-      if (_normalizeExecutablePath(rawProgram, env) != expectedPath) {
-        continue;
-      }
-      if (_isBlock(entry['Action'])) {
-        if (!entry.containsKey('Profile') || entry['Profile'] == null || _coversPrivateAndPublic(entry['Profile'])) {
-          // Explicit Windows Firewall Block overrides Allow rules.
-          return WindowsFirewallStatus.notConfigured;
+      final normProgram = _normalizeExecutablePath(rawProgram, env);
+      if (normProgram == expectedPath) {
+        if (_isBlock(entry['Action'])) {
+          if (!entry.containsKey('Profile') || entry['Profile'] == null || _coversPrivateAndPublic(entry['Profile'])) {
+            // Explicit Windows Firewall Block overrides Allow rules.
+            hasBlockingRule = true;
+          }
+          continue;
         }
-        continue;
-      }
-      if (_isAllow(entry['Action'])) {
-        if (!entry.containsKey('Profile') || entry['Profile'] == null || _coversPrivateAndPublic(entry['Profile'])) {
-          hasMatchingAllow = true;
+        if (_isAllow(entry['Action'])) {
+          if (!entry.containsKey('Profile') || entry['Profile'] == null || _coversPrivateAndPublic(entry['Profile'])) {
+            hasMatchingAllow = true;
+          }
         }
+      } else if (p.windows.dirname(normProgram) == expectedDir) {
+        hasLegacyRuleInSameDir = true;
       }
     }
 
-    return hasMatchingAllow ? WindowsFirewallStatus.allowed : WindowsFirewallStatus.notConfigured;
+    final status = (hasMatchingAllow && !hasBlockingRule) ? WindowsFirewallStatus.allowed : WindowsFirewallStatus.notConfigured;
+    return (status: status, hasLegacyRuleInSameDir: hasLegacyRuleInSameDir);
   }
 
   static String _expandEnvVars(String input, Map<String, String> env) {
@@ -233,7 +296,7 @@ New-NetFirewallRule -DisplayName '$kWindowsFirewallRuleName' -Direction Inbound 
 
   static String _normalizeExecutablePath(String rawPath, Map<String, String> env) {
     final expanded = _expandEnvVars(rawPath.trim(), env);
-    return p.normalize(expanded.replaceAll('/', '\\')).toLowerCase();
+    return p.windows.normalize(expanded.replaceAll('/', '\\')).toLowerCase();
   }
 
   static bool _isTrue(dynamic value) {
@@ -293,14 +356,15 @@ New-NetFirewallRule -DisplayName '$kWindowsFirewallRuleName' -Direction Inbound 
         );
       }
 
-      final status = parseFirewallQueryJson(
+      final details = parseFirewallQueryDetails(
         result.stdout,
         _executablePath,
         environment: _environment,
       );
       return WindowsFirewallState(
-        status: status,
+        status: details.status,
         executablePath: _executablePath,
+        hasLegacyRuleInSameDir: details.hasLegacyRuleInSameDir,
       );
     } catch (e) {
       _logger.warning('Firewall status query error', e);

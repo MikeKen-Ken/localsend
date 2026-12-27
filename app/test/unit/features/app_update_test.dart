@@ -1,9 +1,14 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:localsend_app/features/app_update/app_update_installer.dart';
 import 'package:localsend_app/features/app_update/app_update_service.dart';
 import 'package:localsend_app/features/app_update/github_release_client.dart';
 import 'package:localsend_app/features/app_update/github_release_models.dart';
 import 'package:localsend_app/features/app_update/release_notes_plain_text.dart';
 import 'package:localsend_app/features/app_update/version_compare.dart';
+import 'package:localsend_app/features/app_update/windows_updater_scripts.dart';
+import 'package:path/path.dart' as p;
 
 void main() {
   group('isReusableDownloadedPackage', () {
@@ -149,5 +154,87 @@ void main() {
     final releases = parseReleasesAtom(atom, owner: 'MikeKen-Ken', repo: 'localsend');
     expect(releases, hasLength(1));
     expect(releases.first.versionLabel, '1.17.1');
+  });
+
+  group('AppUpdateInstaller.resolveWindowsPayload', () {
+    late Directory tempDir;
+
+    setUp(() async {
+      tempDir = await Directory.systemTemp.createTemp('pulsedrop_payload_test_');
+    });
+
+    tearDown(() async {
+      if (await tempDir.exists()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+
+    test('prefers pulsedrop.exe at root even when current exe is legacy localsend_app.exe', () async {
+      await File(p.join(tempDir.path, 'pulsedrop.exe')).writeAsString('new');
+      await File(p.join(tempDir.path, 'localsend_app.exe')).writeAsString('old');
+
+      final payload = await AppUpdateInstaller.resolveWindowsPayload(
+        tempDir,
+        preferredExeName: 'localsend_app.exe',
+      );
+      expect(payload.rootDir.path, tempDir.path);
+      expect(payload.exeName, 'pulsedrop.exe');
+
+      final root = await AppUpdateInstaller.resolveWindowsPayloadRoot(
+        tempDir,
+        exeFileName: 'localsend_app.exe',
+      );
+      expect(root.path, tempDir.path);
+    });
+
+    test('resolves nested directory containing pulsedrop.exe', () async {
+      final nested = Directory(p.join(tempDir.path, 'Release'));
+      await nested.create(recursive: true);
+      await File(p.join(nested.path, 'pulsedrop.exe')).writeAsString('new');
+
+      final payload = await AppUpdateInstaller.resolveWindowsPayload(
+        tempDir,
+        preferredExeName: 'localsend_app.exe',
+      );
+      expect(payload.rootDir.path, nested.path);
+      expect(payload.exeName, 'pulsedrop.exe');
+    });
+
+    test('falls back to legacy localsend_app.exe when pulsedrop.exe is absent', () async {
+      final nested = Directory(p.join(tempDir.path, 'Legacy'));
+      await nested.create(recursive: true);
+      await File(p.join(nested.path, 'localsend_app.exe')).writeAsString('legacy');
+
+      final payload = await AppUpdateInstaller.resolveWindowsPayload(
+        tempDir,
+        preferredExeName: 'localsend_app.exe',
+      );
+      expect(payload.rootDir.path, nested.path);
+      expect(payload.exeName, 'localsend_app.exe');
+    });
+  });
+
+  group('windows updater scripts', () {
+    test('remain strict ASCII and reference PulseDrop names', () {
+      expect(windowsUpdaterScript.codeUnits.every((c) => c < 128), isTrue);
+      expect(windowsRelaunchScript.codeUnits.every((c) => c < 128), isTrue);
+      expect(windowsUpdaterScript, contains('pulsedrop_updater_'));
+      expect(windowsUpdaterScript, contains('[System.IO.Path]::GetFullPath'));
+      expect(windowsRelaunchScript, contains('pulsedrop_relaunch_'));
+      expect(windowsRelaunchScript, contains('Start-PulseDropApp'));
+    });
+
+    test('preserves existing settings.json instead of overwriting user config', () {
+      expect(windowsUpdaterScript, contains(r"$rel -ieq 'settings.json' -and (Test-Path -LiteralPath $dest)"));
+      expect(windowsUpdaterScript, contains('Preserving existing settings.json'));
+    });
+
+    test('migrates matching SendTo shortcuts upon exe rename', () {
+      expect(windowsUpdaterScript, contains(r"Join-Path $env:APPDATA 'Microsoft\Windows\SendTo'"));
+      expect(windowsUpdaterScript, contains('LocalSend.lnk'));
+      expect(windowsUpdaterScript, contains('PulseDrop.lnk'));
+      expect(windowsUpdaterScript, contains('WScript.Shell'));
+      expect(windowsUpdaterScript, contains(r'$pulseSc.TargetPath = $ExePath'));
+    });
   });
 }

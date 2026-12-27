@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:common/model/dto/file_dto.dart';
 import 'package:common/model/dto/receive_request_response_dto.dart';
 import 'package:common/model/file_type.dart';
@@ -6,9 +8,12 @@ import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/receive_history_provider.dart';
+import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/util/file_size_helper.dart';
 import 'package:localsend_app/util/native/directories.dart';
 import 'package:localsend_app/util/native/file_saver.dart';
+import 'package:localsend_app/util/native/open_file.dart';
+import 'package:localsend_app/util/native/open_folder.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
 import 'package:localsend_app/util/web_share_client.dart';
@@ -16,6 +21,7 @@ import 'package:localsend_app/util/web_share_url.dart';
 import 'package:localsend_app/widget/custom_basic_appbar.dart';
 import 'package:localsend_app/widget/dialogs/pin_dialog.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
+import 'package:path/path.dart' as p;
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -23,20 +29,33 @@ enum _PageState { loading, ready, downloading, finished, error }
 
 class WebShareDownloadPage extends StatefulWidget {
   final WebShareUrl url;
+  final WebShareClient? client;
+  final Future<String> Function()? destinationResolver;
+  final Future<void> Function(BuildContext, FileType, String)? openFileFn;
+  final Future<void> Function({required String folderPath, String? fileName})? openFolderFn;
 
-  const WebShareDownloadPage({required this.url});
+  const WebShareDownloadPage({
+    super.key,
+    required this.url,
+    this.client,
+    this.destinationResolver,
+    this.openFileFn,
+    this.openFolderFn,
+  });
 
   @override
   State<WebShareDownloadPage> createState() => _WebShareDownloadPageState();
 }
 
 class _WebShareDownloadPageState extends State<WebShareDownloadPage> with Refena {
-  final _client = WebShareClient();
+  late final WebShareClient _client = widget.client ?? WebShareClient();
   _PageState _state = _PageState.loading;
   ReceiveRequestResponseDto? _response;
   String? _error;
   final Map<String, double> _progress = {};
   final Set<String> _downloaded = {};
+  String? _destinationDirectory;
+  final Map<String, String> _savedFilePaths = {};
 
   @override
   void initState() {
@@ -101,9 +120,17 @@ class _WebShareDownloadPageState extends State<WebShareDownloadPage> with Refena
       return;
     }
 
-    setState(() => _state = _PageState.downloading);
+    setState(() {
+      _state = _PageState.downloading;
+      _progress.clear();
+      _downloaded.clear();
+      _savedFilePaths.clear();
+      _destinationDirectory = null;
+    });
 
-    final destination = await getDefaultDestinationDirectory();
+    final destination = ref.read(settingsProvider).destination ??
+        await (widget.destinationResolver ?? getDefaultDestinationDirectory)();
+    _destinationDirectory = destination;
     final createdDirectories = <String>{};
 
     for (final entry in response.files.entries) {
@@ -163,6 +190,7 @@ class _WebShareDownloadPageState extends State<WebShareDownloadPage> with Refena
       );
 
       if (filePath != null) {
+        _savedFilePaths[fileId] = filePath;
         await ref.redux(receiveHistoryProvider).dispatchAsync(
           AddHistoryEntryAction(
             entryId: fileId,
@@ -182,12 +210,49 @@ class _WebShareDownloadPageState extends State<WebShareDownloadPage> with Refena
         setState(() {
           _progress[fileId] = 1;
           _downloaded.add(fileId);
+          if (filePath != null) {
+            _savedFilePaths[fileId] = filePath;
+          }
         });
       }
     } catch (e) {
       if (mounted) {
         context.showSnackBar('${file.fileName}: $e');
       }
+    }
+  }
+
+  Future<void> _openSavedFile(FileType fileType, String filePath) async {
+    final fn = widget.openFileFn ?? openFile;
+    await fn(context, fileType, filePath);
+  }
+
+  Future<void> _openFirstSavedFile() async {
+    if (_savedFilePaths.isEmpty) {
+      return;
+    }
+    final firstEntry = _savedFilePaths.entries.first;
+    final fileType = _response?.files[firstEntry.key]?.fileType ?? FileType.other;
+    await _openSavedFile(fileType, firstEntry.value);
+  }
+
+  Future<void> _openSavedFolder() async {
+    final fn = widget.openFolderFn ?? openFolder;
+    if (_savedFilePaths.isNotEmpty) {
+      final firstSavedPath = _savedFilePaths.values.first;
+      if (firstSavedPath.startsWith('content://')) {
+        await fn(folderPath: _destinationDirectory ?? firstSavedPath);
+      } else {
+        await fn(
+          folderPath: File(firstSavedPath).parent.path,
+          fileName: p.basename(firstSavedPath),
+        );
+      }
+      return;
+    }
+    final destination = _destinationDirectory;
+    if (destination != null) {
+      await fn(folderPath: destination);
     }
   }
 
@@ -256,9 +321,21 @@ class _WebShareDownloadPageState extends State<WebShareDownloadPage> with Refena
                       if (done)
                         Padding(
                           padding: const EdgeInsets.only(top: 4),
-                          child: Text(
-                            t.general.finished,
-                            style: TextStyle(color: Theme.of(context).colorScheme.primary),
+                          child: Row(
+                            children: [
+                              Text(
+                                t.general.finished,
+                                style: TextStyle(color: Theme.of(context).colorScheme.primary),
+                              ),
+                              if (_savedFilePaths[entry.key] != null) ...[
+                                const Spacer(),
+                                TextButton.icon(
+                                  onPressed: () => _openSavedFile(file.fileType, _savedFilePaths[entry.key]!),
+                                  icon: const Icon(Icons.open_in_new, size: 18),
+                                  label: Text(t.receiveHistoryPage.entryActions.open),
+                                ),
+                              ],
+                            ],
                           ),
                         ),
                     ],
@@ -273,12 +350,37 @@ class _WebShareDownloadPageState extends State<WebShareDownloadPage> with Refena
                 icon: const Icon(Icons.download),
                 label: Text(t.dialogs.qr.downloadAll),
               ),
-            if (_state == _PageState.finished)
+            if (_state == _PageState.finished) ...[
               Text(
                 t.dialogs.qr.downloadFinished,
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Theme.of(context).colorScheme.primary),
               ),
+              if (_savedFilePaths.isNotEmpty || _destinationDirectory != null) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 12,
+                  runSpacing: 8,
+                  children: [
+                    if (_savedFilePaths.isNotEmpty)
+                      OutlinedButton.icon(
+                        key: const ValueKey('web-share-open-file-btn'),
+                        onPressed: _openFirstSavedFile,
+                        icon: const Icon(Icons.open_in_new),
+                        label: Text(t.receiveHistoryPage.entryActions.open),
+                      ),
+                    if (_destinationDirectory != null || _savedFilePaths.isNotEmpty)
+                      OutlinedButton.icon(
+                        key: const ValueKey('web-share-open-folder-btn'),
+                        onPressed: _openSavedFolder,
+                        icon: const Icon(Icons.folder_open),
+                        label: Text(t.progressPage.actions.openFolder),
+                      ),
+                  ],
+                ),
+              ],
+            ],
             if (checkPlatformIsDesktop())
               Padding(
                 padding: const EdgeInsets.only(top: 10),

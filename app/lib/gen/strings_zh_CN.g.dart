@@ -1270,6 +1270,8 @@ class _TranslationsSettingsTabNetworkZhCn extends TranslationsSettingsTabNetwork
   String get network => '网络';
   @override
   late final _TranslationsSettingsTabNetworkNetworkOptionsZhCn networkOptions = _TranslationsSettingsTabNetworkNetworkOptionsZhCn._(_root);
+  @override
+  String get experimentalWebrtc => '实验性 WebRTC 信令连接';
 }
 
 // Path: settingsTab.other

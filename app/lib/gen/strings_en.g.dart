@@ -1556,6 +1556,9 @@ class TranslationsSettingsTabNetworkEn {
   /// en: 'You might not be detected by other devices because you are using a custom multicast address. (default: {defaultMulticast})'
   String multicastGroupWarning({required Object defaultMulticast}) =>
       'You might not be detected by other devices because you are using a custom multicast address. (default: ${defaultMulticast})';
+
+  /// en: 'Experimental WebRTC signaling'
+  String get experimentalWebrtc => 'Experimental WebRTC signaling';
 }
 
 // Path: settingsTab.other

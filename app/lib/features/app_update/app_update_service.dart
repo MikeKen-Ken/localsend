@@ -212,7 +212,7 @@ class AppUpdateService {
   static String localDownloadFileName(GithubReleaseInfo release, GithubReleaseAsset asset) {
     final releaseKey = release.versionLabel.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
     final assetKey = asset.name.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-    return 'localsend_download_${releaseKey}_$assetKey';
+    return 'pulsedrop_download_${releaseKey}_$assetKey';
   }
 
   @visibleForTesting

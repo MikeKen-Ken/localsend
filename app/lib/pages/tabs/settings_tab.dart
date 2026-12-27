@@ -15,6 +15,7 @@ import 'package:localsend_app/pages/changelog_page.dart';
 import 'package:localsend_app/pages/language_page.dart';
 import 'package:localsend_app/pages/settings/network_interfaces_page.dart';
 import 'package:localsend_app/pages/tabs/settings_tab_controller.dart';
+import 'package:localsend_app/provider/network/webrtc/signaling_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/provider/version_provider.dart';
 import 'package:localsend_app/util/alias_generator.dart';
@@ -488,6 +489,19 @@ class SettingsTab extends StatelessWidget {
                               await ref.notifier(settingsProvider).setMulticastGroup(s);
                             },
                           ),
+                        ),
+                      if (vm.advanced)
+                        _BooleanEntry(
+                          label: t.settingsTab.network.experimentalWebrtc,
+                          value: vm.settings.enableWebrtc,
+                          onChanged: (b) async {
+                            await ref.notifier(settingsProvider).setEnableWebrtc(b);
+                            if (b) {
+                              ref.redux(signalingProvider).dispatch(SetupSignalingConnection());
+                            } else {
+                              await ref.global.dispatchAsync(DisconnectSignalingAction());
+                            }
+                          },
                         ),
                       AnimatedCrossFade(
                         crossFadeState: vm.settings.port != defaultPort ? CrossFadeState.showSecond : CrossFadeState.showFirst,

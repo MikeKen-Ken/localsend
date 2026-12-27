@@ -23,6 +23,8 @@ import 'package:localsend_app/util/shared_preferences/shared_preferences_file.da
 import 'package:localsend_app/util/shared_preferences/shared_preferences_portable.dart';
 import 'package:localsend_app/util/ui/animations_status.dart';
 import 'package:logging/logging.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
@@ -32,14 +34,87 @@ part 'persistence_provider_migrations.dart';
 
 final _logger = Logger('PersistenceService');
 
-String get _windowsFile {
-  final appData = Platform.environment['APPDATA'];
-  return '$appData\\LocalSend\\settings.json';
+@visibleForTesting
+String resolveWindowsBaseDirFromEnv({
+  String? appDataEnv,
+  required String fallbackSupportDir,
+}) {
+  final trimmed = appDataEnv?.trim();
+  if (trimmed != null && trimmed.isNotEmpty) {
+    return trimmed;
+  }
+  return fallbackSupportDir;
 }
 
-String get _windowsLegacyFile {
-  final appData = Platform.environment['APPDATA'];
-  return '$appData\\org.localsend\\localsend_app\\shared_preferences.json';
+@visibleForTesting
+Future<({String pulseDropFilePath, String legacyLocalSendFilePath, String legacyV1FilePath})> resolveWindowsSettingsPaths({
+  Map<String, String>? environment,
+  Future<Directory> Function()? supportDirLoader,
+}) async {
+  final env = environment ?? Platform.environment;
+  final appData = env['APPDATA'];
+  if (appData != null && appData.trim().isNotEmpty) {
+    final base = resolveWindowsBaseDirFromEnv(appDataEnv: appData, fallbackSupportDir: '');
+    return (
+      pulseDropFilePath: p.windows.join(base, 'PulseDrop', 'settings.json'),
+      legacyLocalSendFilePath: p.windows.join(base, 'LocalSend', 'settings.json'),
+      legacyV1FilePath: p.windows.join(base, 'org.localsend', 'localsend_app', 'shared_preferences.json'),
+    );
+  }
+  final supportDir = (await (supportDirLoader ?? getApplicationSupportDirectory)()).path;
+  final base = resolveWindowsBaseDirFromEnv(appDataEnv: appData, fallbackSupportDir: supportDir);
+  return (
+    pulseDropFilePath: p.windows.join(base, 'settings.json'),
+    legacyLocalSendFilePath: p.windows.join(base, 'LocalSend', 'settings.json'),
+    legacyV1FilePath: p.windows.join(base, 'shared_preferences.json'),
+  );
+}
+
+void _copySanitizedWindowsSettings(File source, String destinationPath) {
+  final destFile = File(destinationPath);
+  final parent = destFile.parent;
+  if (!parent.existsSync()) {
+    parent.createSync(recursive: true);
+  }
+  final raw = source.readAsStringSync();
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is Map<String, dynamic>) {
+      decoded.remove('flutter.$_showToken');
+      decoded.remove(_showToken);
+      destFile.writeAsStringSync(jsonEncode(decoded));
+      return;
+    }
+  } catch (e) {
+    _logger.warning('Failed to parse legacy Windows settings JSON during sanitization; copying raw file', e);
+  }
+  source.copySync(destinationPath);
+}
+
+@visibleForTesting
+({String filePath, bool usingLegacyV1}) resolveWindowsSettingsFile({
+  required String pulseDropFilePath,
+  required String legacyLocalSendFilePath,
+  required String legacyV1FilePath,
+}) {
+  final pulseDropFile = File(pulseDropFilePath);
+  if (pulseDropFile.existsSync()) {
+    return (filePath: pulseDropFilePath, usingLegacyV1: false);
+  }
+  final legacyLocalSendFile = File(legacyLocalSendFilePath);
+  if (legacyLocalSendFile.existsSync()) {
+    try {
+      _copySanitizedWindowsSettings(legacyLocalSendFile, pulseDropFilePath);
+      return (filePath: pulseDropFilePath, usingLegacyV1: false);
+    } catch (e) {
+      _logger.warning('Failed to copy legacy LocalSend settings to PulseDrop; falling back to legacy path', e);
+      return (filePath: legacyLocalSendFilePath, usingLegacyV1: false);
+    }
+  }
+  if (File(legacyV1FilePath).existsSync()) {
+    return (filePath: legacyV1FilePath, usingLegacyV1: true);
+  }
+  return (filePath: pulseDropFilePath, usingLegacyV1: false);
 }
 
 // Version of the storage
@@ -49,6 +124,7 @@ const _version = 'ls_version';
 const _securityContext = 'ls_security_context';
 
 // WebRTC
+const _webrtcEnabled = 'ls_webrtc_enabled';
 const _signalingServers = 'ls_signaling_servers';
 const _stunServers = 'ls_stun_servers';
 const _signalingKeyPair = 'ls_signaling_key_pair';
@@ -118,18 +194,24 @@ class PersistenceService {
 
     final portableStore = SharedPreferencesPortable();
     bool usingLegacyStore = false;
+    String? windowsActiveFile;
+    ({String pulseDropFilePath, String legacyLocalSendFilePath, String legacyV1FilePath})? windowsPaths;
     if (checkPlatform(const [TargetPlatform.windows, TargetPlatform.linux, TargetPlatform.macOS]) && portableStore.exists()) {
       _logger.info('Using portable settings.');
       SharedPreferencesStorePlatform.instance = portableStore;
     } else if (defaultTargetPlatform == TargetPlatform.windows) {
-      final legacyStore = SharedPreferencesFile(filePath: _windowsLegacyFile);
-      if (legacyStore.exists()) {
+      windowsPaths = await resolveWindowsSettingsPaths();
+      final resolved = resolveWindowsSettingsFile(
+        pulseDropFilePath: windowsPaths.pulseDropFilePath,
+        legacyLocalSendFilePath: windowsPaths.legacyLocalSendFilePath,
+        legacyV1FilePath: windowsPaths.legacyV1FilePath,
+      );
+      windowsActiveFile = resolved.filePath;
+      if (resolved.usingLegacyV1) {
         _logger.info('Using legacy settings. Will migrate in the next step.');
-        SharedPreferencesStorePlatform.instance = legacyStore;
         usingLegacyStore = true;
-      } else {
-        SharedPreferencesStorePlatform.instance = SharedPreferencesFile(filePath: _windowsFile);
       }
+      SharedPreferencesStorePlatform.instance = SharedPreferencesFile(filePath: windowsActiveFile);
     }
 
     final bool isFirstAppStart;
@@ -142,16 +224,24 @@ class PersistenceService {
       isFirstAppStart = false;
       final fromVersion = existingVersion ?? 1;
       if (fromVersion < _latestVersion) {
-        await _runMigrations(fromVersion);
+        await _runMigrations(
+          fromVersion,
+          pulseDropFilePath: windowsPaths?.pulseDropFilePath,
+          legacyV1FilePath: windowsPaths?.legacyV1FilePath,
+        );
       }
     }
 
     try {
       prefs = await SharedPreferences.getInstance();
     } catch (e) {
-      if (checkPlatform([TargetPlatform.windows])) {
+      if (checkPlatform([TargetPlatform.windows]) &&
+          windowsPaths != null &&
+          windowsActiveFile != null &&
+          windowsActiveFile == windowsPaths.pulseDropFilePath &&
+          File(windowsActiveFile).existsSync()) {
         _logger.info('Could not initialize SharedPreferences, trying to delete corrupted settings file', e);
-        File(_windowsFile).deleteSync();
+        File(windowsActiveFile).deleteSync();
         prefs = await SharedPreferences.getInstance();
       } else {
         throw Exception('Could not initialize SharedPreferences');
@@ -207,6 +297,11 @@ class PersistenceService {
       await prefs.remove(launchMinimizedLegacyKey);
     }
 
+    if (defaultTargetPlatform == TargetPlatform.windows && SharedPreferencesStorePlatform.instance is! SharedPreferencesPortable) {
+      await migrateAutoStartIfNeeded();
+      await migrateContextMenuShortcutIfNeeded();
+    }
+
     return PersistenceService._(prefs, isFirstAppStart);
   }
 
@@ -249,6 +344,14 @@ class PersistenceService {
       }),
     );
     return key;
+  }
+
+  bool isWebrtcEnabled() {
+    return _prefs.getBool(_webrtcEnabled) ?? false;
+  }
+
+  Future<void> setWebrtcEnabled(bool enabled) async {
+    await _prefs.setBool(_webrtcEnabled, enabled);
   }
 
   List<String>? getSignalingServers() {
