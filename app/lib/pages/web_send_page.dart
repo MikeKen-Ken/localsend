@@ -14,7 +14,10 @@ import 'package:localsend_app/widget/custom_basic_appbar.dart';
 import 'package:localsend_app/widget/dialogs/pin_dialog.dart';
 import 'package:localsend_app/widget/dialogs/qr_dialog.dart';
 import 'package:localsend_app/widget/dialogs/zoom_dialog.dart';
+import 'package:localsend_app/widget/local_ip_selector.dart';
+import 'package:localsend_app/widget/pulse_qr_card.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
+import 'package:localsend_app/widget/short_code_entry_card.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
 
@@ -34,6 +37,7 @@ class _WebSendPageState extends State<WebSendPage> with Refena {
   bool _encrypted = false;
   bool _didRestartServer = false;
   String? _initializedError;
+  int _selectedIpIndex = 0;
 
   @override
   void initState() {
@@ -133,7 +137,7 @@ class _WebSendPageState extends State<WebSendPage> with Refena {
                       ),
                     ),
                   ] else if (_initializedError != null) ...[
-                    const Icon(Icons.error_outline, size: 48, color: Colors.red),
+                    Icon(Icons.error_outline, size: 48, color: context.pulseTokens.danger),
                     const SizedBox(height: 10),
                     Center(
                       child: Text(t.webSharePage.error, style: Theme.of(context).textTheme.titleLarge),
@@ -150,28 +154,76 @@ class _WebSendPageState extends State<WebSendPage> with Refena {
             final serverState = context.watch(serverProvider)!;
             final webSendState = serverState.webSendState!;
             final networkState = context.watch(localIpProvider);
+            final localIps = networkState.localIps;
+            final safeIpIndex = localIps.isEmpty ? 0 : _selectedIpIndex.clamp(0, localIps.length - 1);
+            final selectedIp = localIps.isEmpty ? null : localIps[safeIpIndex];
+            final colorScheme = Theme.of(context).colorScheme;
+            final tokens = context.pulseTokens;
+
+            String buildUrlForIp(String ip, {bool includeAuth = false}) {
+              final base = '${_encrypted ? 'https' : 'http'}://${formatHostPort(ip, serverState.port)}';
+              if (!includeAuth) {
+                return base;
+              }
+              final queryParams = <String, String>{
+                if (webSendState.shareToken != null) 'token': webSendState.shareToken!,
+                if (webSendState.pin != null) 'pin': webSendState.pin!,
+              };
+              return queryParams.isEmpty ? base : Uri.parse(base).replace(queryParameters: queryParams).toString();
+            }
+
+            final primaryUrlWithPin = selectedIp != null ? buildUrlForIp(selectedIp, includeAuth: true) : null;
+            final shortAddress = selectedIp == null
+                ? null
+                : (_encrypted ? 'https://${formatHostPort(selectedIp, serverState.port)}' : formatHostPort(selectedIp, serverState.port));
 
             return ResponsiveListView(
               padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 20),
               children: [
-                Text(t.webSharePage.openLink(n: networkState.localIps.length), style: Theme.of(context).textTheme.titleMedium),
+                if (primaryUrlWithPin != null) ...[
+                  Center(
+                    child: PulseQrCard(
+                      data: primaryUrlWithPin,
+                      size: 180,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+                if (localIps.length > 1) ...[
+                  LocalIpSelector(
+                    dropdownKey: const ValueKey('web-send-ip-selector'),
+                    localIps: localIps,
+                    selectedIpIndex: safeIpIndex,
+                    onSelectIp: (idx) => setState(() => _selectedIpIndex = idx),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                if (shortAddress != null && webSendState.shortCode != null && webSendState.shortCode!.isNotEmpty) ...[
+                  ShortCodeEntryCard(
+                    cardKey: const ValueKey('web-send-short-code-card'),
+                    shortAddress: shortAddress,
+                    shortCode: webSendState.shortCode!,
+                    guardState: webSendState.shortCodeGuard,
+                    isSingleUse: webSendState.maxUses == 1,
+                    onRotateShortCode: () {
+                      ref.notifier(serverProvider).regenerateWebSendShortCode();
+                      context.showSnackBar(t.dialogs.shortCodeConnect.codeRotatedToast);
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                ],
+                Text(t.webSharePage.openLink(n: localIps.length), style: Theme.of(context).textTheme.titleMedium),
                 const SizedBox(height: 10),
                 Card(
-                  color: Theme.of(context).colorScheme.secondaryContainer,
+                  color: colorScheme.secondaryContainer,
                   child: Padding(
                     padding: const EdgeInsets.all(10),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        ...networkState.localIps.map((ip) {
-                          final url = '${_encrypted ? 'https' : 'http'}://${formatHostPort(ip, serverState.port)}';
-                          final queryParams = <String, String>{
-                            if (webSendState.shareToken != null) 'token': webSendState.shareToken!,
-                            if (webSendState.pin != null) 'pin': webSendState.pin!,
-                          };
-                          final urlWithPin = queryParams.isEmpty
-                              ? url
-                              : Uri.parse(url).replace(queryParameters: queryParams).toString();
+                        ...localIps.map((ip) {
+                          final url = buildUrlForIp(ip);
+                          final urlWithPin = buildUrlForIp(ip, includeAuth: true);
                           return Padding(
                             padding: const EdgeInsets.all(5),
                             child: Row(
@@ -250,7 +302,10 @@ class _WebSendPageState extends State<WebSendPage> with Refena {
                       return ListTile(
                         dense: true,
                         title: Text(entry.value.file.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        trailing: Text(t.webSharePage.downloadedCount(n: count)),
+                        trailing: Text(
+                          t.webSharePage.downloadedCount(n: count),
+                          style: PulseTypography.tabular(Theme.of(context).textTheme.bodySmall ?? const TextStyle()),
+                        ),
                       );
                     }).toList(),
                   ),
@@ -260,8 +315,11 @@ class _WebSendPageState extends State<WebSendPage> with Refena {
                 const SizedBox(height: 10),
                 if (webSendState.sessions.isEmpty)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 30),
-                    child: Text(t.webSharePage.noRequests),
+                    padding: const EdgeInsets.only(bottom: 20),
+                    child: Text(
+                      t.webSharePage.noRequests,
+                      style: TextStyle(color: colorScheme.onSurfaceVariant),
+                    ),
                   ),
                 ...webSendState.sessions.entries.map((entry) {
                   final session = entry.value;
@@ -279,11 +337,14 @@ class _WebSendPageState extends State<WebSendPage> with Refena {
                                   Text(
                                     session.deviceInfo,
                                     style: Theme.of(context).textTheme.bodyLarge!.copyWith(
-                                      color: session.responseHandler != null ? Theme.of(context).colorScheme.warning : null,
+                                      color: session.responseHandler != null ? tokens.warning : null,
                                     ),
                                   ),
                                   const SizedBox(height: 5),
-                                  Text(session.ip, style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: Colors.grey)),
+                                  Text(
+                                    session.ip,
+                                    style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: colorScheme.onSurfaceVariant),
+                                  ),
                                 ],
                               ),
                             ),
@@ -293,7 +354,7 @@ class _WebSendPageState extends State<WebSendPage> with Refena {
                                   ref.notifier(serverProvider).declineWebSendRequest(session.sessionId);
                                 },
                                 style: TextButton.styleFrom(
-                                  foregroundColor: Theme.of(context).colorScheme.onSurface,
+                                  foregroundColor: colorScheme.error,
                                 ),
                                 child: const Icon(Icons.close),
                               ),
@@ -302,7 +363,7 @@ class _WebSendPageState extends State<WebSendPage> with Refena {
                                   ref.notifier(serverProvider).acceptWebSendRequest(session.sessionId);
                                 },
                                 style: TextButton.styleFrom(
-                                  foregroundColor: Theme.of(context).colorScheme.onSurface,
+                                  foregroundColor: tokens.success,
                                 ),
                                 child: const Icon(Icons.check_circle),
                               ),
@@ -312,7 +373,7 @@ class _WebSendPageState extends State<WebSendPage> with Refena {
                                 child: Text(
                                   t.general.accepted,
                                   style: Theme.of(context).textTheme.bodyMedium!.copyWith(
-                                    color: Theme.of(context).colorScheme.onSecondaryContainer,
+                                    color: colorScheme.onSecondaryContainer,
                                   ),
                                 ),
                               ),
@@ -322,71 +383,94 @@ class _WebSendPageState extends State<WebSendPage> with Refena {
                     ),
                   );
                 }),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Text(t.webSharePage.encryption, style: Theme.of(context).textTheme.titleMedium),
-                    const SizedBox(width: 10),
-                    Checkbox(
-                      value: _encrypted,
-                      onChanged: (value) {
-                        _init(encrypted: value == true);
-                      },
-                    ),
-                  ],
-                ),
-                if (_encrypted)
-                  Text(
-                    t.webSharePage.encryptionHint,
-                    style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: Theme.of(context).colorScheme.warning),
-                  ),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Text(t.webSharePage.autoAccept, style: Theme.of(context).textTheme.titleMedium),
-                    const SizedBox(width: 10),
-                    Checkbox(
-                      value: webSendState.autoAccept,
-                      onChanged: (value) {
-                        ref.notifier(serverProvider).setWebSendAutoAccept(value == true);
-                      },
-                    ),
-                  ],
-                ),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Text(t.webSharePage.requirePin, style: Theme.of(context).textTheme.titleMedium),
-                    const SizedBox(width: 10),
-                    Checkbox(
-                      value: webSendState.pin != null,
-                      onChanged: (value) async {
-                        final currentPIN = webSendState.pin;
-                        if (currentPIN != null) {
-                          ref.notifier(serverProvider).setWebSendPin(null);
-                        } else {
-                          final String? newPin = await showDialog<String>(
-                            context: context,
-                            builder: (_) => const PinDialog(
-                              obscureText: false,
-                              generateRandom: true,
-                            ),
-                          );
+                const SizedBox(height: 10),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(t.webSharePage.encryption, style: Theme.of(context).textTheme.titleMedium),
+                          subtitle: _encrypted
+                              ? Text(
+                                  t.webSharePage.encryptionHint,
+                                  style: TextStyle(color: tokens.warning),
+                                )
+                              : null,
+                          value: _encrypted,
+                          onChanged: (value) {
+                            _init(encrypted: value);
+                          },
+                        ),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(t.webSharePage.autoAccept, style: Theme.of(context).textTheme.titleMedium),
+                          value: webSendState.autoAccept,
+                          onChanged: (value) {
+                            ref.notifier(serverProvider).setWebSendAutoAccept(value);
+                          },
+                        ),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(t.webSharePage.requirePin, style: Theme.of(context).textTheme.titleMedium),
+                          subtitle: webSendState.pin != null
+                              ? Text(
+                                  t.webSharePage.pinHint(pin: webSendState.pin!),
+                                  style: TextStyle(color: tokens.warning),
+                                )
+                              : null,
+                          value: webSendState.pin != null,
+                          onChanged: (value) async {
+                            final currentPIN = webSendState.pin;
+                            if (currentPIN != null) {
+                              ref.notifier(serverProvider).setWebSendPin(null);
+                            } else {
+                              final String? newPin = await showDialog<String>(
+                                context: context,
+                                builder: (_) => const PinDialog(
+                                  obscureText: false,
+                                  generateRandom: true,
+                                ),
+                              );
 
-                          if (newPin != null && newPin.isNotEmpty) {
-                            ref.notifier(serverProvider).setWebSendPin(newPin);
-                          }
-                        }
-                      },
+                              if (newPin != null && newPin.isNotEmpty) {
+                                ref.notifier(serverProvider).setWebSendPin(newPin);
+                              }
+                            }
+                          },
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          t.dialogs.qr.useLimitLabel,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: <int?>[1, 3, 5, null].map((limit) {
+                            final label = switch (limit) {
+                              1 => t.dialogs.qr.useLimitSingle,
+                              3 => t.dialogs.qr.useLimitTriple,
+                              5 => t.dialogs.qr.useLimitFive,
+                              _ => t.dialogs.qr.useLimitUnlimited,
+                            };
+                            return ChoiceChip(
+                              label: Text(label),
+                              selected: webSendState.maxUses == limit,
+                              onSelected: (_) {
+                                ref.notifier(serverProvider).setWebSendMaxUses(limit);
+                              },
+                            );
+                          }).toList(),
+                        ),
+                        const SizedBox(height: 6),
+                      ],
                     ),
-                  ],
-                ),
-                if (webSendState.pin != null) ...[
-                  Text(
-                    t.webSharePage.pinHint(pin: webSendState.pin!),
-                    style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: Theme.of(context).colorScheme.warning),
                   ),
-                ],
+                ),
               ],
             );
           },

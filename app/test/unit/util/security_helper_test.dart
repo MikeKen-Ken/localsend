@@ -102,4 +102,16 @@ x64ghD4CzRa7wYsOjeb8cUUDMSj030NO9fBGVtA=
       expect(hash, '247E5F7CF21DE14438EAE733E07AC5440593D0612570C7413674130608DF69A9');
     });
   });
+
+  group('generateSecurityContextAsync', () {
+    test('generates valid PEM keys, certificate, and matching SHA-256 hash off the UI isolate', () async {
+      final context = await generateSecurityContextAsync();
+      expect(context.privateKey, contains('-----BEGIN RSA PRIVATE KEY-----'));
+      expect(context.publicKey, contains('-----BEGIN PUBLIC KEY-----'));
+      expect(context.certificate, contains('-----BEGIN CERTIFICATE-----'));
+      expect(context.certificateHash, calculateHashOfCertificate(context.certificate));
+      expect(context.certificateHash.length, 64);
+      expect(extractPublicKeyFromCertificate(context.certificate), context.publicKey);
+    });
+  });
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:common/isolate.dart';
 import 'package:common/model/device_info_result.dart';
 import 'package:common/util/sleep.dart';
@@ -42,6 +44,10 @@ class SettingsTabController extends ReduxNotifier<SettingsTabVm> {
   final LocalIpService _localIpService;
   final DeviceInfoResult _initialDeviceInfo;
   final bool _supportsDynamicColors;
+  Timer? _aliasRestartDebounce;
+  bool _disposed = false;
+  String? _lastObservedAlias;
+  int _pendingAliasWrites = 0;
 
   SettingsTabController({
     required SettingsService settingsService,
@@ -59,6 +65,7 @@ class SettingsTabController extends ReduxNotifier<SettingsTabVm> {
 
   @override
   SettingsTabVm init() {
+    _lastObservedAlias = _settingsService.state.alias;
     return SettingsTabVm(
       advanced: _settingsService.state.advancedSettings,
       aliasController: TextEditingController(text: _settingsService.state.alias),
@@ -159,11 +166,80 @@ class SettingsTabController extends ReduxNotifier<SettingsTabVm> {
     );
   }
 
+  Future<void> onAliasChanged(String raw) async {
+    _aliasRestartDebounce?.cancel();
+    _aliasRestartDebounce = Timer(const Duration(milliseconds: 600), () {
+      if (_disposed) {
+        return;
+      }
+      final latest = state.aliasController.text.trim();
+      if (latest.isNotEmpty) {
+        unawaited(_applyAliasToRunningServer(latest));
+      }
+    });
+    _pendingAliasWrites++;
+    try {
+      await _settingsService.setAlias(raw);
+    } finally {
+      _pendingAliasWrites--;
+    }
+  }
+
+  Future<void> applyAliasNow(String alias) async {
+    _aliasRestartDebounce?.cancel();
+    final trimmed = alias.trim();
+    if (trimmed.isEmpty) {
+      return;
+    }
+    if (state.aliasController.text != trimmed) {
+      state.aliasController.value = TextEditingValue(
+        text: trimmed,
+        selection: TextSelection.collapsed(offset: trimmed.length),
+      );
+    }
+    _pendingAliasWrites++;
+    try {
+      await _settingsService.setAlias(trimmed);
+    } finally {
+      _pendingAliasWrites--;
+    }
+    await _applyAliasToRunningServer(trimmed);
+  }
+
+  Future<void> _applyAliasToRunningServer(String trimmed) async {
+    final serverState = _serverService.state;
+    if (serverState == null || serverState.alias == trimmed) {
+      return;
+    }
+    if (_settingsService.state.alias != trimmed) {
+      _pendingAliasWrites++;
+      try {
+        await _settingsService.setAlias(trimmed);
+      } finally {
+        _pendingAliasWrites--;
+      }
+    }
+    await _serverService.restartServer(
+      alias: trimmed,
+      port: serverState.port,
+      https: serverState.https,
+    );
+    if (_disposed) {
+      return;
+    }
+    if (_isolateController.state.multicastDiscovery != null) {
+      external(_isolateController).dispatch(IsolateSendMulticastRestartListenerAction());
+    }
+  }
+
   @override
   get initialAction => _SettingsTabInitAction();
 
   @override
   void dispose() {
+    _disposed = true;
+    _aliasRestartDebounce?.cancel();
+    _aliasRestartDebounce = null;
     state.aliasController.dispose();
     state.avatarUrlController.dispose();
     state.deviceModelController.dispose();
@@ -192,8 +268,18 @@ class _SettingsTabInitAction extends AsyncReduxAction<SettingsTabController, Set
 class _SettingsTabWatchAction extends WatchAction<SettingsTabController, SettingsTabVm> {
   @override
   SettingsTabVm reduce() {
+    final nextSettings = ref.watch(settingsProvider);
+    if (notifier._pendingAliasWrites == 0 &&
+        nextSettings.alias != notifier._lastObservedAlias &&
+        nextSettings.alias != state.aliasController.text) {
+      state.aliasController.value = TextEditingValue(
+        text: nextSettings.alias,
+        selection: TextSelection.collapsed(offset: nextSettings.alias.length),
+      );
+    }
+    notifier._lastObservedAlias = nextSettings.alias;
     return state.copyWith(
-      settings: ref.watch(settingsProvider),
+      settings: nextSettings,
       serverState: ref.watch(serverProvider),
       deviceInfo: ref.watch(deviceInfoProvider),
     );

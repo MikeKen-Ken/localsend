@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:routerino/routerino.dart';
 
@@ -29,6 +30,10 @@ class _MessageInputDialogState extends State<MessageInputDialog> {
     super.dispose();
   }
 
+  void _submit() {
+    context.pop(_textController.text);
+  }
+
   BorderRadius _inputBorderRadius(BuildContext context) {
     final border = Theme.of(context).inputDecorationTheme.border;
     if (border is OutlineInputBorder) {
@@ -39,42 +44,44 @@ class _MessageInputDialogState extends State<MessageInputDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(t.dialogs.messageInput.title),
-      content: SizedBox(
-        width: double.maxFinite,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: _maxInputHeight),
-          child: ClipRRect(
-            borderRadius: _inputBorderRadius(context),
-            child: TextFormField(
-              controller: _textController,
-              keyboardType: TextInputType.multiline,
-              maxLines: null,
-              autofocus: true,
-              scrollPadding: EdgeInsets.zero,
-              decoration: const InputDecoration(
-                contentPadding: _inputPadding,
-                isDense: true,
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.enter, control: true): _submit,
+        const SingleActivator(LogicalKeyboardKey.enter, meta: true): _submit,
+      },
+      child: AlertDialog(
+        title: Text(t.dialogs.messageInput.title),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: _maxInputHeight),
+            child: ClipRRect(
+              borderRadius: _inputBorderRadius(context),
+              child: TextFormField(
+                controller: _textController,
+                keyboardType: TextInputType.multiline,
+                maxLines: null,
+                autofocus: true,
+                scrollPadding: EdgeInsets.zero,
+                decoration: const InputDecoration(
+                  contentPadding: _inputPadding,
+                  isDense: true,
+                ),
               ),
             ),
           ),
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => context.pop(),
-          child: Text(t.general.cancel),
-        ),
-        ElevatedButton(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: Theme.of(context).colorScheme.primary,
-            foregroundColor: Theme.of(context).colorScheme.onPrimary,
+        actions: [
+          TextButton(
+            onPressed: () => context.pop(),
+            child: Text(t.general.cancel),
           ),
-          onPressed: () => context.pop(_textController.text),
-          child: Text(t.general.confirm),
-        ),
-      ],
+          FilledButton(
+            onPressed: _submit,
+            child: Text(t.general.confirm),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -74,15 +74,15 @@ void main() {
     verifyNever(persistenceService.setReceiveHistory(any));
   });
 
-  test('Should remove the 30th entry when adding another', () async {
+  test('Should remove the 200th entry when adding another', () async {
     final service = ReduxNotifier.test(
       redux: ReceiveHistoryService(persistenceService),
-      initialState: List.generate(30, (index) => _createEntry(index.toString())),
+      initialState: List.generate(200, (index) => _createEntry(index.toString())),
     );
 
-    expect(service.state.length, 30);
+    expect(service.state.length, 200);
     expect(service.state.first, _createEntry('0'));
-    expect(service.state.last, _createEntry('29'));
+    expect(service.state.last, _createEntry('199'));
 
     final entry = _createEntry('AAA');
 
@@ -100,11 +100,41 @@ void main() {
       ),
     );
 
-    expect(service.state.length, 30);
+    expect(service.state.length, 200);
     expect(service.state.first, entry);
     expect(service.state.first, _createEntry('AAA'));
     expect(service.state[1], _createEntry('0'));
-    expect(service.state.last, _createEntry('28'));
+    expect(service.state.last, _createEntry('198'));
+  });
+
+  test('Should record and roundtrip outgoing history entry', () async {
+    final service = ReduxNotifier.test(
+      redux: ReceiveHistoryService(persistenceService),
+    );
+
+    await service.dispatchAsync(
+      AddHistoryEntryAction(
+        entryId: 'out-1',
+        fileName: 'notes.txt',
+        fileType: FileType.text,
+        path: null,
+        savedToGallery: false,
+        isMessage: true,
+        fileSize: 12,
+        senderAlias: 'TargetPhone',
+        senderFingerprint: 'fp-target',
+        isOutgoing: true,
+        timestamp: DateTime.utc(2026, 12, 27, 10, 0),
+      ),
+    );
+
+    expect(service.state.length, 1);
+    expect(service.state.first.isOutgoing, isTrue);
+    expect(service.state.first.senderAlias, 'TargetPhone');
+
+    final decoded = ReceiveHistoryEntry.fromJson(service.state.first.toJson());
+    expect(decoded.isOutgoing, isTrue);
+    expect(decoded.senderFingerprint, 'fp-target');
   });
 
   test('Should remove an entry', () async {

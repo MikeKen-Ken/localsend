@@ -21,6 +21,7 @@ import 'package:localsend_app/pages/send_page.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/http_provider.dart';
 import 'package:localsend_app/provider/progress_provider.dart';
+import 'package:localsend_app/provider/receive_history_provider.dart';
 import 'package:localsend_app/provider/selection/selected_sending_files_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/rust/api/http.dart' as rust_http;
@@ -47,12 +48,37 @@ final sendProvider = NotifierProvider<SendNotifier, Map<String, SendSessionState
 });
 
 class SendNotifier extends Notifier<Map<String, SendSessionState>> {
+  static const int _largeFileThresholdBytes = 512 * 1024;
+  static const int _maxLargeFileConcurrency = 3;
+  static const Duration _batchFlushInterval = Duration(milliseconds: 50);
+
+  final Map<String, List<SendingTask>> _sendingTasks = {};
+  final Map<String, Map<String, ({FileStatus status, String? errorMessage})>> _pendingFileUpdates = {};
+  final Map<String, Timer> _flushTimers = {};
+
   SendNotifier();
 
   @override
   Map<String, SendSessionState> init() {
     return {};
   }
+
+  @override
+  void dispose() {
+    for (final timer in _flushTimers.values) {
+      timer.cancel();
+    }
+    _flushTimers.clear();
+    _pendingFileUpdates.clear();
+    _sendingTasks.clear();
+    super.dispose();
+  }
+
+  @visibleForTesting
+  int activeTaskCountForTest(String sessionId) => _sendingTasks[sessionId]?.length ?? 0;
+
+  @visibleForTesting
+  int pendingUpdateCountForTest(String sessionId) => _pendingFileUpdates[sessionId]?.length ?? 0;
 
   /// Starts a session.
   /// If [background] is true, no pages will be opened and completion remains visible in the mini-bar until closed.
@@ -108,8 +134,11 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       ),
       startTime: null,
       endTime: null,
-      sendingTasks: [],
+      sendingTasks: null,
       errorMessage: null,
+      totalBytes: files.fold<int>(0, (sum, file) => sum + file.size),
+      finishedCount: 0,
+      failedCount: 0,
     );
 
     final originDevice = ref.read(deviceFullInfoProvider);
@@ -325,6 +354,33 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     }
 
     if (fileMap.isEmpty) {
+      if (files.length == 1) {
+        final first = files.values.first;
+        if (first.file.fileType == FileType.text && first.file.preview != null) {
+          unawaited(
+            ref
+                .redux(receiveHistoryProvider)
+                .dispatchAsync(
+                  AddHistoryEntryAction(
+                    entryId: first.file.id,
+                    fileName: first.file.preview!,
+                    fileType: FileType.text,
+                    path: null,
+                    savedToGallery: false,
+                    isMessage: true,
+                    fileSize: first.file.size,
+                    senderAlias: target.alias,
+                    senderFingerprint: target.fingerprint,
+                    senderAvatarUrl: target.avatarUrl,
+                    senderDeviceType: target.deviceType,
+                    isOutgoing: true,
+                    timestamp: DateTime.now().toUtc(),
+                  ),
+                ),
+          );
+        }
+      }
+
       // receiver has nothing selected
       state = state.updateSession(
         sessionId: sessionId,
@@ -346,6 +402,9 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       for (final file in files.values)
         file.file.id: fileMap.containsKey(file.file.id) ? file.copyWith(token: fileMap[file.file.id]) : file.copyWith(status: FileStatus.skipped),
     };
+    final activeTotalBytes = sendingFiles.values
+        .where((f) => f.status != FileStatus.skipped)
+        .fold<int>(0, (sum, f) => sum + f.file.size);
 
     if (state[sessionId]?.background == false) {
       final background = ref.read(settingsProvider).sendMode == SendMode.multiple;
@@ -368,6 +427,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       state: (s) => s?.copyWith(
         status: SessionStatus.sending,
         files: sendingFiles,
+        totalBytes: activeTotalBytes,
       ),
     );
 
@@ -380,83 +440,138 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       state: (s) => s?.copyWith(startTime: DateTime.now().millisecondsSinceEpoch),
     );
 
-    final queue = Queue<SendingFile>()..addAll(files.values);
+    final queuedFiles = files.values.where((f) => f.token != null && f.status == FileStatus.queue).toList();
+    await _runDualLaneQueue(ref, sessionId, queuedFiles);
+
+    _finish(sessionId: sessionId);
+  }
+
+  Future<void> _runDualLaneQueue(Ref ref, String sessionId, List<SendingFile> filesToSend) async {
+    if (filesToSend.isEmpty) {
+      return;
+    }
+
     var isolateCount = ref.read(parentIsolateProvider).uploadIsolateCount;
-    final desiredIsolates = files.length > 1 ? (files.length < maxUploadIsolateCount ? files.length : maxUploadIsolateCount) : 1;
+    final desiredIsolates = filesToSend.length > 1 ? (filesToSend.length < maxUploadIsolateCount ? filesToSend.length : maxUploadIsolateCount) : 1;
     if (isolateCount > 0 && isolateCount < desiredIsolates) {
       await ref.redux(parentIsolateProvider).dispatchAsync(EnsureUploadIsolatesAction(desiredIsolates));
       isolateCount = ref.read(parentIsolateProvider).uploadIsolateCount;
     }
     final maxPipelineConcurrency = isolateCount <= 0 ? 1 : isolateCount * 4;
-    final workerCount = files.length < maxPipelineConcurrency ? (files.isEmpty ? 1 : files.length) : maxPipelineConcurrency;
-    _logger.info('Sending ${files.length} files using $workerCount concurrent workers across $isolateCount isolates (large capped at 3)');
 
-    // Tiered concurrency: tiny files run at full pipeline width while large files (>512 KiB)
-    // share a 3-slot semaphore to prevent disk/buffer thrashing.
-    const largeFileThresholdBytes = 512 * 1024;
-    const maxLargeFileConcurrency = 3;
-    var activeLargeFiles = 0;
-    final largeWaiters = Queue<Completer<void>>();
-
-    Future<void> acquireLargeSlot() async {
-      if (activeLargeFiles < maxLargeFileConcurrency) {
-        activeLargeFiles++;
-        return;
-      }
-      final completer = Completer<void>();
-      largeWaiters.add(completer);
-      await completer.future;
-    }
-
-    void releaseLargeSlot() {
-      if (largeWaiters.isNotEmpty) {
-        largeWaiters.removeFirst().complete();
-      } else if (activeLargeFiles > 0) {
-        activeLargeFiles--;
+    // Dual-lane scheduling: small files (<= 512 KiB) drain on dedicated non-blocking workers,
+    // while large files (> 512 KiB) run on a separate lane capped at 3 concurrent workers
+    // so large transfers never cause head-of-line blocking for small files.
+    final smallQueue = Queue<SendingFile>();
+    final largeQueue = Queue<SendingFile>();
+    for (final file in filesToSend) {
+      if (file.file.size > _largeFileThresholdBytes) {
+        largeQueue.add(file);
+      } else {
+        smallQueue.add(file);
       }
     }
 
-    final futures = List.generate(workerCount, (workerIndex) async {
-      final isolateIndex = isolateCount <= 0 ? 0 : workerIndex % isolateCount;
-      while (true) {
-        final file = switch (queue.isEmpty) {
-          true => null,
-          false => queue.removeFirst(),
-        };
+    final smallWorkerCount = smallQueue.isEmpty ? 0 : (smallQueue.length < maxPipelineConcurrency ? smallQueue.length : maxPipelineConcurrency);
+    final maxLargeWorkers = _maxLargeFileConcurrency < maxPipelineConcurrency ? _maxLargeFileConcurrency : maxPipelineConcurrency;
+    final largeWorkerCount = largeQueue.isEmpty ? 0 : (largeQueue.length < maxLargeWorkers ? largeQueue.length : maxLargeWorkers);
 
-        if (file == null) {
-          break;
-        }
+    _logger.info(
+      'Sending ${filesToSend.length} files (small=${smallQueue.length}/workers=$smallWorkerCount, large=${largeQueue.length}/workers=$largeWorkerCount) across $isolateCount isolates',
+    );
 
-        final isLarge = file.file.size > largeFileThresholdBytes;
-        if (isLarge) {
-          await acquireLargeSlot();
-        }
-        final bool shouldContinue;
-        try {
-          shouldContinue = await sendFile(
-            sessionId: sessionId,
-            isolateIndex: isolateIndex,
-            file: file,
-            isRetry: false,
-          );
-        } finally {
-          if (isLarge) {
-            releaseLargeSlot();
+    Future<void> runLane(Queue<SendingFile> laneQueue, int workers) async {
+      if (workers <= 0) return;
+      await Future.wait(
+        List.generate(workers, (workerIndex) async {
+          final isolateIndex = isolateCount <= 0 ? 0 : workerIndex % isolateCount;
+          while (laneQueue.isNotEmpty) {
+            final file = laneQueue.removeFirst();
+            final shouldContinue = await sendFile(
+              sessionId: sessionId,
+              isolateIndex: isolateIndex,
+              file: file,
+              isRetry: false,
+            );
+            if (!shouldContinue) {
+              break;
+            }
           }
-        }
-        if (!shouldContinue) {
-          break;
-        }
-      }
+        }),
+      );
+    }
+
+    await Future.wait([
+      runLane(smallQueue, smallWorkerCount),
+      runLane(largeQueue, largeWorkerCount),
+    ]);
+  }
+
+  void _recordFileOutcome({
+    required String sessionId,
+    required String fileId,
+    required FileStatus status,
+    required String? errorMessage,
+    required bool isRetry,
+  }) {
+    final totalFiles = state[sessionId]?.files.length ?? 0;
+    final buffer = _pendingFileUpdates.putIfAbsent(sessionId, () => {});
+    buffer[fileId] = (status: status, errorMessage: errorMessage);
+
+    // Flush immediately on small batches, any failure, or explicit single-file retry.
+    if (totalFiles <= 16 || status == FileStatus.failed || isRetry) {
+      _flushPendingFileUpdates(sessionId);
+      return;
+    }
+
+    _flushTimers[sessionId] ??= Timer(_batchFlushInterval, () {
+      _flushPendingFileUpdates(sessionId);
     });
+  }
 
-    await Future.wait(futures);
+  void _flushPendingFileUpdates(String sessionId) {
+    _flushTimers.remove(sessionId)?.cancel();
+    final pending = _pendingFileUpdates.remove(sessionId);
+    if (pending == null || pending.isEmpty) {
+      return;
+    }
 
-    _finish(sessionId: sessionId);
+    state = state.updateSession(
+      sessionId: sessionId,
+      state: (s) {
+        if (s == null) {
+          return null;
+        }
+        final updatedFiles = {...s.files};
+        var finishedDelta = 0;
+        var failedDelta = 0;
+        for (final entry in pending.entries) {
+          final existing = updatedFiles[entry.key];
+          if (existing == null) {
+            continue;
+          }
+          final prevStatus = existing.status;
+          final nextStatus = entry.value.status;
+          if (prevStatus == FileStatus.finished) finishedDelta--;
+          if (prevStatus == FileStatus.failed) failedDelta--;
+          if (nextStatus == FileStatus.finished) finishedDelta++;
+          if (nextStatus == FileStatus.failed) failedDelta++;
+          updatedFiles[entry.key] = existing.copyWith(
+            status: nextStatus,
+            errorMessage: entry.value.errorMessage,
+          );
+        }
+        return s.copyWith(
+          files: updatedFiles,
+          finishedCount: (s.finishedCount + finishedDelta).clamp(0, updatedFiles.length),
+          failedCount: (s.failedCount + failedDelta).clamp(0, updatedFiles.length),
+        );
+      },
+    );
   }
 
   void _finish({required String sessionId}) {
+    _flushPendingFileUpdates(sessionId);
     final sessionState = state[sessionId];
     if (sessionState == null) {
       return;
@@ -482,6 +597,8 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
         _logger.info('Transfer finished successfully.');
       }
     }
+
+    unawaited(ref.redux(receiveHistoryProvider).dispatchAsync(FlushReceiveHistoryAction()));
   }
 
   final uriContent = UriContent();
@@ -516,9 +633,12 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
 
     final isolateCount = ref.read(parentIsolateProvider).uploadIsolateCount;
     if (isolateCount <= 0) {
-      state = state.updateSession(
+      _recordFileOutcome(
         sessionId: sessionId,
-        state: (s) => s?.withFileStatus(file.file.id, FileStatus.failed, 'Upload isolates not initialized'),
+        fileId: file.file.id,
+        status: FileStatus.failed,
+        errorMessage: 'Upload isolates not initialized',
+        isRetry: isRetry,
       );
       return false;
     }
@@ -538,15 +658,19 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
 
       state = state.updateSession(
         sessionId: sessionId,
-        state: (s) => s?.copyWith(
-          status: SessionStatus.sending,
-          files: s.files.map((key, value) {
-            if (key == file.file.id) {
-              return MapEntry(key, value.copyWith(status: FileStatus.queue, errorMessage: null));
-            }
-            return MapEntry(key, value);
-          }),
-        ),
+        state: (s) {
+          if (s == null) return null;
+          final wasFailed = s.files[file.file.id]?.status == FileStatus.failed;
+          return s.copyWith(
+            status: SessionStatus.sending,
+            failedCount: wasFailed ? (s.failedCount - 1).clamp(0, s.files.length) : s.failedCount,
+            files: {...s.files}
+              ..update(
+                file.file.id,
+                (value) => value.copyWith(status: FileStatus.queue, errorMessage: null),
+              ),
+          );
+        },
       );
     } else {
       _logger.info('Sending ${file.file.fileName}');
@@ -579,21 +703,14 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
           ),
         );
 
+    final sendingTask = SendingTask(
+      isolateIndex: effectiveIsolateIndex,
+      taskId: taskResult.taskId,
+    );
+    (_sendingTasks[sessionId] ??= []).add(sendingTask);
+
     String? fileError;
     try {
-      state = state.updateSession(
-        sessionId: sessionId,
-        state: (s) => s?.copyWith(
-          sendingTasks: [
-            ...?s.sendingTasks,
-            SendingTask(
-              isolateIndex: effectiveIsolateIndex,
-              taskId: taskResult.taskId,
-            ),
-          ],
-        ),
-      );
-
       await for (final progress in taskResult.progress) {
         ref
             .notifier(progressProvider)
@@ -627,20 +744,45 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
           );
       _logger.warning('Error while sending file ${file.file.fileName}', e, st);
     } finally {
-      state = state.updateSession(
-        sessionId: sessionId,
-        state: (s) => s?.copyWith(
-          sendingTasks: s.sendingTasks?.where((task) => !(task.isolateIndex == effectiveIsolateIndex && task.taskId == taskResult.taskId)).toList(),
-        ),
+      _sendingTasks[sessionId]?.removeWhere(
+        (task) => task.isolateIndex == effectiveIsolateIndex && task.taskId == taskResult.taskId,
       );
     }
 
-    state = state.updateSession(
+    if (fileError == null) {
+      final isTextMessage = file.file.fileType == FileType.text && file.file.preview != null;
+      await ref
+          .redux(receiveHistoryProvider)
+          .dispatchAsync(
+            AddHistoryEntryAction(
+              entryId: file.file.id,
+              fileName: isTextMessage ? file.file.preview! : file.file.fileName,
+              fileType: file.file.fileType,
+              path: file.path,
+              savedToGallery: false,
+              isMessage: isTextMessage,
+              fileSize: file.file.size,
+              senderAlias: target.alias,
+              senderFingerprint: target.fingerprint,
+              senderAvatarUrl: target.avatarUrl,
+              senderDeviceType: target.deviceType,
+              isOutgoing: true,
+              timestamp: DateTime.now().toUtc(),
+              persistImmediately: false,
+            ),
+          );
+    }
+
+    _recordFileOutcome(
       sessionId: sessionId,
-      state: (s) => s?.withFileStatus(file.file.id, fileError != null ? FileStatus.failed : FileStatus.finished, fileError),
+      fileId: file.file.id,
+      status: fileError != null ? FileStatus.failed : FileStatus.finished,
+      errorMessage: fileError,
+      isRetry: isRetry,
     );
 
     if (isRetry) {
+      _flushPendingFileUpdates(sessionId);
       final state = this.state[sessionId];
       if (state != null && state.files.values.map((e) => e.status).isFinishedOrError) {
         _finish(sessionId: sessionId);
@@ -653,6 +795,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
 
   /// Retries all failed files in a session.
   Future<void> retryFailedFiles(String sessionId) async {
+    _flushPendingFileUpdates(sessionId);
     final sessionState = state[sessionId];
     if (sessionState == null) {
       return;
@@ -669,8 +812,9 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
         status: SessionStatus.sending,
         errorMessage: null,
         endTime: null,
+        failedCount: (s.failedCount - failedFiles.length).clamp(0, s.files.length),
         files: s.files.map((key, value) {
-          if (value.status == FileStatus.failed) {
+          if (value.status == FileStatus.failed && value.token != null) {
             return MapEntry(key, value.copyWith(status: FileStatus.queue, errorMessage: null));
           }
           return MapEntry(key, value);
@@ -689,45 +833,20 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
           );
     }
 
-    final queue = Queue<SendingFile>()..addAll(failedFiles);
-    final isolateCount = ref.read(parentIsolateProvider).uploadIsolateCount;
-    final maxPipelineConcurrency = isolateCount <= 0 ? 1 : isolateCount * 4;
-    final workerCount = failedFiles.length < maxPipelineConcurrency ? failedFiles.length : maxPipelineConcurrency;
-
-    final futures = List.generate(workerCount, (workerIndex) async {
-      final isolateIndex = isolateCount <= 0 ? 0 : workerIndex % isolateCount;
-      while (true) {
-        final file = switch (queue.isEmpty) {
-          true => null,
-          false => queue.removeFirst(),
-        };
-
-        if (file == null) {
-          break;
-        }
-
-        await sendFile(
-          sessionId: sessionId,
-          isolateIndex: isolateIndex,
-          file: file,
-          isRetry: false,
-        );
-      }
-    });
-
-    await Future.wait(futures);
+    await _runDualLaneQueue(ref, sessionId, failedFiles);
     _finish(sessionId: sessionId);
   }
 
   /// Closes the send-session and sends a cancel event to the receiver.
   void cancelSession(String sessionId) {
+    _flushPendingFileUpdates(sessionId);
     final sessionState = state[sessionId];
     if (sessionState == null) {
       return;
     }
     final remoteSessionId = sessionState.remoteSessionId;
 
-    _cancelRunningRequests(sessionState);
+    _cancelRunningRequests(sessionId);
 
     if (remoteSessionId == null) {
       closeSession(sessionId);
@@ -756,11 +875,12 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
   }
 
   void cancelSessionByReceiver(String sessionId) {
+    _flushPendingFileUpdates(sessionId);
     final sessionState = state[sessionId];
     if (sessionState == null) {
       return;
     }
-    _cancelRunningRequests(sessionState);
+    _cancelRunningRequests(sessionId);
 
     state = state.updateSession(
       sessionId: sessionId,
@@ -771,8 +891,11 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     );
   }
 
-  void _cancelRunningRequests(SendSessionState state) {
-    for (final task in state.sendingTasks ?? <SendingTask>[]) {
+  void _cancelRunningRequests(String sessionId) {
+    final activeTasks = _sendingTasks.remove(sessionId);
+    final fallbackTasks = state[sessionId]?.sendingTasks;
+    final tasks = activeTasks ?? fallbackTasks ?? const <SendingTask>[];
+    for (final task in tasks) {
       ref
           .redux(parentIsolateProvider)
           .dispatch(
@@ -786,6 +909,9 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
 
   /// Closes the session
   void closeSession(String sessionId) {
+    _flushTimers.remove(sessionId)?.cancel();
+    _pendingFileUpdates.remove(sessionId);
+    _sendingTasks.remove(sessionId);
     final sessionState = state[sessionId];
     if (sessionState == null) {
       return;
@@ -798,6 +924,12 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
   }
 
   void clearAllSessions() {
+    for (final timer in _flushTimers.values) {
+      timer.cancel();
+    }
+    _flushTimers.clear();
+    _pendingFileUpdates.clear();
+    _sendingTasks.clear();
     state = {};
     ref.notifier(progressProvider).removeAllSessions();
   }

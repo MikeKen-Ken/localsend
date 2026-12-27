@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/provider/logging/http_logs_provider.dart';
 import 'package:localsend_app/widget/copyable_text.dart';
 import 'package:localsend_app/widget/custom_basic_appbar.dart';
@@ -14,6 +15,7 @@ class HttpLogsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final logs = context.ref.watch(httpLogsProvider);
+    final tokens = context.pulseTokens;
     return Scaffold(
       appBar: basicLocalSendAppbar('HTTP Logs'),
       body: ResponsiveListView(
@@ -21,7 +23,7 @@ class HttpLogsPage extends StatelessWidget {
         children: [
           Row(
             children: [
-              ElevatedButton(
+              OutlinedButton(
                 onPressed: () => context.ref.notifier(httpLogsProvider).clear(),
                 child: const Text('Clear'),
               ),
@@ -32,9 +34,11 @@ class HttpLogsPage extends StatelessWidget {
             (log) => CopyableText(
               prefix: TextSpan(
                 text: '[${_dateFormat.format(log.timestamp)}] ',
-                style: const TextStyle(
-                  color: Colors.green,
-                  fontWeight: FontWeight.bold,
+                style: PulseTypography.mono(
+                  TextStyle(
+                    color: tokens.success,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
               name: log.log,

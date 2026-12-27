@@ -19,6 +19,7 @@ import 'package:localsend_app/util/ui/snackbar.dart';
 import 'package:localsend_app/util/web_share_client.dart';
 import 'package:localsend_app/util/web_share_url.dart';
 import 'package:localsend_app/widget/custom_basic_appbar.dart';
+import 'package:localsend_app/widget/custom_progress_bar.dart';
 import 'package:localsend_app/widget/dialogs/pin_dialog.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
 import 'package:path/path.dart' as p;
@@ -282,7 +283,7 @@ class _WebShareDownloadPageState extends State<WebShareDownloadPage> with Refena
             Center(child: Text(t.dialogs.qr.connecting)),
           ],
           if (_state == _PageState.error) ...[
-            Icon(Icons.error_outline, size: 48, color: Theme.of(context).colorScheme.warning),
+            Icon(Icons.error_outline_rounded, size: 48, color: context.pulseTokens.warning),
             const SizedBox(height: 10),
             Text(_error ?? t.dialogs.qr.error, textAlign: TextAlign.center),
             const SizedBox(height: 20),
@@ -313,10 +314,13 @@ class _WebShareDownloadPageState extends State<WebShareDownloadPage> with Refena
                     children: [
                       Text(file.fileName, style: Theme.of(context).textTheme.bodyLarge),
                       const SizedBox(height: 4),
-                      Text(file.size.asReadableFileSize, style: Theme.of(context).textTheme.bodySmall),
+                      Text(
+                        file.size.asReadableFileSize,
+                        style: PulseTypography.tabular(Theme.of(context).textTheme.bodySmall ?? const TextStyle()),
+                      ),
                       if (_state == _PageState.downloading && !done) ...[
                         const SizedBox(height: 8),
-                        LinearProgressIndicator(value: progress > 0 ? progress : null),
+                        CustomProgressBar(progress: progress > 0 ? progress : null),
                       ],
                       if (done)
                         Padding(
@@ -345,9 +349,9 @@ class _WebShareDownloadPageState extends State<WebShareDownloadPage> with Refena
             }),
             const SizedBox(height: 10),
             if (_state == _PageState.ready)
-              ElevatedButton.icon(
+              FilledButton.icon(
                 onPressed: _downloadAll,
-                icon: const Icon(Icons.download),
+                icon: const Icon(Icons.download_rounded),
                 label: Text(t.dialogs.qr.downloadAll),
               ),
             if (_state == _PageState.finished) ...[

@@ -40,11 +40,13 @@
     "save": "保存",
     "unchanged": "未更改",
     "unknown": "未知",
-    "noItemInClipboard": "剪贴板为空"
+    "noItemInClipboard": "剪贴板为空",
+    "undo": "撤销"
   },
   "receiveTab": {
     "title": "接收",
     "receiveViaLink": "通过链接接收",
+    "secondaryReceiveViaLink": "单向受控链接接收",
     "webWorkspace": "网页双向空间",
     "webWorkspaceRunning": "双向空间运行中",
     "infoBox": {
@@ -90,7 +92,13 @@
     "placeItems": "列出要分享的项目。",
     "dropZoneTitle": "拖入文件或文件夹到这里",
     "dropZoneHint": "支持多文件与文件夹 · 松手立即加入发送列表",
-    "scanningHint": "正在局域网内搜索可用设备…"
+    "scanningHint": "正在局域网内搜索可用设备…",
+    "emptyHintFirewall": "检查防火墙",
+    "emptyHintVpnFilter": "VPN / 虚拟网卡",
+    "emptyHintShortCode": "6 位口令连接",
+    "emptyHintWorkspace": "网页双向空间",
+    "quickPasteSend": "一键粘贴直发",
+    "clipboardQueuedToast": "已从剪贴板加入待发文本"
   },
   "settingsTab": {
     "title": "设置",
@@ -210,6 +218,13 @@
     "noConnection": {
       "symptom": "双方设备均无法发现对方或者分享文件。",
       "solution": "当问题发生在双方设备上时，请先确认双方设备处于同一个 Wi‑Fi 网络上，且共享相同的网络配置（端口、多播地址、加密选项）。若因 Wi‑Fi 不允许参与者间通信，那么请在路由器中关闭“接入点(AP)隔离”选项。"
+    },
+    "healthCheck": {
+      "title": "实时网络体检",
+      "lanInterfaces": "可用局域网 IP：{count}",
+      "portProtocol": "端口 {port} · {protocol}",
+      "vpnFilterOn": "VPN 网卡过滤：已开启",
+      "vpnFilterOff": "VPN 网卡过滤：已关闭"
     }
   },
   "receiveHistoryPage": {
@@ -219,6 +234,18 @@
     "empty": "无历史记录。",
     "sentTo": "发送至 {alias}",
     "sha256Copied": "已复制 SHA-256",
+    "searchHint": "搜索文件名或设备…",
+    "filterAll": "全部",
+    "filterReceived": "接收",
+    "filterSent": "发出",
+    "filterImages": "图片",
+    "filterVideos": "视频",
+    "filterText": "文本",
+    "filterFiles": "文件",
+    "today": "今天",
+    "yesterday": "昨天",
+    "resend": "转发重发",
+    "addedToSendQueue": "已加入发送队列",
     "entryActions": {
       "open": "打开文件",
       "showInFolder": "在文件管理器中显示",
@@ -230,7 +257,10 @@
     "title": "应用（APK）",
     "excludeSystemApps": "排除系统应用",
     "excludeAppsWithoutLaunchIntent": "排除无法启动的应用",
-    "apps": "{n} 个应用"
+    "apps": "{n} 个应用",
+    "selectMultiple": "多选应用",
+    "addSelected": "添加 {n} 个应用",
+    "searchHint": "搜索应用…"
   },
   "selectedFilesPage": {
     "deleteAll": "全部删除"
@@ -242,7 +272,10 @@
     },
     "subTitleMessage": "发送给你了一条消息：",
     "subTitleLink": "发送给你了一个链接：",
-    "canceled": "发送者取消了请求。"
+    "canceled": "发送者取消了请求。",
+    "totalSize": "总大小：{size}",
+    "moreFiles": "还有 {n} 个文件",
+    "saveTo": "保存目录：{path}"
   },
   "receiveOptionsPage": {
     "title": "设置",
@@ -343,7 +376,65 @@
     "fromHost": "来自电脑",
     "openLink": "打开链接",
     "pinProtect": "启用 PIN 密码",
-    "trafficStats": "↑ {up}  ↓ {down}"
+    "trafficStats": "↑ {up}  ↓ {down}",
+    "statusBarRunning": "双向空间运行中 · 已连 {n} 台",
+    "pastedToShare": "已将剪贴板内容加入分享队列",
+    "pastedToClipboard": "已推送剪贴板文本到手机",
+    "retryFailed": "仅重试失败项",
+    "reconnect": "重新连接",
+    "webUi": {
+      "brand": "PulseDrop 双向空间",
+      "connecting": "正在连接…",
+      "connected": "实时已连接",
+      "reconnecting": "重连中…",
+      "closed": "会话已关闭",
+      "expired": "链接已过期",
+      "invalid": "链接无效或已关闭",
+      "pinTitle": "需要输入 PIN 密码",
+      "pinPlaceholder": "输入 PIN",
+      "unlock": "解锁",
+      "wrongPin": "PIN 错误，请重试",
+      "tooManyPin": "PIN 错误次数过多，已锁定",
+      "uploadTitle": "发送到电脑（8 MB 分片续传）",
+      "devicePlaceholder": "我的设备名",
+      "dropHint": "选择相册、任意文件或拖入文件（支持 8 MB 断点续传）",
+      "pickMedia": "相册照片 / 视频",
+      "pickFiles": "选择任意文件",
+      "cancel": "取消上传",
+      "clear": "清空",
+      "sendFiles": "开始发送",
+      "queued": "待发送",
+      "sending": "传输中",
+      "finished": "已写入电脑",
+      "failed": "失败",
+      "uploadOk": "全部文件已安全写入电脑！",
+      "uploadCanceled": "上传已取消",
+      "waitingApproval": "等待电脑端确认接收…",
+      "uploadDeclined": "电脑端已拒绝接收该次上传",
+      "sharedTitle": "电脑分享的文件",
+      "downloadZip": "一键打包下载 (ZIP)",
+      "download": "下载",
+      "downloadedCount": "已下载 {n} 次",
+      "noShared": "电脑端暂未分享文件",
+      "clipTitle": "实时剪贴板互传",
+      "clipAutoOn": "自动写入电脑剪贴板",
+      "clipPlaceholder": "粘贴验证码、链接或文本发送到电脑…",
+      "clipSend": "推送到电脑",
+      "clipEmpty": "暂无剪贴板消息",
+      "fromHost": "来自电脑",
+      "fromPhone": "来自手机",
+      "copy": "复制",
+      "copied": "已复制到剪贴板",
+      "open": "打开",
+      "expiresIn": "剩余 {time}",
+      "noExpiry": "手动关闭前有效",
+      "retryFailed": "仅重试失败项",
+      "reconnect": "重新连接",
+      "tabUpload": "发送",
+      "tabShared": "文件",
+      "tabClipboard": "剪贴板",
+      "pasteHint": "支持直接 Ctrl+V 粘贴截图或文件"
+    }
   },
   "webReceivePage": {
     "title": "通过链接接收",
@@ -428,6 +519,7 @@
     "sendModeSubtitle": "下载对方分享的文件",
     "receiveModeSubtitle": "向对方上传文件或发送文字",
     "bothModeSubtitle": "输入 6 位口令连接",
+    "workspaceModeSubtitle": "双向文件与剪贴板空间",
     "inputLabel": "输入 6 位访问口令",
     "inputHint": "请输入对方设备上显示的 6 位数字口令。",
     "submitButton": "继续",
@@ -632,7 +724,8 @@
     },
     "noFiles": {
       "title": "未选择文件",
-      "content": "请至少选择一个文件。"
+      "content": "请至少选择一个文件。",
+      "sendToTitle": "发给 {alias}"
     },
     "noPermission": {
       "title": "没有权限",
@@ -675,7 +768,9 @@
       "cameraPermissionTitle": "需要相机权限",
       "cameraRequired": "扫描二维码需要相机权限。",
       "cameraPermissionDenied": "请在系统设置中授予相机权限后再扫描二维码。",
-      "openSettings": "打开设置"
+      "openSettings": "打开设置",
+      "securitySection": "安全与审批",
+      "useLimitLabel": "使用次数限制"
     },
     "quickActions": {
       "title": "快速操作",
@@ -762,7 +857,13 @@
     "filesFrom": "来自 {alias} 的文件",
     "usesStatusLimited": "剩余 {remaining}/{total} 次扫码",
     "usesStatusUnlimited": "扫码次数：不限",
-    "downloadAllZip": "一键打包下载 (ZIP)"
+    "downloadAllZip": "一键打包下载 (ZIP)",
+    "pinSubmit": "解锁",
+    "copied": "已复制到剪贴板",
+    "previewTitle": "文本预览",
+    "downloadedBadge": "已下载",
+    "error403Title": "链接暂不可用",
+    "error403Hint": "该分享链接无效、已过期或已被发送方关闭。"
   },
   "assetPicker": {
     "@info": "Android 和 iPhone 媒体选择工具的翻译",

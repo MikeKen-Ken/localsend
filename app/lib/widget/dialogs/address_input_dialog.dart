@@ -39,7 +39,6 @@ class AddressInputDialog extends StatefulWidget {
 }
 
 class _AddressInputDialogState extends State<AddressInputDialog> with Refena {
-  final _selected = List.generate(_InputMode.values.length, (index) => index == 0);
   _InputMode _mode = _InputMode.hashtag;
   String _input = '';
   bool _fetching = false;
@@ -121,6 +120,9 @@ class _AddressInputDialogState extends State<AddressInputDialog> with Refena {
     final localIps = (ref.watch(localIpProvider.select((info) => info.localIps))).uniqueIpPrefix;
     final settings = ref.watch(settingsProvider);
     final lastDevices = ref.watch(lastDevicesProvider);
+    final colorScheme = Theme.of(context).colorScheme;
+    final tokens = context.pulseTokens;
+    final hintStyle = TextStyle(color: colorScheme.onSurfaceVariant);
 
     return AlertDialog(
       title: Text(t.dialogs.addressInput.title),
@@ -129,25 +131,27 @@ class _AddressInputDialogState extends State<AddressInputDialog> with Refena {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-          ToggleButtons(
-            isSelected: _selected,
-            onPressed: (int index) {
-              setState(() {
-                for (int i = 0; i < _selected.length; i++) {
-                  _selected[i] = i == index;
-                }
-                _mode = _InputMode.values[index];
-              });
-            },
-            borderRadius: BorderRadius.circular(10),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            constraints: const BoxConstraints(minWidth: 0, minHeight: 0),
-            children: _InputMode.values.map((mode) {
-              return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                child: Text(mode.label),
-              );
-            }).toList(),
+          SegmentedButton<_InputMode>(
+            segments: _InputMode.values
+                .map(
+                  (mode) => ButtonSegment<_InputMode>(
+                    value: mode,
+                    label: Text(mode.label),
+                  ),
+                )
+                .toList(),
+            selected: {_mode},
+            showSelectedIcon: false,
+            onSelectionChanged: _fetching
+                ? null
+                : (selection) {
+                    if (selection.isEmpty) {
+                      return;
+                    }
+                    setState(() {
+                      _mode = selection.first;
+                    });
+                  },
           ),
           const SizedBox(height: 15),
           TextFormField(
@@ -155,6 +159,7 @@ class _AddressInputDialogState extends State<AddressInputDialog> with Refena {
             autofocus: true,
             enabled: !_fetching,
             keyboardType: _mode == _InputMode.hashtag ? TextInputType.number : TextInputType.text,
+            style: PulseTypography.tabular(Theme.of(context).textTheme.bodyLarge ?? const TextStyle()),
             decoration: InputDecoration(
               prefixText: _mode == _InputMode.hashtag ? '# ' : 'IP: ',
             ),
@@ -167,29 +172,29 @@ class _AddressInputDialogState extends State<AddressInputDialog> with Refena {
           if (_mode == _InputMode.hashtag) ...[
             Text(
               '${t.general.example}: 123',
-              style: const TextStyle(color: Colors.grey),
+              style: hintStyle,
             ),
             if (localIps.length <= 1)
               Text(
                 '${t.dialogs.addressInput.ip}: ${localIps.firstOrNull?.ipPrefix ?? '192.168.2'}.$_input',
-                style: const TextStyle(color: Colors.grey),
+                style: PulseTypography.tabular(hintStyle),
               )
             else ...[
               Text(
                 '${t.dialogs.addressInput.ip}:',
-                style: const TextStyle(color: Colors.grey),
+                style: hintStyle,
               ),
               for (final ip in localIps)
                 Text(
                   '- ${ip.ipPrefix}.$_input',
-                  style: const TextStyle(color: Colors.grey),
+                  style: PulseTypography.tabular(hintStyle),
                 ),
             ],
           ] else ...[
             if (lastDevices.isEmpty)
               Text(
                 '${t.general.example}: ${localIps.firstOrNull?.ipPrefix ?? '192.168.2'}.123',
-                style: const TextStyle(color: Colors.grey),
+                style: PulseTypography.tabular(hintStyle),
               )
             else
               Text.rich(
@@ -202,7 +207,7 @@ class _AddressInputDialogState extends State<AddressInputDialog> with Refena {
                             if (index != 0) const TextSpan(text: ', '),
                             TextSpan(
                               text: device.ip,
-                              style: TextStyle(color: Theme.of(context).colorScheme.primary),
+                              style: PulseTypography.tabular(TextStyle(color: colorScheme.primary)),
                               recognizer: TapGestureRecognizer()..onTap = () async => _submit(localIps, settings.port, device.ip),
                             ),
                           ];
@@ -217,7 +222,7 @@ class _AddressInputDialogState extends State<AddressInputDialog> with Refena {
               padding: const EdgeInsets.only(top: 10),
               child: Row(
                 children: [
-                  Text(t.general.error, style: TextStyle(color: Theme.of(context).colorScheme.warning)),
+                  Text(t.general.error, style: TextStyle(color: tokens.warning)),
                   if (_error != null) ...[
                     const SizedBox(width: 5),
                     InkWell(
@@ -229,7 +234,7 @@ class _AddressInputDialogState extends State<AddressInputDialog> with Refena {
                       },
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 5),
-                        child: Icon(Icons.info, color: Theme.of(context).colorScheme.warning, size: 20),
+                        child: Icon(Icons.info_rounded, color: tokens.warning, size: 20),
                       ),
                     ),
                   ],

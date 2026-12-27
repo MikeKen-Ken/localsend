@@ -14,6 +14,8 @@ import 'package:localsend_app/pages/web_receive_page.dart';
 import 'package:localsend_app/pages/web_workspace_page.dart';
 import 'package:localsend_app/provider/animation_provider.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
+import 'package:localsend_app/provider/network/server/server_provider.dart';
+import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/provider/tv_provider.dart';
 import 'package:localsend_app/provider/windows_firewall_provider.dart';
 import 'package:localsend_app/util/ip_helper.dart';
@@ -97,6 +99,7 @@ class ReceiveTab extends StatelessWidget {
                                             size: 136,
                                             useLocalAvatarFile: avatarRevision > 0 || avatarBytes != null,
                                             localAvatarRevision: avatarRevision,
+                                            isHero: true,
                                           ),
                                         ),
                                         Positioned(
@@ -156,18 +159,34 @@ class ReceiveTab extends StatelessWidget {
                               ),
                             ),
                           )
-                        else
+                        else ...[
+                          Consumer(
+                            builder: (context, ref) {
+                              final animations = ref.watch(animationProvider);
+                              final serverHttps = ref.watch(serverProvider.select((s) => s?.https));
+                              final settingsHttps = ref.watch(settingsProvider.select((s) => s.https));
+                              return _OnlineStatusPill(
+                                port: vm.serverPort,
+                                https: serverHttps ?? settingsHttps,
+                                animate: animations,
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 8),
                           Text(
                             formatLocalVisualIds(vm.localIps, maxCount: 2),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.w500,
-                              color: Theme.of(context).colorScheme.primary,
+                            style: PulseTypography.tabular(
+                              TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.w500,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
                             ),
                             textAlign: TextAlign.center,
                           ),
+                        ],
                       ],
                     ),
                   ),
@@ -221,36 +240,42 @@ class ReceiveTab extends StatelessWidget {
                             ],
                           ),
                           const SizedBox(height: 14),
-                          Wrap(
-                            spacing: 10,
-                            runSpacing: 10,
-                            alignment: WrapAlignment.center,
+                          Column(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              FilledButton.tonalIcon(
-                                onPressed: () async {
-                                  await context.push(() => const WebReceivePage());
-                                },
-                                icon: const Icon(Icons.link),
-                                label: Text(t.receiveTab.receiveViaLink),
+                              Wrap(
+                                spacing: 10,
+                                runSpacing: 10,
+                                alignment: WrapAlignment.center,
+                                children: [
+                                  FilledButton.icon(
+                                    key: const ValueKey('receive-tab-web-workspace-btn'),
+                                    onPressed: () async {
+                                      await context.push(() => const WebWorkspacePage());
+                                    },
+                                    icon: const Icon(Icons.sync_alt_rounded),
+                                    label: Text(
+                                      vm.webWorkspaceActive ? t.receiveTab.webWorkspaceRunning : t.receiveTab.webWorkspace,
+                                    ),
+                                  ),
+                                  OutlinedButton.icon(
+                                    key: const ValueKey('receive-tab-receive-via-link-btn'),
+                                    onPressed: () async {
+                                      await context.push(() => const WebReceivePage());
+                                    },
+                                    icon: const Icon(Icons.link),
+                                    label: Text(t.receiveTab.receiveViaLink),
+                                  ),
+                                ],
                               ),
-                              if (vm.webWorkspaceActive)
-                                FilledButton.icon(
-                                  key: const ValueKey('receive-tab-web-workspace-btn'),
-                                  onPressed: () async {
-                                    await context.push(() => const WebWorkspacePage());
-                                  },
-                                  icon: const Icon(Icons.sync_alt_rounded),
-                                  label: Text(t.receiveTab.webWorkspaceRunning),
-                                )
-                              else
-                                FilledButton.tonalIcon(
-                                  key: const ValueKey('receive-tab-web-workspace-btn'),
-                                  onPressed: () async {
-                                    await context.push(() => const WebWorkspacePage());
-                                  },
-                                  icon: const Icon(Icons.sync_alt_rounded),
-                                  label: Text(t.receiveTab.webWorkspace),
-                                ),
+                              const SizedBox(height: 6),
+                              Text(
+                                t.receiveTab.secondaryReceiveViaLink,
+                                textAlign: TextAlign.center,
+                                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                    ),
+                              ),
                             ],
                           ),
                         ],
@@ -550,10 +575,11 @@ class _WindowsFirewallBadge extends StatelessWidget {
     }
 
     final colorScheme = Theme.of(context).colorScheme;
+    final tokens = context.pulseTokens;
     final (icon, color, label) = switch (firewallState.status) {
       WindowsFirewallStatus.allowed => (
           Icons.verified_user_outlined,
-          Colors.green,
+          tokens.success,
           t.troubleshootPage.firewall.badgeAllowed,
         ),
       WindowsFirewallStatus.notConfigured => (
@@ -648,7 +674,7 @@ class _WindowsFirewallBadge extends StatelessWidget {
                     const SizedBox(height: 4),
                     SelectableText(
                       exePath,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(fontFamily: 'RobotoMono'),
+                      style: PulseTypography.mono(Theme.of(context).textTheme.bodySmall ?? const TextStyle()),
                     ),
                   ],
                 ),
@@ -692,6 +718,124 @@ class _WindowsFirewallBadge extends StatelessWidget {
           },
         );
       },
+    );
+  }
+}
+
+class _OnlineStatusPill extends StatefulWidget {
+  final int? port;
+  final bool https;
+  final bool animate;
+
+  const _OnlineStatusPill({
+    required this.port,
+    required this.https,
+    required this.animate,
+  });
+
+  @override
+  State<_OnlineStatusPill> createState() => _OnlineStatusPillState();
+}
+
+class _OnlineStatusPillState extends State<_OnlineStatusPill> with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    );
+    if (widget.animate) {
+      unawaited(_controller.repeat(reverse: true));
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _OnlineStatusPill oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.animate != oldWidget.animate) {
+      if (widget.animate) {
+        unawaited(_controller.repeat(reverse: true));
+      } else {
+        _controller
+          ..stop()
+          ..reset();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.pulseTokens;
+    final protocol = widget.https ? 'HTTPS' : 'HTTP';
+    final portText = widget.port?.toString() ?? '-';
+    return Container(
+      key: const ValueKey('receive-tab-online-pill'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      decoration: BoxDecoration(
+        color: tokens.successContainer,
+        borderRadius: BorderRadius.circular(tokens.radiusPill),
+        border: Border.all(color: tokens.success.withValues(alpha: 0.32)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (widget.animate)
+            AnimatedBuilder(
+              animation: _controller,
+              builder: (context, _) {
+                final scale = 0.85 + _controller.value * 0.3;
+                final alpha = 0.55 + _controller.value * 0.45;
+                return Transform.scale(
+                  scale: scale,
+                  child: Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: tokens.success.withValues(alpha: alpha),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                );
+              },
+            )
+          else
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: tokens.success,
+                shape: BoxShape.circle,
+              ),
+            ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              '${t.general.online} · $portText · $protocol',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: PulseTypography.tabular(
+                Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: tokens.onSuccessContainer,
+                      fontWeight: FontWeight.w600,
+                    ) ??
+                    TextStyle(
+                      color: tokens.onSuccessContainer,
+                      fontWeight: FontWeight.w600,
+                    ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

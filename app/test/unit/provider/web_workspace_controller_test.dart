@@ -279,13 +279,19 @@ void main() {
       expect(redirect.statusCode, 302);
       expect(redirect.location, '$webWorkspacePageRoute?token=${ws.shareToken}');
 
-      // Info without PIN returns locked:true
+      // Info without PIN returns locked:true + slang i18n dictionary
       final lockedInfo = await _httpRequest(
         method: 'GET',
         uri: harness.uri(webWorkspaceInfoRoute, {'token': ws.shareToken}),
       );
       expect(lockedInfo.statusCode, 200);
-      expect((jsonDecode(utf8.decode(lockedInfo.body)) as Map<String, dynamic>)['locked'], isTrue);
+      final lockedJson = jsonDecode(utf8.decode(lockedInfo.body)) as Map<String, dynamic>;
+      expect(lockedJson['locked'], isTrue);
+      expect(lockedJson['i18n'], isA<Map<String, dynamic>>());
+      final lockedI18n = lockedJson['i18n'] as Map<String, dynamic>;
+      expect(lockedI18n['pinTitle'], isNotEmpty);
+      expect(lockedI18n['retryFailed'], isNotEmpty);
+      expect(lockedI18n['reconnect'], isNotEmpty);
 
       // Clipboard without PIN rejected with 401
       final unauthClip = await _httpRequest(
@@ -295,13 +301,19 @@ void main() {
       );
       expect(unauthClip.statusCode, 401);
 
-      // Info with right PIN returns full unlocked snapshot
+      // Info with right PIN returns full unlocked snapshot + slang i18n dictionary
       final unlockedInfo = await _httpRequest(
         method: 'GET',
         uri: harness.uri(webWorkspaceInfoRoute, {'token': ws.shareToken, 'pin': '2580'}),
       );
       expect(unlockedInfo.statusCode, 200);
-      expect((jsonDecode(utf8.decode(unlockedInfo.body)) as Map<String, dynamic>)['locked'], isFalse);
+      final unlockedJson = jsonDecode(utf8.decode(unlockedInfo.body)) as Map<String, dynamic>;
+      expect(unlockedJson['locked'], isFalse);
+      expect(unlockedJson['i18n'], isA<Map<String, dynamic>>());
+      final unlockedI18n = unlockedJson['i18n'] as Map<String, dynamic>;
+      expect(unlockedI18n['brand'], isNotEmpty);
+      expect(unlockedI18n['tabUpload'], isNotEmpty);
+      expect(unlockedI18n['pasteHint'], isNotEmpty);
     });
 
     test('supports Range 206 download, folder ZIP download, chunked upload with resume & SHA-256', () async {
@@ -453,7 +465,9 @@ void main() {
       addTearDown(sseSub.cancel);
 
       await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(sseChunks.join(), contains('event: init'));
+      final initialSse = sseChunks.join();
+      expect(initialSse, contains('retry: 3000\n\n'));
+      expect(initialSse, contains('event: init'));
 
       // Host pushes clipboard -> SSE receives clipboard_updated
       harness.workspaceController.pushHostClipboard('https://pulsedrop.local');

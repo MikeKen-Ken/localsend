@@ -1,23 +1,29 @@
 (function () {
   var BASE_API = '/api/localsend/v2/web-receive';
   var CHUNK_SIZE = 8 * 1024 * 1024;
+  var MAX_CONCURRENT_FILES = 2;
   var token = getQueryParam('token');
+  var isZh = ((navigator.language || '').toLowerCase().indexOf('zh') === 0);
 
   var state = {
     info: null,
     i18n: {},
-    files: [], // { id, file, status, loaded, error }
+    files: [], // { id, file, status, loaded, error, lastUiUpdateMs, _dom }
     isBusy: false,
     canceled: false,
     activeSessionId: null,
-    activeXhr: null,
+    activeXhrs: [],
+    batchStartTimeMs: 0,
+    lastOverallUiMs: 0,
     expiresAtMs: null,
     clockOffsetMs: 0,
-    countdownTimer: null
+    countdownTimer: null,
+    theme: null
   };
 
   var el = {
     pageTitle: document.getElementById('page-title'),
+    themeBtn: document.getElementById('theme-btn'),
     receiverCard: document.getElementById('receiver-card'),
     avatarWrap: document.getElementById('avatar-wrap'),
     receiverTitle: document.getElementById('receiver-title'),
@@ -45,6 +51,7 @@
     overallFill: document.getElementById('overall-fill'),
     totalSummary: document.getElementById('total-summary'),
     cancelUploadBtn: document.getElementById('cancel-upload-btn'),
+    retryFailedBtn: document.getElementById('retry-failed-btn'),
     sendFilesBtn: document.getElementById('send-files-btn'),
     messageTitle: document.getElementById('message-title'),
     messageInput: document.getElementById('message-input'),
@@ -60,6 +67,28 @@
       }
     }
     return '';
+  }
+
+  function initTheme() {
+    var stored = null;
+    try {
+      stored = localStorage.getItem('pd_theme') || localStorage.getItem('pd_ws_theme');
+    } catch (e) {}
+    var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    state.theme = stored || (prefersDark ? 'dark' : 'light');
+    if (stored) {
+      document.documentElement.setAttribute('data-theme', stored);
+    }
+    if (el.themeBtn) {
+      el.themeBtn.addEventListener('click', function () {
+        state.theme = state.theme === 'dark' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', state.theme);
+        try {
+          localStorage.setItem('pd_theme', state.theme);
+          localStorage.setItem('pd_ws_theme', state.theme);
+        } catch (e) {}
+      });
+    }
   }
 
   function buildUrl(path, params) {
@@ -118,7 +147,7 @@
   }
 
   function lockInterface(reasonMessage, keepBanner) {
-    el.mainPanels.style.display = 'none';
+    el.mainPanels.classList.add('is-hidden');
     if (!keepBanner) {
       showBanner('error', reasonMessage);
     }
@@ -142,6 +171,9 @@
     el.clearFilesBtn.textContent = t('clearAll', 'Clear');
     el.sendFilesBtn.textContent = t('sendFiles', 'Send files');
     el.cancelUploadBtn.textContent = t('cancel', 'Cancel');
+    if (el.retryFailedBtn) {
+      el.retryFailedBtn.textContent = t('retryFailed', isZh ? '仅重试失败项' : 'Retry failed');
+    }
     el.messageTitle.textContent = t('sendMessageTitle', 'Send text message');
     el.messageInput.placeholder = t('messagePlaceholder', 'Type a message...');
     el.sendMessageBtn.textContent = t('sendMessage', 'Send text');
@@ -154,9 +186,9 @@
       var img = document.createElement('img');
       img.src = info.avatarUrl;
       img.alt = alias;
-      img.onerror = function () {
+      img.addEventListener('error', function () {
         renderAvatarPlaceholder(alias);
-      };
+      });
       el.avatarWrap.appendChild(img);
     } else {
       renderAvatarPlaceholder(alias);
@@ -203,16 +235,16 @@
         state.expiresAtMs = info.expiresAtMs || null;
         state.clockOffsetMs = info.serverNowMs ? (info.serverNowMs - Date.now()) : 0;
 
-        el.receiverCard.style.display = 'flex';
-        el.mainPanels.style.display = 'flex';
+        el.receiverCard.classList.remove('is-hidden');
+        el.mainPanels.classList.remove('is-hidden');
         renderAvatar(info);
         applyI18n();
 
         if (info.requirePin) {
-          el.pinField.style.display = 'block';
+          el.pinField.classList.remove('is-hidden');
           el.metaGrid.className = 'field-grid two-cols';
         } else {
-          el.pinField.style.display = 'none';
+          el.pinField.classList.add('is-hidden');
           el.metaGrid.className = 'field-grid';
         }
 
@@ -242,7 +274,7 @@
   }
 
   function addFiles(fileList) {
-    if (state.isBusy || !fileList) return;
+    if (state.isBusy || !fileList || fileList.length === 0) return;
     for (var i = 0; i < fileList.length; i++) {
       var f = fileList[i];
       var id = 'f_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8) + '_' + i;
@@ -251,7 +283,9 @@
         file: f,
         status: 'queue',
         loaded: 0,
-        error: null
+        error: null,
+        lastUiUpdateMs: 0,
+        _dom: null
       });
     }
     renderFileList();
@@ -265,16 +299,105 @@
     renderFileList();
   }
 
+  function hasFailedFiles() {
+    for (var i = 0; i < state.files.length; i++) {
+      if (state.files[i].status === 'failed') return true;
+    }
+    return false;
+  }
+
+  function hasPendingOrFailedFiles() {
+    for (var i = 0; i < state.files.length; i++) {
+      if (state.files[i].status !== 'finished') return true;
+    }
+    return false;
+  }
+
+  function updateFileRowDom(item, force) {
+    if (!item || !item._dom) return;
+    var now = Date.now();
+    if (!force && item.lastUiUpdateMs && (now - item.lastUiUpdateMs) < 80) {
+      return;
+    }
+    item.lastUiUpdateMs = now;
+
+    if (item.status === 'sending') {
+      var pct = item.file.size > 0 ? Math.round((item.loaded / item.file.size) * 100) : 100;
+      item._dom.statusEl.textContent = t('sending', 'Sending') + ' ' + pct + '%';
+    } else if (item.status === 'finished') {
+      item._dom.statusEl.textContent = t('finished', 'Finished');
+    } else if (item.status === 'failed') {
+      item._dom.statusEl.textContent = t('failed', 'Failed');
+    } else {
+      item._dom.statusEl.textContent = t('queue', 'Queued');
+    }
+
+    if (item._dom.removeBtn) {
+      if (!state.isBusy && item.status !== 'sending') {
+        item._dom.removeBtn.classList.remove('is-hidden');
+      } else {
+        item._dom.removeBtn.classList.add('is-hidden');
+      }
+    }
+
+    var showBar = item.status === 'sending' || item.status === 'finished';
+    if (showBar) {
+      item._dom.trackEl.classList.remove('is-hidden');
+      var ratio = item.status === 'finished' ? 100 : (item.file.size > 0 ? Math.min(100, (item.loaded / item.file.size) * 100) : 100);
+      item._dom.fillEl.style.width = ratio + '%';
+    } else {
+      item._dom.trackEl.classList.add('is-hidden');
+    }
+  }
+
+  function updateOverallProgressDom(force) {
+    var now = Date.now();
+    if (!force && state.lastOverallUiMs && (now - state.lastOverallUiMs) < 80) {
+      return;
+    }
+    state.lastOverallUiMs = now;
+
+    var totalBytes = 0;
+    var overallLoaded = 0;
+    for (var i = 0; i < state.files.length; i++) {
+      var q = state.files[i];
+      totalBytes += q.file.size;
+      if (q.status === 'finished') {
+        overallLoaded += q.file.size;
+      } else if (q.status === 'sending') {
+        overallLoaded += Math.min(q.file.size, q.loaded || 0);
+      }
+    }
+
+    var pct = totalBytes > 0 ? Math.min(100, Math.round((overallLoaded / totalBytes) * 100)) : 100;
+    var elapsedSec = state.batchStartTimeMs > 0 ? Math.max(0.1, (now - state.batchStartTimeMs) / 1000) : 0.1;
+    var speed = overallLoaded / elapsedSec;
+    el.overallLabel.textContent = pct + '% (' + formatBytes(overallLoaded) + ' / ' + formatBytes(totalBytes) + ')';
+    el.overallSpeed.textContent = formatBytes(speed) + '/s';
+    el.overallFill.style.width = pct + '%';
+  }
+
+  function updateActionButtons() {
+    if (el.retryFailedBtn) {
+      if (!state.isBusy && hasFailedFiles()) {
+        el.retryFailedBtn.classList.remove('is-hidden');
+      } else {
+        el.retryFailedBtn.classList.add('is-hidden');
+      }
+    }
+    el.sendFilesBtn.disabled = state.isBusy || !hasPendingOrFailedFiles();
+  }
+
   function renderFileList() {
     el.fileList.innerHTML = '';
     if (state.files.length === 0) {
-      el.selectedSection.style.display = 'none';
+      el.selectedSection.classList.add('is-hidden');
       el.totalSummary.textContent = '';
-      el.sendFilesBtn.disabled = true;
+      updateActionButtons();
       return;
     }
 
-    el.selectedSection.style.display = 'block';
+    el.selectedSection.classList.remove('is-hidden');
     var totalBytes = 0;
     for (var i = 0; i < state.files.length; i++) {
       var item = state.files[i];
@@ -298,61 +421,71 @@
       meta.appendChild(sizeSpan);
 
       var statusSpan = document.createElement('span');
-      if (item.status === 'sending') {
-        var pct = item.file.size > 0 ? Math.round((item.loaded / item.file.size) * 100) : 100;
-        statusSpan.textContent = t('sending', 'Sending') + ' ' + pct + '%';
-      } else if (item.status === 'finished') {
-        statusSpan.textContent = t('finished', 'Finished');
-      } else if (item.status === 'failed') {
-        statusSpan.textContent = t('failed', 'Failed');
-      } else {
-        statusSpan.textContent = t('queue', 'Queued');
-      }
       meta.appendChild(statusSpan);
 
-      if (!state.isBusy) {
-        var removeBtn = document.createElement('button');
-        removeBtn.type = 'button';
-        removeBtn.className = 'btn btn-outline btn-sm';
-        removeBtn.textContent = '×';
-        (function (fileId) {
-          removeBtn.onclick = function () {
-            removeFile(fileId);
-          };
-        })(item.id);
-        meta.appendChild(removeBtn);
-      }
+      var removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'btn btn-outline btn-sm';
+      removeBtn.textContent = '×';
+      (function (fileId) {
+        removeBtn.addEventListener('click', function () {
+          removeFile(fileId);
+        });
+      })(item.id);
+      meta.appendChild(removeBtn);
 
       top.appendChild(nameSpan);
       top.appendChild(meta);
       row.appendChild(top);
 
-      if (item.status === 'sending' || item.status === 'finished') {
-        var track = document.createElement('div');
-        track.className = 'progress-track';
-        var fill = document.createElement('div');
-        fill.className = 'progress-fill';
-        var ratio = item.status === 'finished' ? 100 : (item.file.size > 0 ? Math.min(100, (item.loaded / item.file.size) * 100) : 100);
-        fill.style.width = ratio + '%';
-        track.appendChild(fill);
-        row.appendChild(track);
-      }
+      var track = document.createElement('div');
+      track.className = 'progress-track is-hidden';
+      var fill = document.createElement('div');
+      fill.className = 'progress-fill';
+      track.appendChild(fill);
+      row.appendChild(track);
+
+      item._dom = {
+        row: row,
+        statusEl: statusSpan,
+        removeBtn: removeBtn,
+        trackEl: track,
+        fillEl: fill
+      };
+      updateFileRowDom(item, true);
 
       el.fileList.appendChild(row);
     }
 
     el.totalSummary.textContent = state.files.length + ' · ' + formatBytes(totalBytes);
-    el.sendFilesBtn.disabled = state.isBusy || state.files.length === 0;
+    updateActionButtons();
   }
 
   function setBusy(busy) {
     state.isBusy = busy;
     el.dropzone.className = busy ? 'dropzone disabled' : 'dropzone';
     el.clearFilesBtn.disabled = busy;
-    el.sendFilesBtn.disabled = busy || state.files.length === 0;
     el.sendMessageBtn.disabled = busy;
-    el.cancelUploadBtn.style.display = busy ? 'inline-flex' : 'none';
-    renderFileList();
+    if (busy) {
+      el.cancelUploadBtn.classList.remove('is-hidden');
+    } else {
+      el.cancelUploadBtn.classList.add('is-hidden');
+    }
+    for (var i = 0; i < state.files.length; i++) {
+      updateFileRowDom(state.files[i], true);
+    }
+    updateActionButtons();
+  }
+
+  function trackXhr(xhr) {
+    state.activeXhrs.push(xhr);
+  }
+
+  function untrackXhr(xhr) {
+    var idx = state.activeXhrs.indexOf(xhr);
+    if (idx >= 0) {
+      state.activeXhrs.splice(idx, 1);
+    }
   }
 
   function handlePrepareFailure(xhr) {
@@ -385,27 +518,43 @@
     showBanner('error', t('uploadFailed', 'Upload failed') + ' (' + xhr.status + ')');
   }
 
-  function sendFiles() {
+  function sendFiles(retryFailedOnly) {
     if (state.isBusy) return;
     if (state.files.length === 0) {
       showBanner('warn', t('noFilesSelected', 'Please select at least one file.'));
       return;
     }
 
+    var pendingItems = [];
+    for (var i = 0; i < state.files.length; i++) {
+      var it = state.files[i];
+      if (it.status === 'finished') {
+        continue;
+      }
+      if (retryFailedOnly && it.status !== 'failed') {
+        continue;
+      }
+      it.status = 'queue';
+      it.loaded = 0;
+      it.error = null;
+      pendingItems.push(it);
+    }
+
+    if (pendingItems.length === 0) {
+      return;
+    }
+
     state.canceled = false;
     state.activeSessionId = null;
-    for (var i = 0; i < state.files.length; i++) {
-      state.files[i].status = 'queue';
-      state.files[i].loaded = 0;
-      state.files[i].error = null;
-    }
+    state.batchStartTimeMs = Date.now();
+    state.lastOverallUiMs = 0;
 
     setBusy(true);
     showBanner('warn', t('waitingConfirmation', 'Waiting for receiver confirmation...'));
 
     var payload = {
       senderName: el.senderNameInput.value.trim(),
-      files: state.files.map(function (item) {
+      files: pendingItems.map(function (item) {
         return {
           id: item.id,
           fileName: item.file.name,
@@ -416,12 +565,12 @@
 
     var pin = el.pinInput.value.trim();
     var xhr = new XMLHttpRequest();
-    state.activeXhr = xhr;
+    trackXhr(xhr);
     xhr.open('POST', buildUrl(BASE_API + '/prepare-upload', pin ? { pin: pin } : null), true);
     xhr.setRequestHeader('Content-Type', 'application/json');
     xhr.onreadystatechange = function () {
       if (xhr.readyState !== 4) return;
-      state.activeXhr = null;
+      untrackXhr(xhr);
 
       if (state.canceled) {
         setBusy(false);
@@ -442,195 +591,203 @@
         return;
       }
       state.activeSessionId = data.sessionId;
-      uploadNextFile(0, data.sessionId, data.files, Date.now(), 0);
+      runUploadWorkers(pendingItems, data.sessionId, data.files);
     };
     xhr.send(JSON.stringify(payload));
   }
 
-  function uploadNextFile(index, sessionId, fileTokens, startTimeMs, completedBytes) {
-    if (state.canceled) {
-      setBusy(false);
-      el.overallProgress.className = 'overall-progress';
-      showBanner('warn', t('canceled', 'Upload canceled.'));
-      return;
-    }
+  function runUploadWorkers(items, sessionId, fileTokens) {
+    var cursor = 0;
+    var activeWorkers = 0;
+    var anyFailed = false;
+    var lastErrorStatus = 0;
+    var concurrency = Math.min(MAX_CONCURRENT_FILES, items.length);
 
-    if (index >= state.files.length) {
-      setBusy(false);
-      el.overallProgress.className = 'overall-progress';
-      showBanner('success', t('uploadSuccess', 'All files sent successfully.'));
-      state.files = [];
-      state.activeSessionId = null;
-      renderFileList();
-      fetchInfo(true, true);
-      return;
-    }
-
-    var item = state.files[index];
-    var fileToken = fileTokens[item.id];
-    item.status = 'sending';
-    item.loaded = 0;
     el.overallProgress.className = 'overall-progress show';
     showBanner('warn', t('uploading', 'Uploading files...'));
-    renderFileList();
+    updateOverallProgressDom(true);
 
-    var totalBytes = 0;
-    for (var i = 0; i < state.files.length; i++) {
-      totalBytes += state.files[i].file.size;
-    }
-
-    function updateProgress(fileLoaded) {
-      item.loaded = fileLoaded;
-      var overallLoaded = completedBytes + fileLoaded;
-      var pct = totalBytes > 0 ? Math.min(100, Math.round((overallLoaded / totalBytes) * 100)) : 100;
-      var elapsedSec = Math.max(0.1, (Date.now() - startTimeMs) / 1000);
-      var speed = overallLoaded / elapsedSec;
-      el.overallLabel.textContent = pct + '% (' + formatBytes(overallLoaded) + ' / ' + formatBytes(totalBytes) + ')';
-      el.overallSpeed.textContent = formatBytes(speed) + '/s';
-      el.overallFill.style.width = pct + '%';
-      renderFileList();
-    }
-
-    function uploadChunk(offset, retries) {
+    function checkDone() {
+      if (activeWorkers > 0) return;
+      state.activeXhrs = [];
       if (state.canceled) {
-        item.status = 'failed';
         setBusy(false);
         el.overallProgress.className = 'overall-progress';
         showBanner('warn', t('canceled', 'Upload canceled.'));
         return;
       }
+      if (anyFailed) {
+        setBusy(false);
+        el.overallProgress.className = 'overall-progress';
+        var suffix = lastErrorStatus ? (' (' + lastErrorStatus + ')') : '';
+        showBanner('error', t('uploadFailed', 'Upload failed') + suffix);
+        return;
+      }
+      state.files = [];
+      state.activeSessionId = null;
+      setBusy(false);
+      el.overallProgress.className = 'overall-progress';
+      showBanner('success', t('uploadSuccess', 'All files sent successfully.'));
+      renderFileList();
+      fetchInfo(true, true);
+    }
 
-      if (offset >= item.file.size) {
-        finalizeFile();
+    function next() {
+      if (state.canceled || cursor >= items.length) {
+        checkDone();
         return;
       }
 
-      var end = Math.min(offset + CHUNK_SIZE, item.file.size);
-      var slice = item.file.slice(offset, end);
+      var item = items[cursor++];
+      var fileToken = fileTokens[item.id];
+      activeWorkers++;
+      item.status = 'sending';
+      item.loaded = 0;
+      updateFileRowDom(item, true);
 
-      var xhr = new XMLHttpRequest();
-      state.activeXhr = xhr;
-      xhr.open('POST', buildUrl(BASE_API + '/upload-chunk', {
-        sessionId: sessionId,
-        fileId: item.id,
-        fileToken: fileToken,
-        offset: offset
-      }), true);
-      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-
-      xhr.upload.onprogress = function (evt) {
-        if (!evt.lengthComputable) return;
-        updateProgress(offset + evt.loaded);
-      };
-
-      xhr.onreadystatechange = function () {
-        if (xhr.readyState !== 4) return;
-        state.activeXhr = null;
-
-        if (state.canceled) {
+      uploadChunkWithResume(item, sessionId, fileToken, 0, 0, function (ok, errStatus) {
+        if (!ok) {
           item.status = 'failed';
-          setBusy(false);
-          el.overallProgress.className = 'overall-progress';
-          showBanner('warn', t('canceled', 'Upload canceled.'));
+          anyFailed = true;
+          if (errStatus) lastErrorStatus = errStatus;
+          updateFileRowDom(item, true);
+          updateOverallProgressDom(true);
+          activeWorkers--;
+          next();
           return;
         }
-
-        if (xhr.status === 200) {
-          var res = safeJsonParse(xhr.responseText) || {};
-          var nextOffset = typeof res.receivedBytes === 'number' ? res.receivedBytes : end;
-          updateProgress(nextOffset);
-          uploadChunk(nextOffset, 0);
-          return;
-        }
-
-        if (xhr.status === 409 && retries < 3) {
-          var conflict = safeJsonParse(xhr.responseText);
-          if (conflict && typeof conflict.receivedBytes === 'number') {
-            uploadChunk(conflict.receivedBytes, retries + 1);
-            return;
+        finalizeFile(item, sessionId, fileToken, function (finOk, finStatus) {
+          if (!finOk) {
+            item.status = 'failed';
+            anyFailed = true;
+            if (finStatus) lastErrorStatus = finStatus;
+          } else {
+            item.status = 'finished';
+            item.loaded = item.file.size;
           }
-        }
-
-        if (retries < 3) {
-          setTimeout(function () {
-            if (state.canceled) return;
-            var sxhr = new XMLHttpRequest();
-            sxhr.open('GET', buildUrl(BASE_API + '/upload-status', {
-              sessionId: sessionId,
-              fileId: item.id,
-              fileToken: fileToken
-            }), true);
-            sxhr.onreadystatechange = function () {
-              if (sxhr.readyState !== 4) return;
-              if (sxhr.status === 200) {
-                var st = safeJsonParse(sxhr.responseText) || {};
-                uploadChunk(st.receivedBytes || 0, retries + 1);
-              } else {
-                item.status = 'failed';
-                setBusy(false);
-                el.overallProgress.className = 'overall-progress';
-                showBanner('error', t('uploadFailed', 'Upload failed') + ' (' + sxhr.status + ')');
-                renderFileList();
-              }
-            };
-            sxhr.send();
-          }, 600);
-          return;
-        }
-
-        item.status = 'failed';
-        setBusy(false);
-        el.overallProgress.className = 'overall-progress';
-        showBanner('error', t('uploadFailed', 'Upload failed') + ' (' + xhr.status + ')');
-        renderFileList();
-      };
-
-      xhr.send(slice);
+          updateFileRowDom(item, true);
+          updateOverallProgressDom(true);
+          activeWorkers--;
+          next();
+        });
+      });
     }
 
-    function finalizeFile() {
-      var xhr = new XMLHttpRequest();
-      state.activeXhr = xhr;
-      xhr.open('POST', buildUrl(BASE_API + '/upload-finish', {
-        sessionId: sessionId,
-        fileId: item.id,
-        fileToken: fileToken
-      }), true);
-      xhr.setRequestHeader('Content-Type', 'application/json');
-      xhr.onreadystatechange = function () {
-        if (xhr.readyState !== 4) return;
-        state.activeXhr = null;
-        if (state.canceled) {
-          item.status = 'failed';
-          setBusy(false);
-          el.overallProgress.className = 'overall-progress';
-          showBanner('warn', t('canceled', 'Upload canceled.'));
-          return;
-        }
-        if (xhr.status === 200) {
-          item.status = 'finished';
-          item.loaded = item.file.size;
-          uploadNextFile(index + 1, sessionId, fileTokens, startTimeMs, completedBytes + item.file.size);
-          return;
-        }
-        item.status = 'failed';
-        setBusy(false);
-        el.overallProgress.className = 'overall-progress';
-        showBanner('error', t('uploadFailed', 'Upload failed') + ' (' + xhr.status + ')');
-        renderFileList();
-      };
-      xhr.send('{}');
+    for (var w = 0; w < concurrency; w++) {
+      next();
     }
+  }
 
-    uploadChunk(0, 0);
+  function uploadChunkWithResume(item, sessionId, fileToken, offset, retries, done) {
+    if (state.canceled) { done(false, 0); return; }
+    if (offset >= item.file.size) { done(true, 0); return; }
+
+    var end = Math.min(offset + CHUNK_SIZE, item.file.size);
+    var slice = item.file.slice(offset, end);
+
+    var xhr = new XMLHttpRequest();
+    trackXhr(xhr);
+    xhr.open('POST', buildUrl(BASE_API + '/upload-chunk', {
+      sessionId: sessionId,
+      fileId: item.id,
+      fileToken: fileToken,
+      offset: offset
+    }), true);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+
+    xhr.upload.onprogress = function (evt) {
+      if (!evt.lengthComputable) return;
+      item.loaded = offset + evt.loaded;
+      updateFileRowDom(item, false);
+      updateOverallProgressDom(false);
+    };
+
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState !== 4) return;
+      untrackXhr(xhr);
+
+      if (state.canceled) { done(false, 0); return; }
+
+      if (xhr.status === 200) {
+        var res = safeJsonParse(xhr.responseText) || {};
+        var nextOffset = typeof res.receivedBytes === 'number' ? res.receivedBytes : end;
+        item.loaded = nextOffset;
+        updateFileRowDom(item, true);
+        updateOverallProgressDom(false);
+        uploadChunkWithResume(item, sessionId, fileToken, nextOffset, 0, done);
+        return;
+      }
+
+      if (xhr.status === 409 && retries < 3) {
+        var conflict = safeJsonParse(xhr.responseText);
+        if (conflict && typeof conflict.receivedBytes === 'number') {
+          uploadChunkWithResume(item, sessionId, fileToken, conflict.receivedBytes, retries + 1, done);
+          return;
+        }
+      }
+
+      if (retries < 3) {
+        setTimeout(function () {
+          if (state.canceled) { done(false, 0); return; }
+          var sxhr = new XMLHttpRequest();
+          trackXhr(sxhr);
+          sxhr.open('GET', buildUrl(BASE_API + '/upload-status', {
+            sessionId: sessionId,
+            fileId: item.id,
+            fileToken: fileToken
+          }), true);
+          sxhr.onreadystatechange = function () {
+            if (sxhr.readyState !== 4) return;
+            untrackXhr(sxhr);
+            if (state.canceled) { done(false, 0); return; }
+            if (sxhr.status === 200) {
+              var st = safeJsonParse(sxhr.responseText) || {};
+              uploadChunkWithResume(item, sessionId, fileToken, st.receivedBytes || 0, retries + 1, done);
+            } else {
+              done(false, sxhr.status);
+            }
+          };
+          sxhr.send();
+        }, 600);
+        return;
+      }
+
+      done(false, xhr.status);
+    };
+
+    xhr.send(slice);
+  }
+
+  function finalizeFile(item, sessionId, fileToken, done) {
+    var xhr = new XMLHttpRequest();
+    trackXhr(xhr);
+    xhr.open('POST', buildUrl(BASE_API + '/upload-finish', {
+      sessionId: sessionId,
+      fileId: item.id,
+      fileToken: fileToken
+    }), true);
+    xhr.setRequestHeader('Content-Type', 'application/json');
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState !== 4) return;
+      untrackXhr(xhr);
+      if (state.canceled) { done(false, 0); return; }
+      done(xhr.status === 200, xhr.status);
+    };
+    xhr.send('{}');
   }
 
   function cancelUpload() {
     if (!state.isBusy) return;
     state.canceled = true;
-    if (state.activeXhr) {
-      state.activeXhr.abort();
-      state.activeXhr = null;
+    var xhrs = state.activeXhrs.slice();
+    state.activeXhrs = [];
+    for (var i = 0; i < xhrs.length; i++) {
+      try { xhrs[i].abort(); } catch (e) {}
+    }
+    for (var j = 0; j < state.files.length; j++) {
+      if (state.files[j].status === 'sending') {
+        state.files[j].status = 'failed';
+      }
     }
     if (state.activeSessionId) {
       var xhr = new XMLHttpRequest();
@@ -656,12 +813,12 @@
 
     var pin = el.pinInput.value.trim();
     var xhr = new XMLHttpRequest();
-    state.activeXhr = xhr;
+    trackXhr(xhr);
     xhr.open('POST', buildUrl(BASE_API + '/prepare-upload', pin ? { pin: pin } : null), true);
     xhr.setRequestHeader('Content-Type', 'application/json');
     xhr.onreadystatechange = function () {
       if (xhr.readyState !== 4) return;
-      state.activeXhr = null;
+      untrackXhr(xhr);
       setBusy(false);
 
       if (xhr.status === 200) {
@@ -677,6 +834,40 @@
       message: msg
     }));
   }
+
+  function extractClipboardFiles(clipboardData) {
+    var result = [];
+    if (!clipboardData) return result;
+    if (clipboardData.files && clipboardData.files.length > 0) {
+      for (var i = 0; i < clipboardData.files.length; i++) {
+        result.push(clipboardData.files[i]);
+      }
+      return result;
+    }
+    if (clipboardData.items && clipboardData.items.length > 0) {
+      for (var j = 0; j < clipboardData.items.length; j++) {
+        var it = clipboardData.items[j];
+        if (it.kind === 'file' && typeof it.getAsFile === 'function') {
+          var f = it.getAsFile();
+          if (f) result.push(f);
+        }
+      }
+    }
+    return result;
+  }
+
+  document.addEventListener('paste', function (e) {
+    if (state.isBusy || !state.info) return;
+    var active = document.activeElement;
+    var isInput = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA');
+    var pastedFiles = extractClipboardFiles(e.clipboardData);
+    if (pastedFiles.length > 0) {
+      e.preventDefault();
+      addFiles(pastedFiles);
+      return;
+    }
+    if (isInput) return;
+  });
 
   // Event bindings
   el.selectFilesBtn.addEventListener('click', function (e) {
@@ -730,10 +921,18 @@
     renderFileList();
   });
 
-  el.sendFilesBtn.addEventListener('click', sendFiles);
+  el.sendFilesBtn.addEventListener('click', function () {
+    sendFiles(false);
+  });
+  if (el.retryFailedBtn) {
+    el.retryFailedBtn.addEventListener('click', function () {
+      sendFiles(true);
+    });
+  }
   el.cancelUploadBtn.addEventListener('click', cancelUpload);
   el.sendMessageBtn.addEventListener('click', sendMessage);
 
+  initTheme();
   if (!token) {
     lockInterface('Missing access token.');
   } else {

@@ -64,11 +64,32 @@ class SendSessionStateMapper extends ClassMapperBase<SendSessionState> {
   static List<SendingTask>? _$sendingTasks(SendSessionState v) =>
       v.sendingTasks;
   static const Field<SendSessionState, List<SendingTask>> _f$sendingTasks =
-      Field('sendingTasks', _$sendingTasks);
+      Field('sendingTasks', _$sendingTasks, opt: true);
   static String? _$errorMessage(SendSessionState v) => v.errorMessage;
   static const Field<SendSessionState, String> _f$errorMessage = Field(
     'errorMessage',
     _$errorMessage,
+  );
+  static int _$totalBytes(SendSessionState v) => v.totalBytes;
+  static const Field<SendSessionState, int> _f$totalBytes = Field(
+    'totalBytes',
+    _$totalBytes,
+    opt: true,
+    def: 0,
+  );
+  static int _$finishedCount(SendSessionState v) => v.finishedCount;
+  static const Field<SendSessionState, int> _f$finishedCount = Field(
+    'finishedCount',
+    _$finishedCount,
+    opt: true,
+    def: 0,
+  );
+  static int _$failedCount(SendSessionState v) => v.failedCount;
+  static const Field<SendSessionState, int> _f$failedCount = Field(
+    'failedCount',
+    _$failedCount,
+    opt: true,
+    def: 0,
   );
 
   @override
@@ -83,6 +104,9 @@ class SendSessionStateMapper extends ClassMapperBase<SendSessionState> {
     #endTime: _f$endTime,
     #sendingTasks: _f$sendingTasks,
     #errorMessage: _f$errorMessage,
+    #totalBytes: _f$totalBytes,
+    #finishedCount: _f$finishedCount,
+    #failedCount: _f$failedCount,
   };
 
   static SendSessionState _instantiate(DecodingData data) {
@@ -97,6 +121,9 @@ class SendSessionStateMapper extends ClassMapperBase<SendSessionState> {
       endTime: data.dec(_f$endTime),
       sendingTasks: data.dec(_f$sendingTasks),
       errorMessage: data.dec(_f$errorMessage),
+      totalBytes: data.dec(_f$totalBytes),
+      finishedCount: data.dec(_f$finishedCount),
+      failedCount: data.dec(_f$failedCount),
     );
   }
 
@@ -183,6 +210,9 @@ abstract class SendSessionStateCopyWith<$R, $In extends SendSessionState, $Out>
     int? endTime,
     List<SendingTask>? sendingTasks,
     String? errorMessage,
+    int? totalBytes,
+    int? finishedCount,
+    int? failedCount,
   });
   SendSessionStateCopyWith<$R2, $In, $Out2> $chain<$R2, $Out2>(
     Then<$Out2, $R2> t,
@@ -233,6 +263,9 @@ class _SendSessionStateCopyWithImpl<$R, $Out>
     Object? endTime = $none,
     Object? sendingTasks = $none,
     Object? errorMessage = $none,
+    int? totalBytes,
+    int? finishedCount,
+    int? failedCount,
   }) => $apply(
     FieldCopyWithData({
       if (sessionId != null) #sessionId: sessionId,
@@ -245,6 +278,9 @@ class _SendSessionStateCopyWithImpl<$R, $Out>
       if (endTime != $none) #endTime: endTime,
       if (sendingTasks != $none) #sendingTasks: sendingTasks,
       if (errorMessage != $none) #errorMessage: errorMessage,
+      if (totalBytes != null) #totalBytes: totalBytes,
+      if (finishedCount != null) #finishedCount: finishedCount,
+      if (failedCount != null) #failedCount: failedCount,
     }),
   );
   @override
@@ -259,6 +295,9 @@ class _SendSessionStateCopyWithImpl<$R, $Out>
     endTime: data.get(#endTime, or: $value.endTime),
     sendingTasks: data.get(#sendingTasks, or: $value.sendingTasks),
     errorMessage: data.get(#errorMessage, or: $value.errorMessage),
+    totalBytes: data.get(#totalBytes, or: $value.totalBytes),
+    finishedCount: data.get(#finishedCount, or: $value.finishedCount),
+    failedCount: data.get(#failedCount, or: $value.failedCount),
   );
 
   @override

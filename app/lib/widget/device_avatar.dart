@@ -12,6 +12,7 @@ class DeviceAvatar extends StatelessWidget {
   final Device device;
   final double size;
   final bool useLocalAvatarFile;
+  final bool isHero;
 
   /// 保留以兼容调用方；本地预览实际由 [avatarLocalBytesProvider] 驱动。
   final int localAvatarRevision;
@@ -22,27 +23,119 @@ class DeviceAvatar extends StatelessWidget {
     this.size = 46,
     this.useLocalAvatarFile = false,
     this.localAvatarRevision = 0,
+    this.isHero = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    final fallbackBadge = _GradientDeviceBadge(
+      device: device,
+      size: size,
+      isHero: isHero,
+    );
+
     if (useLocalAvatarFile) {
       final bytes = context.ref.watch(avatarLocalBytesProvider);
       if (bytes != null) {
         return _LocalAvatarImage(
           bytes: bytes,
           size: size,
-          fallback: Icon(device.deviceType.icon, size: size),
+          fallback: fallbackBadge,
         );
       }
       // Local avatar is loading from disk — avoid HTTP fetch + spinner for own device.
-      return Icon(device.deviceType.icon, size: size);
+      return fallbackBadge;
     }
 
     return _PeerAvatarImage(
       device: device,
       size: size,
-      fallback: Icon(device.deviceType.icon, size: size),
+      fallback: fallbackBadge,
+    );
+  }
+}
+
+class _GradientDeviceBadge extends StatelessWidget {
+  final Device device;
+  final double size;
+  final bool isHero;
+
+  const _GradientDeviceBadge({
+    required this.device,
+    required this.size,
+    required this.isHero,
+  });
+
+  static const _palettes = <List<Color>>[
+    [Color(0xFF4338CA), Color(0xFF2563EB)],
+    [Color(0xFF2563EB), Color(0xFF06B6D4)],
+    [Color(0xFF1D4ED8), Color(0xFF0EA5E9)],
+    [Color(0xFF3730A3), Color(0xFF3B82F6)],
+    [Color(0xFF0284C7), Color(0xFF22D3EE)],
+    [Color(0xFF4F46E5), Color(0xFF06B6D4)],
+  ];
+
+  static int _paletteIndexForKey(String key) {
+    var hash = 2166136261;
+    for (final unit in key.codeUnits) {
+      hash ^= unit;
+      hash = (hash * 16777619) & 0x7fffffff;
+    }
+    return hash % _palettes.length;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final key = device.fingerprint.trim().isNotEmpty ? device.fingerprint.trim() : device.alias;
+    final palette = _palettes[_paletteIndexForKey(key)];
+
+    return SizedBox(
+      width: size,
+      height: size,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: LinearGradient(
+            colors: palette,
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+        ),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            if (isHero) ...[
+              Container(
+                width: size * 0.88,
+                height: size * 0.88,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.14),
+                    width: 1.5,
+                  ),
+                ),
+              ),
+              Container(
+                width: size * 0.72,
+                height: size * 0.72,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.2),
+                    width: 1.2,
+                  ),
+                ),
+              ),
+            ],
+            Icon(
+              device.deviceType.icon,
+              size: size * 0.52,
+              color: Colors.white,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

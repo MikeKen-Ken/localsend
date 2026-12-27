@@ -50,7 +50,13 @@
       copied: '已复制到剪贴板',
       open: '打开',
       expiresIn: '剩余 {time}',
-      noExpiry: '手动关闭前有效'
+      noExpiry: '手动关闭前有效',
+      retryFailed: '仅重试失败项',
+      reconnect: '重新连接',
+      tabUpload: '发送',
+      tabShared: '文件',
+      tabClipboard: '剪贴板',
+      pasteHint: '支持直接粘贴截图或文件 (Ctrl+V)'
     },
     en: {
       brand: 'PulseDrop Workspace',
@@ -97,15 +103,33 @@
       copied: 'Copied to clipboard',
       open: 'Open',
       expiresIn: 'Expires {time}',
-      noExpiry: 'Active until closed'
+      noExpiry: 'Active until closed',
+      retryFailed: 'Retry failed',
+      reconnect: 'Reconnect',
+      tabUpload: 'Send',
+      tabShared: 'Files',
+      tabClipboard: 'Clipboard',
+      pasteHint: 'Paste screenshot or files (Ctrl+V)'
     }
   };
 
+  function safeStorageGet(key) {
+    try { return localStorage.getItem(key); } catch (e) { return null; }
+  }
+
+  function safeStorageSet(key, val) {
+    try { localStorage.setItem(key, val); } catch (e) {}
+  }
+
   var state = {
-    lang: (localStorage.getItem('pd_ws_lang') || ((navigator.language || '').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en')),
-    theme: localStorage.getItem('pd_ws_theme') || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
+    lang: (safeStorageGet('pd_ws_lang') || ((navigator.language || '').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en')),
+    manualLang: safeStorageGet('pd_ws_lang_manual') === '1',
+    serverI18n: null,
+    i18nVersion: 0,
+    theme: safeStorageGet('pd_ws_theme') || safeStorageGet('pd_theme') || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
     pin: getQueryParam('pin') || '',
     info: null,
+    locked: false,
     autoAcceptUploads: true,
     sharedFiles: [],
     receivedFiles: [],
@@ -113,6 +137,7 @@
     uploadQueue: [],
     batchStartTimeMs: 0,
     sseState: 'connecting',
+    sseProbing: false,
     isBusy: false,
     canceled: false,
     activeXhrs: [],
@@ -120,8 +145,14 @@
     sse: null,
     expiresAtMs: null,
     clockOffsetMs: 0,
-    countdownTimer: null
+    countdownTimer: null,
+    activeMobileTab: 'upload',
+    unreadShared: false,
+    unreadClipboard: false
   };
+
+  var sharedRowCache = {};
+  var clipRowCache = {};
 
   var el = {
     brandTitle: document.getElementById('brand-title'),
@@ -132,16 +163,27 @@
     avatarWrap: document.getElementById('avatar-wrap'),
     hostName: document.getElementById('host-name'),
     sseBadge: document.getElementById('sse-badge'),
+    reconnectBtn: document.getElementById('reconnect-btn'),
     expiryBadge: document.getElementById('expiry-badge'),
     pinCard: document.getElementById('pin-card'),
     pinTitle: document.getElementById('pin-title'),
     pinInput: document.getElementById('pin-input'),
     pinSubmitBtn: document.getElementById('pin-submit-btn'),
     panels: document.getElementById('workspace-panels'),
+    mobileTabs: document.getElementById('mobile-tabs'),
+    tabUploadBtn: document.getElementById('tab-upload-btn'),
+    tabSharedBtn: document.getElementById('tab-shared-btn'),
+    tabClipboardBtn: document.getElementById('tab-clipboard-btn'),
+    tabUploadLabel: document.getElementById('tab-upload-label'),
+    tabSharedLabel: document.getElementById('tab-shared-label'),
+    tabClipboardLabel: document.getElementById('tab-clipboard-label'),
+    tabDotShared: document.getElementById('tab-dot-shared'),
+    tabDotClipboard: document.getElementById('tab-dot-clipboard'),
     uploadTitle: document.getElementById('upload-title'),
     senderNameInput: document.getElementById('sender-name-input'),
     dropzone: document.getElementById('dropzone'),
     dropHint: document.getElementById('drop-hint'),
+    pasteHint: document.getElementById('paste-hint'),
     pickMediaBtn: document.getElementById('pick-media-btn'),
     pickFilesBtn: document.getElementById('pick-files-btn'),
     mediaInput: document.getElementById('media-input'),
@@ -149,6 +191,7 @@
     uploadControls: document.getElementById('upload-controls'),
     uploadSummary: document.getElementById('upload-summary'),
     cancelUploadBtn: document.getElementById('cancel-upload-btn'),
+    retryFailedBtn: document.getElementById('retry-failed-btn'),
     clearQueueBtn: document.getElementById('clear-queue-btn'),
     startUploadBtn: document.getElementById('start-upload-btn'),
     uploadList: document.getElementById('upload-list'),
@@ -174,7 +217,13 @@
   }
 
   function tr(key) {
-    return (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key;
+    if (!state.manualLang && state.serverI18n && state.serverI18n[key]) {
+      return state.serverI18n[key];
+    }
+    return (I18N[state.lang] && I18N[state.lang][key]) ||
+      (state.serverI18n && state.serverI18n[key]) ||
+      I18N.en[key] ||
+      key;
   }
 
   function buildUrl(path, params) {
@@ -204,15 +253,21 @@
     el.langBtn.textContent = state.lang === 'zh' ? 'EN' : '中文';
     el.brandTitle.textContent = tr('brand');
     el.sseBadge.textContent = tr(state.sseState || 'connecting');
+    if (el.reconnectBtn) el.reconnectBtn.textContent = tr('reconnect');
     el.pinTitle.textContent = tr('pinTitle');
     el.pinInput.placeholder = tr('pinPlaceholder');
     el.pinSubmitBtn.textContent = tr('unlock');
+    if (el.tabUploadLabel) el.tabUploadLabel.textContent = tr('tabUpload');
+    if (el.tabSharedLabel) el.tabSharedLabel.textContent = tr('tabShared');
+    if (el.tabClipboardLabel) el.tabClipboardLabel.textContent = tr('tabClipboard');
     el.uploadTitle.textContent = tr('uploadTitle');
     el.senderNameInput.placeholder = tr('devicePlaceholder');
     el.dropHint.textContent = tr('dropHint');
+    if (el.pasteHint) el.pasteHint.textContent = tr('pasteHint');
     el.pickMediaBtn.textContent = tr('pickMedia');
     el.pickFilesBtn.textContent = tr('pickFiles');
     el.cancelUploadBtn.textContent = tr('cancel');
+    if (el.retryFailedBtn) el.retryFailedBtn.textContent = tr('retryFailed');
     el.clearQueueBtn.textContent = tr('clear');
     el.startUploadBtn.textContent = tr('sendFiles');
     el.sharedTitle.textContent = tr('sharedTitle');
@@ -221,6 +276,7 @@
     el.clipAutoBadge.textContent = tr('clipAutoOn');
     el.clipInput.placeholder = tr('clipPlaceholder');
     el.clipSendBtn.textContent = tr('clipSend');
+    state.i18nVersion += 1;
     renderSharedList();
     renderClipboardList();
     renderUploadList();
@@ -286,6 +342,21 @@
     }
   }
 
+  function setMobileTab(tab) {
+    state.activeMobileTab = tab;
+    document.documentElement.setAttribute('data-mobile-tab', tab);
+    if (el.tabUploadBtn) el.tabUploadBtn.classList.toggle('is-active', tab === 'upload');
+    if (el.tabSharedBtn) el.tabSharedBtn.classList.toggle('is-active', tab === 'shared');
+    if (el.tabClipboardBtn) el.tabClipboardBtn.classList.toggle('is-active', tab === 'clipboard');
+    if (tab === 'shared') {
+      state.unreadShared = false;
+      if (el.tabDotShared) el.tabDotShared.classList.add('is-hidden');
+    } else if (tab === 'clipboard') {
+      state.unreadClipboard = false;
+      if (el.tabDotClipboard) el.tabDotClipboard.classList.add('is-hidden');
+    }
+  }
+
   function updateCountdown() {
     if (!state.expiresAtMs) {
       el.expiryBadge.textContent = tr('noExpiry');
@@ -300,9 +371,25 @@
     el.expiryBadge.textContent = tr('expiresIn').replace('{time}', formatDuration(remaining));
   }
 
+  function showPinPrompt(message) {
+    state.locked = true;
+    el.panels.classList.add('is-hidden');
+    el.pinCard.classList.remove('is-hidden');
+    if (el.reconnectBtn) el.reconnectBtn.classList.add('is-hidden');
+    if (state.sse) {
+      state.sse.close();
+      state.sse = null;
+    }
+    if (message) {
+      showBanner('err', message);
+    }
+  }
+
   function lockWorkspace(msg) {
-    el.panels.style.display = 'none';
-    el.pinCard.style.display = 'none';
+    state.locked = true;
+    el.panels.classList.add('is-hidden');
+    el.pinCard.classList.add('is-hidden');
+    if (el.reconnectBtn) el.reconnectBtn.classList.add('is-hidden');
     el.sseBadge.className = 'pill err';
     el.sseBadge.textContent = tr('closed');
     showBanner('err', msg);
@@ -323,12 +410,20 @@
       var img = document.createElement('img');
       img.src = info.avatarUrl;
       img.className = 'avatar';
-      img.onerror = function () {
+      img.alt = alias;
+      img.addEventListener('error', function () {
         el.avatarWrap.textContent = alias.charAt(0).toUpperCase();
-      };
+      });
       el.avatarWrap.appendChild(img);
     } else {
       el.avatarWrap.textContent = alias.charAt(0).toUpperCase();
+    }
+  }
+
+  function ingestServerI18n(data) {
+    if (data && data.i18n && typeof data.i18n === 'object') {
+      state.serverI18n = data.i18n;
+      applyThemeAndLang();
     }
   }
 
@@ -338,15 +433,11 @@
     xhr.onreadystatechange = function () {
       if (xhr.readyState !== 4) return;
       if (xhr.status === 401) {
-        el.pinCard.style.display = 'block';
-        el.panels.style.display = 'none';
-        showBanner('err', tr('wrongPin'));
+        showPinPrompt(tr('wrongPin'));
         return;
       }
       if (xhr.status === 429) {
-        el.pinCard.style.display = 'block';
-        el.panels.style.display = 'none';
-        showBanner('err', tr('tooManyPin'));
+        showPinPrompt(tr('tooManyPin'));
         return;
       }
       if (xhr.status !== 200) {
@@ -366,7 +457,9 @@
       state.expiresAtMs = data.expiresAtMs || null;
       state.clockOffsetMs = data.serverNowMs ? (data.serverNowMs - Date.now()) : 0;
 
-      el.hostCard.style.display = 'block';
+      ingestServerI18n(data);
+
+      el.hostCard.classList.remove('is-hidden');
       el.hostName.textContent = data.hostAlias || 'PulseDrop';
       renderAvatar(data);
 
@@ -376,22 +469,62 @@
       }
 
       if (data.locked) {
-        el.pinCard.style.display = 'block';
-        el.panels.style.display = 'none';
+        showPinPrompt('');
         return;
       }
 
-      el.pinCard.style.display = 'none';
-      el.panels.style.display = 'flex';
+      state.locked = false;
+      el.pinCard.classList.add('is-hidden');
+      el.panels.classList.remove('is-hidden');
       showBanner('', '');
 
-      el.clipAutoBadge.style.display = data.autoCopyClipboard ? 'inline-flex' : 'none';
+      if (data.autoCopyClipboard) {
+        el.clipAutoBadge.classList.remove('is-hidden');
+      } else {
+        el.clipAutoBadge.classList.add('is-hidden');
+      }
       state.sharedFiles = data.sharedFiles || [];
       state.receivedFiles = data.receivedFiles || [];
       state.clipboardEntries = data.clipboardEntries || [];
       renderSharedList();
       renderClipboardList();
       connectSse();
+    };
+    xhr.send();
+  }
+
+  function probeWorkspaceAfterSseError() {
+    if (state.sseProbing || state.locked) return;
+    state.sseProbing = true;
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', buildUrl(BASE_API + '/info'), true);
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState !== 4) return;
+      state.sseProbing = false;
+
+      if (xhr.status === 401) {
+        showPinPrompt(tr('wrongPin'));
+        return;
+      }
+      if (xhr.status === 429) {
+        showPinPrompt(tr('tooManyPin'));
+        return;
+      }
+      if (xhr.status === 403 || xhr.status === 404) {
+        var err = safeJsonParse(xhr.responseText) || {};
+        lockWorkspace(err.reason === 'expired' ? tr('expired') : tr('invalid'));
+        return;
+      }
+      if (xhr.status === 200) {
+        var data = safeJsonParse(xhr.responseText);
+        if (data && data.locked) {
+          showPinPrompt('');
+          return;
+        }
+      }
+      if (el.reconnectBtn) {
+        el.reconnectBtn.classList.remove('is-hidden');
+      }
     };
     xhr.send();
   }
@@ -406,6 +539,7 @@
     state.sseState = 'connecting';
     el.sseBadge.className = 'pill warn';
     el.sseBadge.textContent = tr('connecting');
+    if (el.reconnectBtn) el.reconnectBtn.classList.add('is-hidden');
 
     var es = new EventSource(buildUrl(BASE_API + '/events'));
     state.sse = es;
@@ -414,6 +548,7 @@
       state.sseState = 'connected';
       el.sseBadge.className = 'pill ok';
       el.sseBadge.textContent = tr('connected');
+      if (el.reconnectBtn) el.reconnectBtn.classList.add('is-hidden');
     };
 
     es.addEventListener('init', function (evt) {
@@ -423,7 +558,12 @@
         state.sharedFiles = d.sharedFiles || [];
         state.receivedFiles = d.receivedFiles || [];
         state.clipboardEntries = d.clipboardEntries || [];
-        el.clipAutoBadge.style.display = d.autoCopyClipboard ? 'inline-flex' : 'none';
+        if (d.i18n) ingestServerI18n(d);
+        if (d.autoCopyClipboard) {
+          el.clipAutoBadge.classList.remove('is-hidden');
+        } else {
+          el.clipAutoBadge.classList.add('is-hidden');
+        }
         renderSharedList();
         renderClipboardList();
       } catch (e) {}
@@ -434,6 +574,10 @@
         var d = JSON.parse(evt.data);
         state.sharedFiles = d.sharedFiles || [];
         renderSharedList();
+        if (state.activeMobileTab !== 'shared') {
+          state.unreadShared = true;
+          if (el.tabDotShared) el.tabDotShared.classList.remove('is-hidden');
+        }
       } catch (e) {}
     });
 
@@ -477,6 +621,10 @@
           state.clipboardEntries = d.clipboardEntries;
         }
         renderClipboardList();
+        if (state.activeMobileTab !== 'clipboard') {
+          state.unreadClipboard = true;
+          if (el.tabDotClipboard) el.tabDotClipboard.classList.remove('is-hidden');
+        }
       } catch (e) {}
     });
 
@@ -490,14 +638,21 @@
         state.sseState = 'reconnecting';
         el.sseBadge.className = 'pill warn';
         el.sseBadge.textContent = tr('reconnecting');
+        probeWorkspaceAfterSseError();
       }
     };
   }
 
+  function clearDomChildrenExceptEmpty(container) {
+    container.innerHTML = '';
+  }
+
   function renderSharedList() {
-    el.sharedList.innerHTML = '';
-    if (!state.sharedFiles || state.sharedFiles.length === 0) {
-      el.downloadZipBtn.style.display = 'none';
+    var files = state.sharedFiles || [];
+    if (files.length === 0) {
+      sharedRowCache = {};
+      el.downloadZipBtn.classList.add('is-hidden');
+      clearDomChildrenExceptEmpty(el.sharedList);
       var empty = document.createElement('div');
       empty.className = 'muted-empty';
       empty.textContent = tr('noShared');
@@ -505,43 +660,77 @@
       return;
     }
 
-    el.downloadZipBtn.style.display = state.sharedFiles.length > 0 ? 'inline-flex' : 'none';
+    el.downloadZipBtn.classList.remove('is-hidden');
     el.downloadZipBtn.href = buildUrl(BASE_API + '/download-zip');
 
-    for (var i = 0; i < state.sharedFiles.length; i++) {
-      var item = state.sharedFiles[i];
-      var row = document.createElement('div');
-      row.className = 'item-row';
+    // Remove stale empty placeholder if present
+    var firstChild = el.sharedList.firstChild;
+    if (firstChild && firstChild.className === 'muted-empty') {
+      el.sharedList.removeChild(firstChild);
+    }
 
-      var top = document.createElement('div');
-      top.className = 'item-top';
+    var seen = {};
+    for (var i = 0; i < files.length; i++) {
+      var item = files[i];
+      seen[item.id] = true;
+      var sig = item.fileName + '|' + item.size + '|' + (item.downloadCount || 0) + '|' + state.i18nVersion;
+      var cached = sharedRowCache[item.id];
+      if (!cached) {
+        var row = document.createElement('div');
+        row.className = 'item-row';
+        row.setAttribute('data-item-id', item.id);
 
-      var nameEl = document.createElement('div');
-      nameEl.className = 'item-name';
-      nameEl.textContent = item.fileName;
+        var top = document.createElement('div');
+        top.className = 'item-top';
 
-      var dlBtn = document.createElement('a');
-      dlBtn.className = 'btn btn-sm';
-      dlBtn.textContent = tr('download');
-      dlBtn.href = buildUrl(BASE_API + '/download', { fileId: item.id });
+        var nameEl = document.createElement('div');
+        nameEl.className = 'item-name';
 
-      top.appendChild(nameEl);
-      top.appendChild(dlBtn);
-      row.appendChild(top);
+        var dlBtn = document.createElement('a');
+        dlBtn.className = 'btn btn-sm';
 
-      var meta = document.createElement('div');
-      meta.className = 'item-meta';
-      var countText = item.downloadCount > 0 ? ' · ' + tr('downloadedCount').replace('{n}', item.downloadCount) : '';
-      meta.textContent = formatBytes(item.size) + countText;
-      row.appendChild(meta);
+        top.appendChild(nameEl);
+        top.appendChild(dlBtn);
+        row.appendChild(top);
 
-      el.sharedList.appendChild(row);
+        var meta = document.createElement('div');
+        meta.className = 'item-meta';
+        row.appendChild(meta);
+
+        cached = { row: row, nameEl: nameEl, dlBtn: dlBtn, metaEl: meta, sig: '' };
+        sharedRowCache[item.id] = cached;
+      }
+
+      if (cached.sig !== sig) {
+        cached.nameEl.textContent = item.fileName;
+        cached.dlBtn.textContent = tr('download');
+        cached.dlBtn.href = buildUrl(BASE_API + '/download', { fileId: item.id });
+        var countText = item.downloadCount > 0 ? ' · ' + tr('downloadedCount').replace('{n}', item.downloadCount) : '';
+        cached.metaEl.textContent = formatBytes(item.size) + countText;
+        cached.sig = sig;
+      }
+
+      var currentAtIdx = el.sharedList.childNodes[i];
+      if (currentAtIdx !== cached.row) {
+        el.sharedList.insertBefore(cached.row, currentAtIdx || null);
+      }
+    }
+
+    for (var key in sharedRowCache) {
+      if (Object.prototype.hasOwnProperty.call(sharedRowCache, key) && !seen[key]) {
+        if (sharedRowCache[key].row.parentNode === el.sharedList) {
+          el.sharedList.removeChild(sharedRowCache[key].row);
+        }
+        delete sharedRowCache[key];
+      }
     }
   }
 
   function renderClipboardList() {
-    el.clipList.innerHTML = '';
-    if (!state.clipboardEntries || state.clipboardEntries.length === 0) {
+    var entries = state.clipboardEntries || [];
+    if (entries.length === 0) {
+      clipRowCache = {};
+      clearDomChildrenExceptEmpty(el.clipList);
       var empty = document.createElement('div');
       empty.className = 'muted-empty';
       empty.textContent = tr('clipEmpty');
@@ -549,53 +738,92 @@
       return;
     }
 
-    for (var i = 0; i < state.clipboardEntries.length; i++) {
-      var entry = state.clipboardEntries[i];
-      var row = document.createElement('div');
-      row.className = 'item-row';
+    var firstChild = el.clipList.firstChild;
+    if (firstChild && firstChild.className === 'muted-empty') {
+      el.clipList.removeChild(firstChild);
+    }
 
-      var top = document.createElement('div');
-      top.className = 'item-top';
+    var seen = {};
+    for (var i = 0; i < entries.length; i++) {
+      var entry = entries[i];
+      var entryId = entry.id || ('idx_' + i);
+      seen[entryId] = true;
+      var sig = (entry.fromHost ? '1' : '0') + '|' + (entry.senderLabel || '') + '|' + (entry.timestampMs || 0) + '|' + (entry.text || '') + '|' + (entry.isLink ? '1' : '0') + '|' + state.i18nVersion;
+      var cached = clipRowCache[entryId];
+      if (!cached) {
+        var row = document.createElement('div');
+        row.className = 'item-row';
+        row.setAttribute('data-entry-id', entryId);
 
-      var meta = document.createElement('div');
-      meta.className = 'item-meta';
-      var dirLabel = entry.fromHost ? tr('fromHost') : tr('fromPhone');
-      var timeStr = new Date(entry.timestampMs).toLocaleTimeString();
-      meta.textContent = dirLabel + ' · ' + (entry.senderLabel || '') + ' · ' + timeStr;
+        var top = document.createElement('div');
+        top.className = 'item-top';
 
-      var btns = document.createElement('div');
-      btns.className = 'btn-row';
+        var meta = document.createElement('div');
+        meta.className = 'item-meta';
 
-      var trimmedClip = (entry.text || '').trim();
-      if (entry.isLink && /^https?:\/\//i.test(trimmedClip)) {
+        var btns = document.createElement('div');
+        btns.className = 'btn-row';
+
         var openA = document.createElement('a');
-        openA.className = 'btn btn-outline btn-sm';
-        openA.href = trimmedClip;
+        openA.className = 'btn btn-outline btn-sm is-hidden';
         openA.target = '_blank';
         openA.rel = 'noopener noreferrer';
-        openA.textContent = tr('open');
         btns.appendChild(openA);
+
+        var copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'btn btn-outline btn-sm';
+        (function (rowObj) {
+          copyBtn.addEventListener('click', function () {
+            copyTextCompat(rowObj.textValue || '');
+          });
+        })(row);
+        btns.appendChild(copyBtn);
+
+        top.appendChild(meta);
+        top.appendChild(btns);
+        row.appendChild(top);
+
+        var p = document.createElement('p');
+        p.className = 'clip-text';
+        row.appendChild(p);
+
+        cached = { row: row, metaEl: meta, openA: openA, copyBtn: copyBtn, p: p, sig: '' };
+        clipRowCache[entryId] = cached;
       }
 
-      var copyBtn = document.createElement('button');
-      copyBtn.type = 'button';
-      copyBtn.className = 'btn btn-outline btn-sm';
-      copyBtn.textContent = tr('copy');
-      (function (txt) {
-        copyBtn.onclick = function () { copyTextCompat(txt); };
-      })(entry.text);
-      btns.appendChild(copyBtn);
+      if (cached.sig !== sig) {
+        var dirLabel = entry.fromHost ? tr('fromHost') : tr('fromPhone');
+        var timeStr = new Date(entry.timestampMs).toLocaleTimeString();
+        cached.metaEl.textContent = dirLabel + ' · ' + (entry.senderLabel || '') + ' · ' + timeStr;
+        cached.copyBtn.textContent = tr('copy');
+        cached.row.textValue = entry.text;
+        cached.p.textContent = entry.text;
 
-      top.appendChild(meta);
-      top.appendChild(btns);
-      row.appendChild(top);
+        var trimmedClip = (entry.text || '').trim();
+        if (entry.isLink && /^https?:\/\//i.test(trimmedClip)) {
+          cached.openA.href = trimmedClip;
+          cached.openA.textContent = tr('open');
+          cached.openA.classList.remove('is-hidden');
+        } else {
+          cached.openA.classList.add('is-hidden');
+        }
+        cached.sig = sig;
+      }
 
-      var p = document.createElement('p');
-      p.className = 'clip-text';
-      p.textContent = entry.text;
-      row.appendChild(p);
+      var currentAtIdx = el.clipList.childNodes[i];
+      if (currentAtIdx !== cached.row) {
+        el.clipList.insertBefore(cached.row, currentAtIdx || null);
+      }
+    }
 
-      el.clipList.appendChild(row);
+    for (var key in clipRowCache) {
+      if (Object.prototype.hasOwnProperty.call(clipRowCache, key) && !seen[key]) {
+        if (clipRowCache[key].row.parentNode === el.clipList) {
+          el.clipList.removeChild(clipRowCache[key].row);
+        }
+        delete clipRowCache[key];
+      }
     }
   }
 
@@ -636,7 +864,7 @@
   }
 
   function addUploadFiles(fileList) {
-    if (state.isBusy || !fileList) return;
+    if (state.isBusy || !fileList || fileList.length === 0) return;
     for (var i = 0; i < fileList.length; i++) {
       state.uploadQueue.push({
         id: 'u_' + Date.now() + '_' + i + '_' + Math.random().toString(36).slice(2, 6),
@@ -648,6 +876,28 @@
       });
     }
     renderUploadList();
+  }
+
+  function removeUploadItem(itemId) {
+    if (state.isBusy) return;
+    state.uploadQueue = state.uploadQueue.filter(function (it) {
+      return it.id !== itemId;
+    });
+    renderUploadList();
+  }
+
+  function hasFailedUploadItems() {
+    for (var i = 0; i < state.uploadQueue.length; i++) {
+      if (state.uploadQueue[i].status === 'failed') return true;
+    }
+    return false;
+  }
+
+  function hasPendingUploadItems() {
+    for (var i = 0; i < state.uploadQueue.length; i++) {
+      if (state.uploadQueue[i].status !== 'finished') return true;
+    }
+    return false;
   }
 
   function updateUploadItemDom(item, force) {
@@ -675,6 +925,14 @@
     }
     item._dom.metaEl.textContent = formatBytes(item.file.size) + ' · ' + statusText;
 
+    if (item._dom.removeBtn) {
+      if (!state.isBusy && item.status !== 'sending') {
+        item._dom.removeBtn.classList.remove('is-hidden');
+      } else {
+        item._dom.removeBtn.classList.add('is-hidden');
+      }
+    }
+
     var showBar = item.status === 'sending' || item.status === 'finished';
     item._dom.trackEl.style.display = showBar ? '' : 'none';
     if (showBar) {
@@ -686,13 +944,24 @@
   function renderUploadList() {
     el.uploadList.innerHTML = '';
     if (state.uploadQueue.length === 0) {
-      el.uploadControls.style.display = 'none';
+      el.uploadControls.classList.add('is-hidden');
       return;
     }
-    el.uploadControls.style.display = 'flex';
-    el.cancelUploadBtn.style.display = state.isBusy ? 'inline-flex' : 'none';
+    el.uploadControls.classList.remove('is-hidden');
+    if (state.isBusy) {
+      el.cancelUploadBtn.classList.remove('is-hidden');
+    } else {
+      el.cancelUploadBtn.classList.add('is-hidden');
+    }
+    if (el.retryFailedBtn) {
+      if (!state.isBusy && hasFailedUploadItems()) {
+        el.retryFailedBtn.classList.remove('is-hidden');
+      } else {
+        el.retryFailedBtn.classList.add('is-hidden');
+      }
+    }
     el.clearQueueBtn.disabled = state.isBusy;
-    el.startUploadBtn.disabled = state.isBusy;
+    el.startUploadBtn.disabled = state.isBusy || !hasPendingUploadItems();
 
     var totalBytes = 0;
     for (var i = 0; i < state.uploadQueue.length; i++) {
@@ -710,7 +979,23 @@
       nameEl.textContent = item.file.name;
 
       var right = document.createElement('div');
-      right.className = 'item-meta';
+      right.className = 'item-right';
+
+      var metaEl = document.createElement('div');
+      metaEl.className = 'item-meta';
+
+      var removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'btn btn-outline btn-sm upload-remove-btn';
+      removeBtn.textContent = '×';
+      (function (id) {
+        removeBtn.addEventListener('click', function () {
+          removeUploadItem(id);
+        });
+      })(item.id);
+
+      right.appendChild(metaEl);
+      right.appendChild(removeBtn);
 
       top.appendChild(nameEl);
       top.appendChild(right);
@@ -723,7 +1008,7 @@
       track.appendChild(fill);
       row.appendChild(track);
 
-      item._dom = { row: row, metaEl: right, trackEl: track, fillEl: fill };
+      item._dom = { row: row, metaEl: metaEl, removeBtn: removeBtn, trackEl: track, fillEl: fill };
       updateUploadItemDom(item, true);
       el.uploadList.appendChild(row);
     }
@@ -742,17 +1027,31 @@
     }
   }
 
-  function startUploads() {
+  function startUploads(retryFailedOnly) {
     if (state.isBusy || state.uploadQueue.length === 0) return;
     var pendingItems = [];
     for (var p = 0; p < state.uploadQueue.length; p++) {
-      if (state.uploadQueue[p].status !== 'finished') {
-        pendingItems.push(state.uploadQueue[p]);
+      var candidate = state.uploadQueue[p];
+      if (candidate.status === 'finished') {
+        continue;
       }
+      if (retryFailedOnly && candidate.status !== 'failed') {
+        continue;
+      }
+      if (candidate.status === 'failed') {
+        candidate.serverId = null;
+        candidate.fileToken = null;
+        candidate._needsResumeProbe = false;
+      }
+      candidate.status = 'queue';
+      candidate.loaded = 0;
+      pendingItems.push(candidate);
     }
     if (pendingItems.length === 0) {
-      state.uploadQueue = [];
-      renderUploadList();
+      if (!retryFailedOnly) {
+        state.uploadQueue = [];
+        renderUploadList();
+      }
       return;
     }
 
@@ -833,12 +1132,16 @@
         finishUploadBatch('warn', tr('uploadCanceled'));
         return;
       }
-      if (anyFailed) {
+      if (anyFailed || hasFailedUploadItems()) {
         finishUploadBatch('err', tr('failed'));
         return;
       }
-      state.uploadQueue = [];
-      finishUploadBatch('ok', tr('uploadOk'));
+      if (!hasPendingUploadItems()) {
+        state.uploadQueue = [];
+        finishUploadBatch('ok', tr('uploadOk'));
+      } else {
+        finishUploadBatch('ok', tr('uploadOk'));
+      }
     }
 
     function next() {
@@ -1017,6 +1320,11 @@
     for (var i = 0; i < xhrs.length; i++) {
       try { xhrs[i].abort(); } catch (e) {}
     }
+    for (var j = 0; j < state.uploadQueue.length; j++) {
+      if (state.uploadQueue[j].status === 'sending') {
+        state.uploadQueue[j].status = 'failed';
+      }
+    }
     var metas = state.activeFileMetas;
     state.activeFileMetas = {};
     for (var key in metas) {
@@ -1037,18 +1345,61 @@
     showBanner(bannerType, message);
   }
 
+  function extractClipboardFiles(clipboardData) {
+    var result = [];
+    if (!clipboardData) return result;
+    if (clipboardData.files && clipboardData.files.length > 0) {
+      for (var i = 0; i < clipboardData.files.length; i++) {
+        result.push(clipboardData.files[i]);
+      }
+      return result;
+    }
+    if (clipboardData.items && clipboardData.items.length > 0) {
+      for (var j = 0; j < clipboardData.items.length; j++) {
+        var it = clipboardData.items[j];
+        if (it.kind === 'file' && typeof it.getAsFile === 'function') {
+          var f = it.getAsFile();
+          if (f) result.push(f);
+        }
+      }
+    }
+    return result;
+  }
+
+  document.addEventListener('paste', function (e) {
+    if (state.isBusy || state.locked || !state.info) return;
+    var active = document.activeElement;
+    var isInput = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA');
+    var pastedFiles = extractClipboardFiles(e.clipboardData);
+    if (pastedFiles.length > 0) {
+      e.preventDefault();
+      addUploadFiles(pastedFiles);
+      setMobileTab('upload');
+      return;
+    }
+    if (isInput) return;
+  });
+
   // Bind UI events
   el.langBtn.addEventListener('click', function () {
     state.lang = state.lang === 'zh' ? 'en' : 'zh';
-    localStorage.setItem('pd_ws_lang', state.lang);
+    state.manualLang = true;
+    safeStorageSet('pd_ws_lang', state.lang);
+    safeStorageSet('pd_ws_lang_manual', '1');
     applyThemeAndLang();
   });
 
   el.themeBtn.addEventListener('click', function () {
     state.theme = state.theme === 'dark' ? 'light' : 'dark';
-    localStorage.setItem('pd_ws_theme', state.theme);
+    safeStorageSet('pd_ws_theme', state.theme);
+    safeStorageSet('pd_theme', state.theme);
     applyThemeAndLang();
   });
+
+  if (el.tabUploadBtn) el.tabUploadBtn.addEventListener('click', function () { setMobileTab('upload'); });
+  if (el.tabSharedBtn) el.tabSharedBtn.addEventListener('click', function () { setMobileTab('shared'); });
+  if (el.tabClipboardBtn) el.tabClipboardBtn.addEventListener('click', function () { setMobileTab('clipboard'); });
+  if (el.reconnectBtn) el.reconnectBtn.addEventListener('click', connectSse);
 
   el.pinSubmitBtn.addEventListener('click', function () {
     state.pin = el.pinInput.value.trim();
@@ -1111,7 +1462,14 @@
     }
   });
 
-  el.startUploadBtn.addEventListener('click', startUploads);
+  el.startUploadBtn.addEventListener('click', function () {
+    startUploads(false);
+  });
+  if (el.retryFailedBtn) {
+    el.retryFailedBtn.addEventListener('click', function () {
+      startUploads(true);
+    });
+  }
   el.cancelUploadBtn.addEventListener('click', cancelUploads);
   el.clipSendBtn.addEventListener('click', sendClipboard);
 

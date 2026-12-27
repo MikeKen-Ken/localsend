@@ -1,16 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/pages/receive_page.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/selection/selected_receiving_files_provider.dart';
 import 'package:localsend_app/util/file_size_helper.dart';
-import 'package:localsend_app/util/file_type_ext.dart';
 import 'package:localsend_app/util/native/pick_directory_path.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/widget/custom_dropdown_button.dart';
 import 'package:localsend_app/widget/custom_icon_button.dart';
 import 'package:localsend_app/widget/dialogs/file_name_input_dialog.dart';
 import 'package:localsend_app/widget/dialogs/quick_actions_dialog.dart';
+import 'package:localsend_app/widget/file_thumbnail.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
@@ -87,7 +88,10 @@ class ReceiveOptionsPage extends StatelessWidget {
                     if (receiveSession.containsDirectories && !receiveSession.saveToGallery) ...[
                       const SizedBox(width: 10),
                       Expanded(
-                        child: Text(t.receiveOptionsPage.saveToGalleryOff, style: const TextStyle(color: Colors.grey)),
+                        child: Text(
+                          t.receiveOptionsPage.saveToGalleryOff,
+                          style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                        ),
                       ),
                     ],
                   ],
@@ -120,12 +124,19 @@ class ReceiveOptionsPage extends StatelessWidget {
           ),
           const SizedBox(height: 5),
           ...vm.files.map((file) {
+            final tokens = context.pulseTokens;
+            final colorScheme = Theme.of(context).colorScheme;
             return Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(file.fileType.icon, size: 46),
+                  FilePathThumbnail(
+                    path: null,
+                    fileType: file.fileType,
+                    fileName: file.fileName,
+                    size: 46,
+                  ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(
@@ -140,10 +151,12 @@ class ReceiveOptionsPage extends StatelessWidget {
                         ),
                         Text(
                           '${!selectState.containsKey(file.id) ? t.general.skipped : (selectState[file.id] == file.fileName ? t.general.unchanged : t.general.renamed)} - ${file.size.asReadableFileSize}',
-                          style: TextStyle(
-                            color: !selectState.containsKey(file.id)
-                                ? Colors.grey
-                                : (selectState[file.id] == file.fileName ? Theme.of(context).colorScheme.onSecondaryContainer : Colors.orange),
+                          style: PulseTypography.tabular(
+                            TextStyle(
+                              color: !selectState.containsKey(file.id)
+                                  ? colorScheme.onSurfaceVariant
+                                  : (selectState[file.id] == file.fileName ? colorScheme.onSecondaryContainer : tokens.warning),
+                            ),
                           ),
                         ),
                       ],

@@ -5,6 +5,7 @@ import 'package:bitsdojo_window/bitsdojo_window.dart';
 import 'package:common/api_route_builder.dart';
 import 'package:common/constants.dart';
 import 'package:common/isolate.dart';
+import 'package:common/model/device_info_result.dart';
 import 'package:common/model/dto/file_dto.dart';
 import 'package:common/model/dto/multicast_dto.dart';
 import 'package:common/util/logger.dart';
@@ -75,7 +76,19 @@ Future<RefenaContainer> preInit(List<String> args) async {
   initLogger(args.contains('-v') || args.contains('--verbose') ? Level.ALL : Level.INFO);
   MapperContainer.globals.use(const FileDtoMapper());
 
-  await RustLib.init();
+  late final DynamicColors? dynamicColors;
+  late final DeviceInfoResult deviceInfoResult;
+  late final bool isTv;
+  late final Uint8List? localAvatarBytes;
+
+  await Future.wait([
+    RustLib.init(),
+    Rhttp.init(),
+    getDynamicColors().then((v) => dynamicColors = v),
+    getDeviceInfo().then((v) => deviceInfoResult = v),
+    checkIfTv().then((v) => isTv = v),
+    AvatarService.readLocalAvatarBytes().then((v) => localAvatarBytes = v),
+  ]);
 
   if (kDebugMode) {
     try {
@@ -84,10 +97,6 @@ Future<RefenaContainer> preInit(List<String> args) async {
       _logger.warning('Enabling debug logging failed', e);
     }
   }
-
-  await Rhttp.init();
-
-  final dynamicColors = await getDynamicColors();
 
   final persistenceService = await PersistenceService.initialize(
     supportsDynamicColors: dynamicColors != null,
@@ -102,27 +111,40 @@ Future<RefenaContainer> preInit(List<String> args) async {
   bool startHidden = false;
   if (checkPlatformIsDesktop()) {
     // Check if this app is already open and let it "show up".
-    // If this is the case, then exit the current instance.
-
-    final client = createRhttpClient(const Duration(milliseconds: 100), persistenceService.getSecurityContext());
-
+    // Do a fast 40ms loopback TCP probe first to avoid allocating RhttpClient/TLS on normal cold starts.
+    final port = persistenceService.getPort();
+    var hasLocalPortListener = false;
     try {
-      await client.post(
-        ApiRoute.show.targetRaw(
-          '127.0.0.1',
-          persistenceService.getPort(),
-          persistenceService.isHttps(),
-          peerProtocolVersion,
-        ),
-        query: {
-          'token': persistenceService.getShowToken(),
-        },
-        body: HttpBody.json({
-          'args': args,
-        }),
+      final probeSocket = await Socket.connect(
+        '127.0.0.1',
+        port,
+        timeout: const Duration(milliseconds: 40),
       );
-      exit(0); // Another instance does exist because no error is thrown
+      hasLocalPortListener = true;
+      await probeSocket.close();
     } catch (_) {}
+
+    if (hasLocalPortListener) {
+      final client = createRhttpClient(const Duration(milliseconds: 100), persistenceService.getSecurityContext());
+
+      try {
+        await client.post(
+          ApiRoute.show.targetRaw(
+            '127.0.0.1',
+            port,
+            persistenceService.isHttps(),
+            peerProtocolVersion,
+          ),
+          query: {
+            'token': persistenceService.getShowToken(),
+          },
+          body: HttpBody.json({
+            'args': args,
+          }),
+        );
+        exit(0); // Another instance does exist because no error is thrown
+      } catch (_) {}
+    }
 
     // initialize tray AFTER i18n has been initialized
     try {
@@ -172,9 +194,9 @@ Future<RefenaContainer> preInit(List<String> args) async {
     observers: kDebugMode ? [CustomRefenaObserver()] : [],
     overrides: [
       persistenceProvider.overrideWithValue(persistenceService),
-      deviceRawInfoProvider.overrideWithValue(await getDeviceInfo()),
+      deviceRawInfoProvider.overrideWithValue(deviceInfoResult),
       appArgumentsProvider.overrideWithValue(args),
-      tvProvider.overrideWithValue(await checkIfTv()),
+      tvProvider.overrideWithValue(isTv),
       dynamicColorsProvider.overrideWithValue(dynamicColors),
       sleepProvider.overrideWithInitialState((ref) => startHidden),
     ],
@@ -221,10 +243,9 @@ Future<RefenaContainer> preInit(List<String> args) async {
       );
 
   // Preload local avatar bytes before the home UI builds to avoid a flash of spinner / device icon.
-  final localAvatarBytes = await AvatarService.readLocalAvatarBytes();
   if (localAvatarBytes != null) {
     container.read(avatarLocalBytesProvider);
-    container.notifier(avatarLocalBytesProvider).setBytes(localAvatarBytes);
+    container.notifier(avatarLocalBytesProvider).setBytes(localAvatarBytes!);
   }
 
   return container;

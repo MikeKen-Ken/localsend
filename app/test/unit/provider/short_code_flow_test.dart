@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:common/constants.dart';
 import 'package:common/model/device.dart';
@@ -19,6 +20,7 @@ import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/network/server/controller/send_controller.dart';
 import 'package:localsend_app/provider/network/server/controller/short_code_controller.dart';
 import 'package:localsend_app/provider/network/server/controller/web_receive_controller.dart';
+import 'package:localsend_app/provider/network/server/controller/web_workspace_controller.dart';
 import 'package:localsend_app/provider/network/server/server_utils.dart';
 import 'package:localsend_app/provider/receive_history_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
@@ -90,6 +92,7 @@ class _HostHarness {
   final int port;
   final SendController sendController;
   final WebReceiveController webReceiveController;
+  final WebWorkspaceController webWorkspaceController;
   final ShortCodeController shortCodeController;
   ServerState? serverState;
   DateTime fakeNow = DateTime(2026, 12, 11, 14, 0, 0);
@@ -101,6 +104,7 @@ class _HostHarness {
     required this.port,
     required this.sendController,
     required this.webReceiveController,
+    required this.webWorkspaceController,
     required this.shortCodeController,
     required this.serverState,
   });
@@ -172,6 +176,7 @@ class _HostHarness {
 
     final sendController = SendController(serverUtils);
     final webReceiveController = WebReceiveController(serverUtils, loadAsset: loadAsset);
+    final webWorkspaceController = WebWorkspaceController(serverUtils, loadAsset: loadAsset);
     late ShortCodeController shortCodeController;
 
     final router = SimpleServerRouteBuilder();
@@ -182,6 +187,7 @@ class _HostHarness {
       installRootRoute: false,
     );
     webReceiveController.installRoutes(router: router, alias: alias);
+    webWorkspaceController.installRoutes(router: router, alias: alias);
 
     final rawHttpServer = await HttpServer.bind('127.0.0.1', 0);
     final port = rawHttpServer.port;
@@ -194,11 +200,14 @@ class _HostHarness {
       port: port,
       sendController: sendController,
       webReceiveController: webReceiveController,
+      webWorkspaceController: webWorkspaceController,
       shortCodeController: ShortCodeController(
         serverUtils,
         loadAsset: loadAsset,
+        loadBinaryAsset: (_) async => Uint8List.fromList([0, 0, 1, 0, 1, 0]),
         getHttpSharePort: () => sendController.httpSharePort,
         getHttpReceivePort: () => webReceiveController.httpReceivePort,
+        getHttpWorkspacePort: () => webWorkspaceController.httpWorkspacePort,
         nowProvider: () => harness.fakeNow,
       ),
       serverState: ServerState(
@@ -209,6 +218,7 @@ class _HostHarness {
         session: null,
         webSendState: null,
         webReceiveState: null,
+        webWorkspaceState: null,
         pinAttempts: {},
       ),
     );
@@ -223,6 +233,7 @@ class _HostHarness {
   }
 
   Future<void> dispose() async {
+    await webWorkspaceController.clearWebWorkspace();
     await webReceiveController.clearWebReceive();
     await sendController.clearWebSend();
     await simpleServer.close();
@@ -473,6 +484,36 @@ void main() {
       } finally {
         cli.close(force: true);
       }
+    });
+
+    test('GET /favicon.ico returns cached icon bytes and /short-code/info includes workspaceModeSubtitle', () async {
+      final client = HttpClient();
+      try {
+        final favReq = await client.getUrl(host.uri('/favicon.ico'));
+        final favRes = await favReq.close();
+        final favBytes = <int>[];
+        await for (final chunk in favRes) {
+          favBytes.addAll(chunk);
+        }
+        expect(favRes.statusCode, HttpStatus.ok);
+        expect(favRes.headers.contentType?.mimeType, 'image/x-icon');
+        expect(favRes.headers.value('cache-control'), 'public, max-age=86400');
+        expect(favBytes, [0, 0, 1, 0, 1, 0]);
+      } finally {
+        client.close(force: true);
+      }
+
+      await host.webWorkspaceController.initializeWebWorkspace(
+        destinationDirectoryOverride: host.tempDir.path,
+      );
+      final infoRes = await _httpRequest(method: 'GET', uri: host.uri(shortCodeInfoRoute));
+      expect(infoRes.statusCode, 200);
+      final infoJson = jsonDecode(infoRes.body) as Map<String, dynamic>;
+      expect(infoJson['active'], isTrue);
+      expect(infoJson['mode'], 'workspace');
+      final i18n = infoJson['i18n'] as Map<String, dynamic>;
+      expect(i18n['workspaceModeSubtitle'], isA<String>());
+      expect((i18n['workspaceModeSubtitle'] as String).isNotEmpty, isTrue);
     });
   });
 }

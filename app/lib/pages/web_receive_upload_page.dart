@@ -12,6 +12,7 @@ import 'package:localsend_app/util/native/cross_file_converters.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
 import 'package:localsend_app/util/web_receive_client.dart';
 import 'package:localsend_app/widget/custom_basic_appbar.dart';
+import 'package:localsend_app/widget/custom_progress_bar.dart';
 import 'package:localsend_app/widget/dialogs/pin_dialog.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
 import 'package:refena_flutter/refena_flutter.dart';
@@ -396,7 +397,7 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
             const SizedBox(height: 16),
             Center(child: Text(t.dialogs.qr.connecting)),
           ] else if (_pageState == _UploadPageState.error) ...[
-            Icon(Icons.error_outline, size: 48, color: colorScheme.warning),
+            Icon(Icons.error_outline_rounded, size: 48, color: context.pulseTokens.warning),
             const SizedBox(height: 12),
             Text(_error ?? t.dialogs.qr.error, textAlign: TextAlign.center),
             const SizedBox(height: 16),
@@ -426,7 +427,10 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
                               remaining: _info!.remainingUses ?? 0,
                               total: _info!.maxUses!,
                             ),
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+                      style: PulseTypography.tabular(
+                        Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant) ??
+                            TextStyle(color: colorScheme.onSurfaceVariant),
+                      ),
                     ),
                   ],
                 ),
@@ -473,11 +477,14 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
                           subtitle: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(_files[i].size.asReadableFileSize),
+                              Text(
+                                _files[i].size.asReadableFileSize,
+                                style: PulseTypography.tabular(const TextStyle()),
+                              ),
                               if (isUploading) ...[
                                 const SizedBox(height: 4),
-                                LinearProgressIndicator(
-                                  value: _uploadedIds.contains('f_$i') ? 1.0 : _progress['f_$i'],
+                                CustomProgressBar(
+                                  progress: _uploadedIds.contains('f_$i') ? 1.0 : _progress['f_$i'],
                                 ),
                               ],
                             ],

@@ -48,6 +48,7 @@ class _ActiveTargets {
 class ShortCodeController {
   final ServerUtils server;
   final Future<String> Function(String assetPath)? _loadAsset;
+  final Future<Uint8List> Function(String assetPath)? _loadBinaryAsset;
   final int? Function()? _getHttpSharePort;
   final int? Function()? _getHttpReceivePort;
   final int? Function()? _getHttpWorkspacePort;
@@ -56,15 +57,38 @@ class ShortCodeController {
   ShortCodeController(
     this.server, {
     Future<String> Function(String assetPath)? loadAsset,
+    Future<Uint8List> Function(String assetPath)? loadBinaryAsset,
     int? Function()? getHttpSharePort,
     int? Function()? getHttpReceivePort,
     int? Function()? getHttpWorkspacePort,
     DateTime Function()? nowProvider,
   })  : _loadAsset = loadAsset,
+        _loadBinaryAsset = loadBinaryAsset,
         _getHttpSharePort = getHttpSharePort,
         _getHttpReceivePort = getHttpReceivePort,
         _getHttpWorkspacePort = getHttpWorkspacePort,
         _nowProvider = nowProvider ?? DateTime.now;
+
+  static Future<Uint8List> _defaultLoadBinaryAsset(String assetPath) async {
+    final data = await rootBundle.load(assetPath);
+    return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+  }
+
+  Future<void> _handleFaviconGet(HttpRequest request) async {
+    final loader = _loadBinaryAsset ?? _defaultLoadBinaryAsset;
+    try {
+      final bytes = await loader(Assets.img.logo);
+      request.response
+        ..statusCode = HttpStatus.ok
+        ..headers.contentType = ContentType('image', 'x-icon')
+        ..headers.set('cache-control', 'public, max-age=86400')
+        ..add(bytes);
+      await request.response.close();
+    } catch (_) {
+      request.response.statusCode = HttpStatus.notFound;
+      await request.response.close();
+    }
+  }
 
   Future<void> _respondAsset(
     HttpRequest request,
@@ -150,6 +174,10 @@ class ShortCodeController {
   }) {
     router.get('/', (HttpRequest request) async {
       await _handleRootGet(request, scope);
+    });
+
+    router.get('/favicon.ico', (HttpRequest request) async {
+      await _handleFaviconGet(request);
     });
 
     router.get(shortCodeInfoRoute, (HttpRequest request) async {
@@ -257,6 +285,7 @@ class ShortCodeController {
       'sendModeSubtitle': codeT.sendModeSubtitle,
       'receiveModeSubtitle': codeT.receiveModeSubtitle,
       'bothModeSubtitle': codeT.bothModeSubtitle,
+      'workspaceModeSubtitle': codeT.workspaceModeSubtitle,
       'inputLabel': codeT.inputLabel,
       'inputHint': codeT.inputHint,
       'submitButton': codeT.submitButton,

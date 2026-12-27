@@ -24,8 +24,11 @@ class SendSessionState with SendSessionStateMappable implements SessionState {
   @override
   final int? endTime;
 
-  final List<SendingTask>? sendingTasks; // used to cancel tasks
+  final List<SendingTask>? sendingTasks; // deprecated: active tasks are tracked in SendNotifier._sendingTasks
   final String? errorMessage;
+  final int totalBytes;
+  final int finishedCount;
+  final int failedCount;
 
   const SendSessionState({
     required this.sessionId,
@@ -36,8 +39,11 @@ class SendSessionState with SendSessionStateMappable implements SessionState {
     required this.files,
     required this.startTime,
     required this.endTime,
-    required this.sendingTasks,
+    this.sendingTasks,
     required this.errorMessage,
+    this.totalBytes = 0,
+    this.finishedCount = 0,
+    this.failedCount = 0,
   });
 
   /// Custom toString() to avoid printing the bytes.
@@ -45,7 +51,7 @@ class SendSessionState with SendSessionStateMappable implements SessionState {
   /// SendingFile.
   @override
   String toString() {
-    return 'SendSessionState(sessionId: $sessionId, remoteSessionId: $remoteSessionId, background: $background, status: $status, target: $target, files: $files, startTime: $startTime, endTime: $endTime, sendingTasks: $sendingTasks, errorMessage: $errorMessage)';
+    return 'SendSessionState(sessionId: $sessionId, remoteSessionId: $remoteSessionId, background: $background, status: $status, target: $target, files: $files, startTime: $startTime, endTime: $endTime, sendingTasks: $sendingTasks, errorMessage: $errorMessage, totalBytes: $totalBytes, finishedCount: $finishedCount, failedCount: $failedCount)';
   }
 }
 

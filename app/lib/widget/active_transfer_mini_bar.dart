@@ -5,6 +5,7 @@ import 'package:common/model/dto/file_dto.dart';
 import 'package:common/model/file_status.dart';
 import 'package:common/model/session_status.dart';
 import 'package:flutter/material.dart';
+import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/state/send/send_session_state.dart';
 import 'package:localsend_app/model/state/server/receive_session_state.dart';
@@ -206,6 +207,7 @@ class _ActiveTransferMiniBarState extends State<ActiveTransferMiniBar> {
     );
 
     final rawFileCount = isReceive ? (receiveSession?.files.length ?? 0) : (sendSession?.files.length ?? 0);
+    final sendTotalBytes = sendSession?.totalBytes ?? 0;
     if (_cachedSessionId != target.sessionId || _cachedStatus != target.status || _cachedFileCount != rawFileCount) {
       _cachedSessionId = target.sessionId;
       _cachedStatus = target.status;
@@ -213,7 +215,7 @@ class _ActiveTransferMiniBarState extends State<ActiveTransferMiniBar> {
       _cachedFiles = isReceive
           ? receiveSession?.files.values.where((f) => f.status != FileStatus.skipped).map((f) => f.file).toList() ?? const []
           : sendSession?.files.values.where((f) => f.status != FileStatus.skipped).map((f) => f.file).toList() ?? const [];
-      _cachedTotalBytes = _cachedFiles.fold<int>(0, (prev, curr) => prev + curr.size);
+      _cachedTotalBytes = sendTotalBytes > 0 ? sendTotalBytes : _cachedFiles.fold<int>(0, (prev, curr) => prev + curr.size);
     }
 
     final files = _cachedFiles;
@@ -264,9 +266,11 @@ class _ActiveTransferMiniBarState extends State<ActiveTransferMiniBar> {
                 statusLabel,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w500,
+                style: PulseTypography.tabular(
+                  (Theme.of(context).textTheme.bodySmall ?? const TextStyle()).copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
               const SizedBox(height: 6),

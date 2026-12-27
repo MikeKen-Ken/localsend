@@ -10,6 +10,7 @@ import 'package:localsend_app/model/state/server/web_workspace_state.dart';
 import 'package:localsend_app/pages/web_workspace_page.dart';
 import 'package:localsend_app/provider/progress_provider.dart';
 import 'package:localsend_app/util/short_code_guard.dart';
+import 'package:localsend_app/widget/pulse_qr_card.dart';
 import 'package:pretty_qr_code/pretty_qr_code.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
@@ -189,7 +190,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
+    expect(find.byType(PulseQrCard), findsOneWidget);
     expect(find.byKey(const ValueKey('workspace-short-code-card')), findsOneWidget);
+    // Narrow layout must not wrap tabs in fixed SizedBox(height: 520)
+    final fixed520 = tester.widgetList<SizedBox>(find.byType(SizedBox)).where((b) => b.height == 520);
+    expect(fixed520, isEmpty);
   });
 
   testWidgets('renders zh-CN narrow phone (360x800, 1.25x scale) with multi-IPv6 dropdown and unclipped tabs', (tester) async {

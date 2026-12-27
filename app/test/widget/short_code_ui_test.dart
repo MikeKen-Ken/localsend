@@ -184,5 +184,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(fakeClient.lastManualTarget, '#105');
     expect(find.text(t.dialogs.shortCodeConnect.ipBlocked), findsOneWidget);
+
+    final statusBox = find.byKey(const ValueKey('short-code-status'));
+    expect(statusBox, findsOneWidget);
   });
 }

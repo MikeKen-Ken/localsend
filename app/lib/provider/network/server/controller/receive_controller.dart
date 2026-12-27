@@ -63,13 +63,87 @@ class _ReceiveAbortedException implements Exception {
   String toString() => 'Receive aborted: $reason';
 }
 
+class _PendingReceiveFileUpdate {
+  final FileStatus status;
+  final String? path;
+  final bool savedToGallery;
+  final String? errorMessage;
+
+  const _PendingReceiveFileUpdate({
+    required this.status,
+    required this.path,
+    required this.savedToGallery,
+    required this.errorMessage,
+  });
+}
+
 /// Handles all requests for receiving files.
 class ReceiveController {
+  static const Duration _batchFlushInterval = Duration(milliseconds: 50);
+
   final ServerUtils server;
   final Set<String> _inFlightUploadFileIds = <String>{};
   final Set<String> _abortedSessionIds = <String>{};
+  String? _pendingSessionId;
+  final Map<String, _PendingReceiveFileUpdate> _pendingUpdates = <String, _PendingReceiveFileUpdate>{};
+  Set<String>? _remainingUnfinishedIds;
+  Timer? _batchFlushTimer;
 
   ReceiveController(this.server);
+
+  void _ensureSessionTracking(ReceiveSessionState session) {
+    if (_pendingSessionId == session.sessionId && _remainingUnfinishedIds != null) {
+      return;
+    }
+    _batchFlushTimer?.cancel();
+    _batchFlushTimer = null;
+    _pendingUpdates.clear();
+    _pendingSessionId = session.sessionId;
+    _remainingUnfinishedIds = session.files.values
+        .where((f) => f.status == FileStatus.queue || f.status == FileStatus.sending)
+        .map((f) => f.file.id)
+        .toSet();
+  }
+
+  void _flushPendingUpdates(String sessionId) {
+    _batchFlushTimer?.cancel();
+    _batchFlushTimer = null;
+    if (_pendingSessionId != sessionId || _pendingUpdates.isEmpty) {
+      return;
+    }
+    final batch = Map<String, _PendingReceiveFileUpdate>.from(_pendingUpdates);
+    _pendingUpdates.clear();
+    server.setState((oldState) {
+      final currentSession = oldState?.session;
+      if (currentSession == null || currentSession.sessionId != sessionId) {
+        return oldState;
+      }
+      final updatedFiles = {...currentSession.files};
+      for (final entry in batch.entries) {
+        final existing = updatedFiles[entry.key];
+        if (existing == null) {
+          continue;
+        }
+        updatedFiles[entry.key] = existing.copyWith(
+          status: entry.value.status,
+          path: entry.value.path,
+          savedToGallery: entry.value.savedToGallery,
+          errorMessage: entry.value.errorMessage,
+        );
+      }
+      return oldState!.copyWith(
+        session: currentSession.copyWith(files: updatedFiles),
+      );
+    });
+  }
+
+  void _clearBatchBuffers() {
+    _batchFlushTimer?.cancel();
+    _batchFlushTimer = null;
+    _pendingUpdates.clear();
+    _remainingUnfinishedIds = null;
+    _pendingSessionId = null;
+  }
 
   void _markSessionAborted(String sessionId) {
     if (_abortedSessionIds.length > 128) {
@@ -594,7 +668,8 @@ class ReceiveController {
       _logger.warning('Wrong fileId: $fileId (expected: ${receivingFile?.file.id})');
       return await request.respondJson(403, message: 'Invalid token');
     }
-    if (receivingFile.status != FileStatus.queue && receivingFile.status != FileStatus.failed) {
+    final isPendingFinished = _pendingSessionId == receiveState.sessionId && _pendingUpdates.containsKey(fileId);
+    if (isPendingFinished || (receivingFile.status != FileStatus.queue && receivingFile.status != FileStatus.failed)) {
       return await request.respondJson(409, message: 'File already received or in progress');
     }
 
@@ -615,12 +690,17 @@ class ReceiveController {
     // if startTime is already recorded, cutting O(N^2) session map allocations in half.
     String? filePath;
     bool savedToGallery = false;
+    bool fileSavedOk = false;
     final fileType = receivingFile.file.fileType;
     final shouldSaveToGallery = receiveState.saveToGallery && (fileType == FileType.image || fileType == FileType.video);
+    final isRetry = receivingFile.status == FileStatus.failed;
     try {
       final nowMs = DateTime.now().millisecondsSinceEpoch;
-      final isRetry = receivingFile.status == FileStatus.failed;
       final isLargeBatchTinyFile = receiveState.files.length > 16 && expectedSize >= 0 && expectedSize <= 256 * 1024;
+      _ensureSessionTracking(receiveState);
+      if (isRetry) {
+        _remainingUnfinishedIds?.add(fileId);
+      }
       if (isRetry || !isLargeBatchTinyFile || server.getStateOrNull()?.session?.startTime == null || server.getStateOrNull()?.session?.status != SessionStatus.sending) {
         server.setState(
           (oldState) {
@@ -684,55 +764,63 @@ class ReceiveController {
         if (currentSessionAfterSave == null || !allowedStates.contains(currentSessionAfterSave.status)) {
           return await request.respondJson(500, message: 'Server is in invalid state');
         }
-        server.setState(
-          (oldState) => oldState?.copyWith(
-            session: oldState.session?.fileFinished(
-              fileId: fileId,
-              status: FileStatus.finished,
-              path: filePath,
-              savedToGallery: savedToGallery,
-              errorMessage: null,
-            ),
-          ),
+        fileSavedOk = true;
+        _ensureSessionTracking(currentSessionAfterSave);
+        _remainingUnfinishedIds?.remove(fileId);
+        _pendingUpdates[fileId] = _PendingReceiveFileUpdate(
+          status: FileStatus.finished,
+          path: filePath,
+          savedToGallery: savedToGallery,
+          errorMessage: null,
         );
 
+        final shouldFlushNow = isRetry ||
+            currentSessionAfterSave.files.length <= 16 ||
+            (_remainingUnfinishedIds?.isEmpty ?? true);
+        if (shouldFlushNow) {
+          _flushPendingUpdates(receiveState.sessionId);
+        } else {
+          _batchFlushTimer ??= Timer(_batchFlushInterval, () {
+            _flushPendingUpdates(receiveState.sessionId);
+          });
+        }
+
         // Track in history: update in-memory state immediately and coalesce disk writes off the HTTP critical path
-        unawaited(
-          server.ref
-              .redux(receiveHistoryProvider)
-              .dispatchAsync(
-                AddHistoryEntryAction(
-                  entryId: fileId,
-                  fileName: receivingFile.desiredName!,
-                  fileType: receivingFile.file.fileType,
-                  path: filePath,
-                  savedToGallery: savedToGallery,
-                  isMessage: false,
-                  fileSize: receivingFile.file.size,
-                  senderAlias: receiveState.senderAlias,
-                  senderFingerprint: receiveState.sender.fingerprint,
-                  senderAvatarUrl: receiveState.sender.avatarUrl,
-                  senderDeviceType: receiveState.sender.deviceType,
-                  sha256: computedSha256,
-                  timestamp: DateTime.now().toUtc(),
-                  persistImmediately: false,
-                ),
+        await server.ref
+            .redux(receiveHistoryProvider)
+            .dispatchAsync(
+              AddHistoryEntryAction(
+                entryId: fileId,
+                fileName: receivingFile.desiredName!,
+                fileType: receivingFile.file.fileType,
+                path: filePath,
+                savedToGallery: savedToGallery,
+                isMessage: false,
+                fileSize: receivingFile.file.size,
+                senderAlias: receiveState.senderAlias,
+                senderFingerprint: receiveState.sender.fingerprint,
+                senderAvatarUrl: receiveState.sender.avatarUrl,
+                senderDeviceType: receiveState.sender.deviceType,
+                sha256: computedSha256,
+                timestamp: DateTime.now().toUtc(),
+                persistImmediately: false,
               ),
-        );
+            );
 
         _logger.info('Saved ${receivingFile.file.fileName}.');
       } catch (e, st) {
-        server.setState(
-          (oldState) => oldState?.copyWith(
-            session: oldState.session?.fileFinished(
-              fileId: fileId,
-              status: FileStatus.failed,
-              path: null,
-              savedToGallery: false,
-              errorMessage: e.toString(),
-            ),
-          ),
-        );
+        final currentSessionOnFail = server.getStateOrNull()?.session;
+        if (currentSessionOnFail != null && currentSessionOnFail.sessionId == receiveState.sessionId) {
+          _ensureSessionTracking(currentSessionOnFail);
+          _remainingUnfinishedIds?.remove(fileId);
+          _pendingUpdates[fileId] = _PendingReceiveFileUpdate(
+            status: FileStatus.failed,
+            path: null,
+            savedToGallery: false,
+            errorMessage: e.toString(),
+          );
+          _flushPendingUpdates(receiveState.sessionId);
+        }
         server.ref
             .notifier(progressProvider)
             .setProgress(
@@ -747,8 +835,7 @@ class ReceiveController {
       _inFlightUploadFileIds.remove(flightKey);
     }
 
-    final fileSucceeded = server.getStateOrNull()?.session?.files[fileId]?.status == FileStatus.finished;
-    if (fileSucceeded) {
+    if (fileSavedOk) {
       server.ref
           .notifier(progressProvider)
           .setProgress(
@@ -761,10 +848,13 @@ class ReceiveController {
 
     final session = server.getStateOrNull()?.session;
     if (session == null) {
-      return await request.respondJson(500, message: 'Server is in invalid state');
+      return fileSavedOk
+          ? await request.respondJson(200)
+          : await request.respondJson(500, message: 'Server is in invalid state');
     }
 
     if (allowedStates.contains(session.status) && session.files.values.map((e) => e.status).isFinishedOrError) {
+      _flushPendingUpdates(session.sessionId);
       unawaited(server.ref.redux(receiveHistoryProvider).dispatchAsync(FlushReceiveHistoryAction()));
       server.setState(
         (oldState) {
@@ -817,7 +907,7 @@ class ReceiveController {
       _logger.info('Received all files.');
     }
 
-    return server.getState().session?.files[fileId]?.status == FileStatus.finished
+    return fileSavedOk
         ? await request.respondJson(200)
         : await request.respondJson(500, message: 'Could not save file. Check receiving device for more information.');
   }
@@ -854,6 +944,8 @@ class ReceiveController {
         return await request.respondJson(403, message: 'No permission');
       }
 
+      _flushPendingUpdates(receiveSession.sessionId);
+      _clearBatchBuffers();
       _markSessionAborted(receiveSession.sessionId);
       _cancelBySender(server);
       _inFlightUploadFileIds.clear();
@@ -1019,9 +1111,12 @@ class ReceiveController {
     _inFlightUploadFileIds.clear();
     final session = server.getStateOrNull()?.session;
     if (session == null) {
+      _clearBatchBuffers();
       return;
     }
     final sessionId = session.sessionId;
+    _flushPendingUpdates(sessionId);
+    _clearBatchBuffers();
     _markSessionAborted(sessionId);
     final responseHandler = session.responseHandler;
     if (responseHandler != null && !responseHandler.isClosed) {
@@ -1068,27 +1163,4 @@ void _cancelBySender(ServerUtils server) {
       ),
     ),
   );
-}
-
-extension on ReceiveSessionState {
-  ReceiveSessionState fileFinished({
-    required String fileId,
-    required FileStatus status,
-    required String? path,
-    required bool savedToGallery,
-    required String? errorMessage,
-  }) {
-    return copyWith(
-      files: {...files}
-        ..update(
-          fileId,
-          (file) => file.copyWith(
-            status: status,
-            path: path,
-            savedToGallery: savedToGallery,
-            errorMessage: errorMessage,
-          ),
-        ),
-    );
-  }
 }

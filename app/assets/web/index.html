@@ -4,6 +4,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" href="/favicon.ico">
     <title>PulseDrop</title>
     <style>
         :root {
@@ -15,11 +16,35 @@
             --border: #dbe6f5;
             --primary: #2563eb;
             --primary-hover: #1d4ed8;
+            --primary-text: #ffffff;
             --accent: #06b6d4;
+            --success: #15803d;
+            --success-bg: #dcfce7;
+            --danger: #dc2626;
+            --danger-bg: #fef2f2;
+            --shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+        }
+
+        html[data-theme="dark"] {
+            --bg: #0b1120;
+            --card: #111c33;
+            --card-soft: #162646;
+            --text: #f1f5f9;
+            --muted: #94a3b8;
+            --border: #233354;
+            --primary: #3b82f6;
+            --primary-hover: #60a5fa;
+            --primary-text: #ffffff;
+            --accent: #22d3ee;
+            --success: #4ade80;
+            --success-bg: #113222;
+            --danger: #f87171;
+            --danger-bg: #3b1419;
+            --shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
         }
 
         @media (prefers-color-scheme: dark) {
-            :root {
+            html:not([data-theme="light"]) {
                 --bg: #0b1120;
                 --card: #111c33;
                 --card-soft: #162646;
@@ -27,178 +52,347 @@
                 --muted: #94a3b8;
                 --border: #233354;
                 --primary: #3b82f6;
-                --primary-hover: #2563eb;
+                --primary-hover: #60a5fa;
+                --primary-text: #ffffff;
                 --accent: #22d3ee;
+                --success: #4ade80;
+                --success-bg: #113222;
+                --danger: #f87171;
+                --danger-bg: #3b1419;
+                --shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
             }
+        }
+
+        * {
+            box-sizing: border-box;
         }
 
         body {
             font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
             margin: 0;
-            padding: 16px 0 40px;
+            padding: 20px 16px 48px;
             line-height: 1.5;
-            text-align: center;
             background: var(--bg);
             color: var(--text);
         }
 
-        h1 {
+        a {
+            text-decoration: none;
+            color: inherit;
+        }
+
+        .container {
+            max-width: 840px;
+            margin: 0 auto;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .brand h1 {
+            margin: 0;
+            font-size: 1.35rem;
+            font-weight: 700;
             color: var(--primary);
             letter-spacing: -0.02em;
         }
 
-        a {
-            text-decoration: none;
-            color: #FFFFFF;
+        .card {
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 16px;
+            box-shadow: var(--shadow);
         }
 
-        #file-list {
-            box-sizing: border-box;
-            width: 100%;
-            max-width: 1000px;
-            padding: 0 1em;
-            margin: 0 auto;
-            text-align: left;
+        .is-hidden {
+            display: none !important;
         }
 
-        .file-item {
-            display: table;
-            table-layout: fixed;
-            width: 100%;
-            padding: 0.75em 1.1em;
-            background: linear-gradient(135deg, var(--primary), #1d4ed8);
-            border-radius: 12px;
-            margin-bottom: 0.9em;
-            float: left;
-            box-sizing: border-box;
-            box-shadow: 0 4px 14px rgba(37, 99, 235, 0.16);
-            transition: transform 0.12s ease, opacity 0.15s ease;
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            border: none;
+            border-radius: 10px;
+            padding: 10px 16px;
+            font: inherit;
+            font-size: 0.92rem;
+            font-weight: 600;
+            cursor: pointer;
+            background: var(--primary);
+            color: var(--primary-text);
+            transition: background-color 0.15s ease, opacity 0.15s ease;
         }
 
-        .file-item:hover {
-            opacity: 0.94;
-            transform: translateY(-1px);
+        .btn:hover:not(:disabled) {
+            background: var(--primary-hover);
         }
 
-        .file-name-cell,
-        .file-size-cell,
-        .file-index-cell {
-            display: table-cell;
-            vertical-align: middle;
+        .btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
         }
 
-        .file-name-cell {
-            width: 100%;
-            padding: 0 0.5em;
-            font-weight: 500;
-            overflow-wrap: anywhere;
-            word-break: break-word;
+        .btn-outline {
+            background: var(--card);
+            color: var(--text);
+            border: 1px solid var(--border);
         }
 
-        .file-size-cell,
-        .file-index-cell {
-            font-size: 0.82em;
-            white-space: nowrap;
-            color: rgba(255, 255, 255, 0.82);
+        .btn-outline:hover:not(:disabled) {
+            background: var(--card-soft);
         }
 
-        @media screen and (min-width: 768px) {
-            #file-list .file-item {
-                width: 48%;
-                margin-right: 2%;
-            }
-
-            #file-list .file-item:nth-child(2n) {
-                margin-right: 0;
-            }
+        .btn-sm {
+            padding: 6px 10px;
+            font-size: 0.82rem;
         }
 
-        #file-list::after {
-            content: '';
-            display: table;
-            clear: both;
-        }
-
-        /* Single file mode */
-
-        #single-file {
-            box-sizing: border-box;
-            width: 100%;
-            text-align: left;
-            max-width: 400px;
-            padding: 0 1em;
-            margin: 0 auto;
-        }
-
-        #sender-info {
-            display: none;
-            max-width: 400px;
-            margin: 0 auto 1.5em;
-            padding: 0 1em;
-        }
-
-        #sender-card {
+        .sender-card {
             display: flex;
             align-items: center;
-            gap: 1em;
-            padding: 1em;
-            background-color: var(--card-soft);
-            border: 1px solid var(--border);
-            border-radius: 14px;
-            text-align: left;
+            gap: 14px;
+            background: var(--card-soft);
         }
 
         #sender-avatar {
-            width: 56px;
-            height: 56px;
+            width: 52px;
+            height: 52px;
             border-radius: 50%;
             object-fit: cover;
-            background-color: var(--border);
+            background: var(--border);
             flex-shrink: 0;
         }
 
         #sender-avatar-placeholder {
-            width: 56px;
-            height: 56px;
+            width: 52px;
+            height: 52px;
             border-radius: 50%;
-            background: linear-gradient(135deg, var(--primary), var(--accent));
-            color: #FFFFFF;
+            background: linear-gradient(135deg, #4338ca, #2563eb, #06b6d4);
+            color: #ffffff;
             display: flex;
             align-items: center;
             justify-content: center;
-            font-size: 1.5em;
-            font-weight: bold;
+            font-size: 1.35rem;
+            font-weight: 700;
             flex-shrink: 0;
         }
 
         #sender-name {
             margin: 0;
-            font-size: 1.1em;
+            font-size: 1.08rem;
         }
 
         #uses-status {
-            margin: 0.25em 0 0;
-            font-size: 0.85em;
+            margin: 2px 0 0;
+            font-size: 0.84rem;
             color: var(--muted);
         }
 
-        #zip-wrap {
-            display: none;
-            margin: 0 auto 1.1em;
-            padding: 0 1em;
-            max-width: 400px;
+        #status-text {
+            margin: 0;
+            font-size: 0.92rem;
+            font-weight: 600;
+            color: var(--muted);
+        }
+
+        .pin-card {
+            max-width: 440px;
+            width: 100%;
+            margin: 0 auto;
+        }
+
+        .pin-label {
+            display: block;
+            font-size: 0.92rem;
+            font-weight: 600;
+            margin-bottom: 10px;
+            color: var(--text);
+        }
+
+        .pin-row {
+            display: flex;
+            gap: 8px;
+        }
+
+        .pin-input {
+            flex: 1;
+            min-width: 0;
+            padding: 10px 12px;
+            border-radius: 10px;
+            border: 1px solid var(--border);
+            background: var(--bg);
+            color: var(--text);
+            font: inherit;
+        }
+
+        .pin-input:focus {
+            outline: 2px solid var(--primary);
+            border-color: transparent;
+        }
+
+        .pin-error {
+            margin: 10px 0 0;
+            padding: 8px 12px;
+            border-radius: 10px;
+            background: var(--danger-bg);
+            color: var(--danger);
+            font-size: 0.86rem;
+            font-weight: 500;
+        }
+
+        .zip-wrap {
+            display: flex;
+            justify-content: flex-start;
         }
 
         #zip-download-btn {
-            display: inline-block;
+            background: linear-gradient(135deg, var(--primary), var(--accent));
+            color: #ffffff;
+            box-shadow: 0 4px 14px rgba(37, 99, 235, 0.22);
+        }
+
+        .preview-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 10px;
+        }
+
+        .preview-head h3 {
+            margin: 0;
+            font-size: 0.95rem;
+        }
+
+        .preview-body {
+            margin: 0;
+            padding: 12px;
+            border-radius: 10px;
+            border: 1px solid var(--border);
+            background: var(--bg);
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 0.88rem;
+            white-space: pre-wrap;
+            word-break: break-word;
+            max-height: 260px;
+            overflow: auto;
+        }
+
+        .file-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 12px;
+        }
+
+        @media (min-width: 680px) {
+            .file-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+        }
+
+        #single-file {
+            max-width: 520px;
             width: 100%;
-            box-sizing: border-box;
-            padding: 0.75em 1.2em;
-            background: linear-gradient(135deg, var(--accent), var(--primary));
-            color: #FFFFFF;
-            border-radius: 12px;
+            margin: 0 auto;
+        }
+
+        .file-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 14px 16px;
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            box-shadow: var(--shadow);
+            transition: transform 0.12s ease, border-color 0.15s ease, background-color 0.15s ease;
+        }
+
+        .file-item:hover {
+            transform: translateY(-1px);
+            border-color: var(--primary);
+            background: var(--card-soft);
+        }
+
+        .file-item.is-downloaded {
+            border-color: var(--success);
+        }
+
+        .file-left {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            min-width: 0;
+            flex: 1;
+        }
+
+        .file-index-cell {
+            width: 30px;
+            height: 30px;
+            border-radius: 10px;
+            background: var(--card-soft);
+            color: var(--primary);
+            font-size: 0.82rem;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .file-name-cell {
             font-weight: 600;
-            box-shadow: 0 4px 14px rgba(6, 182, 212, 0.24);
+            font-size: 0.94rem;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+            color: var(--text);
+        }
+
+        .file-right {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 4px;
+            flex-shrink: 0;
+        }
+
+        .file-size-cell {
+            font-size: 0.8rem;
+            color: var(--muted);
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .downloaded-badge {
+            display: none;
+            padding: 2px 8px;
+            border-radius: 999px;
+            background: var(--success-bg);
+            color: var(--success);
+            font-size: 0.72rem;
+            font-weight: 700;
+        }
+
+        .file-item.is-downloaded .downloaded-badge {
+            display: inline-block;
         }
     </style>
 </head>
@@ -208,22 +402,54 @@
         PulseDrop requires JavaScript, which is currently disabled. Please enable it and try again.
     </noscript>
 
-    <h1 style="padding: 0.5em">PulseDrop</h1>
-    <div id="sender-info">
-        <div id="sender-card">
-            <div id="sender-avatar-wrap"></div>
-            <div>
-                <h2 id="sender-name"></h2>
-                <p id="uses-status"></p>
+    <div class="container">
+        <div class="topbar">
+            <div class="brand">
+                <svg class="brand-svg" viewBox="0 0 36 36" width="32" height="32" aria-hidden="true"><defs><linearGradient id="pd-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#4338CA"/><stop offset="50%" stop-color="#2563EB"/><stop offset="100%" stop-color="#06B6D4"/></linearGradient></defs><rect width="36" height="36" rx="10" fill="url(#pd-g)"/><circle cx="18" cy="18" r="12" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.4"/><circle cx="18" cy="18" r="8.5" fill="none" stroke="#fff" stroke-opacity=".48" stroke-width="1.4"/><path d="M18 10.5c2.9 3.9 5.2 6.6 5.2 9.2a5.2 5.2 0 0 1-10.4 0c0-2.6 2.3-5.3 5.2-9.2z" fill="#fff"/></svg>
+                <h1>PulseDrop</h1>
+            </div>
+            <button id="theme-btn" type="button" class="btn btn-outline btn-sm" aria-label="Toggle theme">☀ / ☾</button>
+        </div>
+
+        <div id="sender-info" class="is-hidden">
+            <div id="sender-card" class="card sender-card">
+                <div id="sender-avatar-wrap"></div>
+                <div>
+                    <h2 id="sender-name"></h2>
+                    <p id="uses-status"></p>
+                </div>
             </div>
         </div>
+
+        <p id="status-text"></p>
+
+        <div id="pin-card" class="card pin-card is-hidden">
+            <form id="pin-form" novalidate>
+                <label id="pin-label" class="pin-label" for="pin-input">Enter PIN</label>
+                <div class="pin-row">
+                    <input id="pin-input" class="pin-input" type="password" autocomplete="off" maxlength="32" />
+                    <button id="pin-submit-btn" type="submit" class="btn">Unlock</button>
+                </div>
+                <p id="pin-error" class="pin-error is-hidden"></p>
+            </form>
+        </div>
+
+        <div id="zip-wrap" class="zip-wrap is-hidden">
+            <a id="zip-download-btn" class="btn" href="#"></a>
+        </div>
+
+        <div id="text-preview-card" class="card is-hidden">
+            <div class="preview-head">
+                <h3 id="text-preview-title">Text preview</h3>
+                <button id="copy-preview-btn" type="button" class="btn btn-outline btn-sm">Copy</button>
+            </div>
+            <pre id="text-preview-body" class="preview-body"></pre>
+        </div>
+
+        <div id="file-list" class="file-grid"></div>
+        <div id="single-file"></div>
     </div>
-    <p id="status-text"></p>
-    <div id="zip-wrap">
-        <a id="zip-download-btn" href="#"></a>
-    </div>
-    <div id="file-list"></div>
-    <div id="single-file"></div>
+
     <script>
       (function () {
         var m = /[?&]token=([^&]+)/.exec(window.location.search || '');

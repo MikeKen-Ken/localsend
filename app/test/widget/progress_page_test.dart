@@ -24,6 +24,7 @@ import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/progress_provider.dart';
 import 'package:localsend_app/util/simple_server.dart';
 import 'package:localsend_app/widget/custom_progress_bar.dart';
+import 'package:localsend_app/widget/file_thumbnail.dart';
 import 'package:localsend_app/widget/session_peer_header.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
@@ -173,10 +174,125 @@ void main() {
 
     final summaryFinder = find.byKey(const ValueKey('progress-summary-line'));
     expect(summaryFinder, findsOneWidget);
-    final summaryText = tester.widget<Text>(summaryFinder).data!;
+    final summaryWidget = tester.widget<Text>(summaryFinder);
+    final summaryText = summaryWidget.data!;
     expect(summaryText, contains('0 / 1'));
     expect(summaryText, contains('1.0 MB / 2.0 MB'));
     expect(summaryText, contains('/s'));
+    expect(summaryWidget.style?.fontFeatures, contains(const FontFeature.tabularFigures()));
+
+    final thumbnailWidget = tester.widget<SmartFileThumbnail>(find.byType(SmartFileThumbnail));
+    expect(thumbnailWidget.fileName, 'archive.zip');
+
+    final sizeWidget = tester.widget<Text>(find.text(' (2.0 MB)'));
+    expect(sizeWidget.style?.fontFeatures, contains(const FontFeature.tabularFigures()));
+
+    final progressBars = find.byType(CustomProgressBar);
+    expect(progressBars, findsNWidgets(2));
+    for (var i = 0; i < 2; i++) {
+      final outerTween = find.ancestor(
+        of: progressBars.at(i),
+        matching: find.byType(TweenAnimationBuilder<double>),
+      );
+      expect(outerTween, findsNothing);
+    }
+  });
+
+  testWidgets('uses incremental finishedCount/failedCount/totalBytes when sendSession.totalBytes > 0', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final progress = ProgressNotifier();
+    addTearDown(progress.dispose);
+    final sendState = SendSessionState(
+      sessionId: 's-send-inc',
+      remoteSessionId: 'r-inc',
+      background: false,
+      status: SessionStatus.finishedWithErrors,
+      target: _peerDevice(),
+      files: {
+        'f1': SendingFile(
+          file: const FileDto(
+            id: 'f1',
+            fileName: 'doc1.pdf',
+            size: 1024 * 1024,
+            fileType: FileType.pdf,
+            hash: null,
+            preview: null,
+            metadata: null,
+          ),
+          status: FileStatus.queue,
+          token: 'tok1',
+          thumbnail: null,
+          asset: null,
+          path: null,
+          bytes: null,
+          errorMessage: null,
+        ),
+        'f2': SendingFile(
+          file: const FileDto(
+            id: 'f2',
+            fileName: 'doc2.pdf',
+            size: 2 * 1024 * 1024,
+            fileType: FileType.pdf,
+            hash: null,
+            preview: null,
+            metadata: null,
+          ),
+          status: FileStatus.queue,
+          token: 'tok2',
+          thumbnail: null,
+          asset: null,
+          path: null,
+          bytes: null,
+          errorMessage: null,
+        ),
+      },
+      startTime: DateTime.now().millisecondsSinceEpoch - 2000,
+      endTime: DateTime.now().millisecondsSinceEpoch,
+      sendingTasks: null,
+      errorMessage: null,
+      totalBytes: 3 * 1024 * 1024,
+      finishedCount: 1,
+      failedCount: 1,
+    );
+
+    progress.setProgress(
+      sessionId: 's-send-inc',
+      fileId: 'f1',
+      progress: 1.0,
+      fileSize: 1024 * 1024,
+    );
+
+    await tester.pumpWidget(
+      RefenaScope(
+        overrides: [
+          serverProvider.overrideWithNotifier((_) => _StubServerService(null)),
+          sendProvider.overrideWithNotifier((_) => _StubSendNotifier({'s-send-inc': sendState})),
+          progressProvider.overrideWithNotifier((_) => progress),
+          favoritesProvider.overrideWithNotifier((_) => _StubFavoritesService()),
+        ],
+        child: TranslationProvider(
+          child: MaterialApp(
+            theme: getTheme(ColorMode.localsend, Brightness.dark, null),
+            home: const ProgressPage(
+              showAppBar: false,
+              closeSessionOnClose: true,
+              sessionId: 's-send-inc',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    final summaryText = tester.widget<Text>(find.byKey(const ValueKey('progress-summary-line'))).data!;
+    expect(summaryText, contains('1 / 2'));
+    expect(summaryText, contains('1.0 MB / 3.0 MB'));
+    expect(find.text(t.general.retry), findsOneWidget);
   });
 
   testWidgets('Android savedToGallery row tap invokes openGallery method channel', (tester) async {

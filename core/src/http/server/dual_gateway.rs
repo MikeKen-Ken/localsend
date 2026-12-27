@@ -6,7 +6,8 @@ use hyper::body::{Body, Incoming};
 use hyper::header::{HeaderName, HeaderValue};
 use hyper::server::conn::http1;
 use hyper::{Request, Response, StatusCode};
-use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use hyper_util::server::conn::auto;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -293,9 +294,10 @@ fn create_tls_config_no_client_auth(tls_config: &TlsConfig) -> anyhow::Result<Tl
         anyhow::bail!("No certificates found in TLS PEM chain");
     }
     let key = PrivateKeyDer::from_pem_slice(tls_config.private_key.as_bytes())?;
-    let server_config = rustls::ServerConfig::builder()
+    let mut server_config = rustls::ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(certs, key)?;
+    server_config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok(TlsAcceptor::from(Arc::new(server_config)))
 }
 
@@ -387,11 +389,19 @@ async fn handle_connection(
                 ctx.upstream_pool.clone(),
             )
         });
-        let conn = http1::Builder::new()
+        let mut builder = auto::Builder::new(TokioExecutor::new());
+        builder
+            .http1()
             .timer(TokioTimer::new())
             .header_read_timeout(HEADER_READ_TIMEOUT)
-            .keep_alive(true)
-            .serve_connection(TokioIo::new(tls_stream), service);
+            .keep_alive(true);
+        builder
+            .http2()
+            .timer(TokioTimer::new())
+            .initial_stream_window_size(2 * 1024 * 1024)
+            .initial_connection_window_size(8 * 1024 * 1024)
+            .max_concurrent_streams(128);
+        let conn = builder.serve_connection(TokioIo::new(tls_stream), service);
         tokio::select! {
             res = conn => {
                 if let Err(err) = res {
@@ -434,6 +444,14 @@ fn header_has_token(headers: &hyper::HeaderMap, name: &HeaderName, token: &str) 
         .filter_map(|v| v.to_str().ok())
         .flat_map(|s| s.split(','))
         .any(|part| part.trim().eq_ignore_ascii_case(token))
+}
+
+fn strip_hop_by_hop_headers(headers: &mut hyper::HeaderMap) {
+    headers.remove(hyper::header::CONNECTION);
+    headers.remove(HeaderName::from_static("keep-alive"));
+    headers.remove(HeaderName::from_static("proxy-connection"));
+    headers.remove(hyper::header::TRANSFER_ENCODING);
+    headers.remove(hyper::header::UPGRADE);
 }
 
 async fn proxy_request(
@@ -495,6 +513,27 @@ async fn proxy_request(
         }
     };
 
+    // Normalize HTTP/2 downstream request (which may carry :authority / absolute-form URI
+    // without a Host header) to HTTP/1.1 origin-form for the loopback upstream pool.
+    if !req.headers().contains_key(hyper::header::HOST) {
+        if let Some(authority) = req.uri().authority().cloned() {
+            if let Ok(host_val) = HeaderValue::from_str(authority.as_str()) {
+                req.headers_mut().insert(hyper::header::HOST, host_val);
+            }
+        }
+    }
+    if req.uri().scheme().is_some() || req.uri().authority().is_some() {
+        let path_and_query = req
+            .uri()
+            .path_and_query()
+            .map(|pq| pq.as_str())
+            .unwrap_or("/");
+        if let Ok(origin_uri) = path_and_query.parse::<hyper::Uri>() {
+            *req.uri_mut() = origin_uri;
+        }
+    }
+    *req.version_mut() = hyper::Version::HTTP_11;
+
     // Strip any untrusted spoofing headers from remote client before injecting verified headers.
     let headers = req.headers_mut();
     headers.remove(HEADER_PROXY_SECRET);
@@ -513,7 +552,7 @@ async fn proxy_request(
     );
 
     match sender.send_request(req).await {
-        Ok(resp) => {
+        Ok(mut resp) => {
             let resp_close = header_has_token(resp.headers(), &hyper::header::CONNECTION, "close");
             let is_sse = resp
                 .headers()
@@ -521,10 +560,12 @@ async fn proxy_request(
                 .and_then(|v| v.to_str().ok())
                 .map(|v| v.to_ascii_lowercase().contains("text/event-stream"))
                 .unwrap_or(false);
-            let can_reuse = !req_close
-                && !resp_close
-                && !is_sse
-                && resp.status() != StatusCode::SWITCHING_PROTOCOLS;
+            let is_switching = resp.status() == StatusCode::SWITCHING_PROTOCOLS;
+            let can_reuse = !req_close && !resp_close && !is_sse && !is_switching;
+
+            if !is_switching {
+                strip_hop_by_hop_headers(resp.headers_mut());
+            }
 
             if can_reuse {
                 let (parts, body) = resp.into_parts();
@@ -663,16 +704,29 @@ qqsPsY3pRq93zkKNx1xRtURBiJEvA/Js2+hHWrU=
                                     let proto = req.headers().get(HEADER_CLIENT_PROTO).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
 
                                     if path == "/echo-headers" {
+                                        let host = req.headers().get(hyper::header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+                                        let has_authority = req.uri().authority().is_some();
+                                        let is_http11 = req.version() == hyper::Version::HTTP_11;
                                         let body = serde_json::json!({
                                             "secret": secret,
                                             "ip": ip,
                                             "proto": proto,
+                                            "host": host,
+                                            "has_authority": has_authority,
+                                            "is_http11": is_http11,
                                         }).to_string();
-                                        let resp = Response::new(
-                                            Full::new(Bytes::from(body))
-                                                .map_err(|never| -> hyper::Error { match never {} })
-                                                .boxed(),
-                                        );
+                                        let resp = Response::builder()
+                                            .status(StatusCode::OK)
+                                            .header("connection", "keep-alive")
+                                            .header("keep-alive", "timeout=5")
+                                            .header("proxy-connection", "keep-alive")
+                                            .header("upgrade", "h2c")
+                                            .body(
+                                                Full::new(Bytes::from(body))
+                                                    .map_err(|never| -> hyper::Error { match never {} })
+                                                    .boxed(),
+                                            )
+                                            .unwrap();
                                         return Ok::<_, hyper::Error>(resp);
                                     }
 
@@ -948,5 +1002,86 @@ qqsPsY3pRq93zkKNx1xRtURBiJEvA/Js2+hHWrU=
 
         handle.shutdown_and_wait().await;
         let _ = stop_tx.send(());
+    }
+
+    #[tokio::test]
+    async fn tls_negotiates_alpn_h2_strips_hop_by_hop_and_multiplexes_alongside_http1() {
+        let sse_gate = Arc::new(Notify::new());
+        let (upstream_port, upstream_stop) = start_mock_upstream(sse_gate).await;
+        let handle = start_dual_gateway(DualGatewayConfig {
+            listen_port: 0,
+            upstream_port,
+            tls_config: Some(TlsConfig {
+                cert: TEST_CERT.to_string(),
+                private_key: TEST_PRIVATE_KEY.to_string(),
+            }),
+            proxy_secret: "h2-secret".to_string(),
+        })
+        .await
+        .unwrap();
+        let port = handle.bound_port();
+
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .danger_accept_invalid_certs(true)
+            .build()
+            .unwrap();
+
+        // 1. Concurrent multiplexed HTTP/2 requests over TLS (GET + streaming POST)
+        let mut tasks = Vec::new();
+        for i in 0..6 {
+            let cli = client.clone();
+            tasks.push(tokio::spawn(async move {
+                if i % 2 == 0 {
+                    let resp = cli
+                        .get(format!("https://127.0.0.1:{}/echo-headers", port))
+                        .send()
+                        .await
+                        .unwrap();
+                    assert_eq!(resp.version(), reqwest::Version::HTTP_2);
+                    for forbidden in ["connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade"] {
+                        assert!(
+                            resp.headers().get(forbidden).is_none(),
+                            "HTTP/2 response must not contain forbidden header '{}'",
+                            forbidden
+                        );
+                    }
+                    let json: serde_json::Value = resp.json().await.unwrap();
+                    assert_eq!(json["secret"], "h2-secret");
+                    assert_eq!(json["proto"], "https");
+                    assert_eq!(json["is_http11"], true);
+                    assert_eq!(json["has_authority"], false);
+                    assert!(!json["host"].as_str().unwrap_or("").is_empty());
+                } else {
+                    let payload = Bytes::from(vec![0x42u8; 256 * 1024]);
+                    let expected_len = payload.len().to_string();
+                    let resp = cli
+                        .post(format!("https://127.0.0.1:{}/upload-stream", port))
+                        .body(payload)
+                        .send()
+                        .await
+                        .unwrap();
+                    assert_eq!(resp.version(), reqwest::Version::HTTP_2);
+                    assert_eq!(resp.text().await.unwrap(), expected_len);
+                }
+            }));
+        }
+        for t in tasks {
+            t.await.unwrap();
+        }
+
+        // 2. Plain HTTP/1.1 still works on the exact same port
+        let plain_resp = client
+            .get(format!("http://127.0.0.1:{}/echo-headers", port))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(plain_resp.version(), reqwest::Version::HTTP_11);
+        let plain_json: serde_json::Value = plain_resp.json().await.unwrap();
+        assert_eq!(plain_json["proto"], "http");
+        assert_eq!(plain_json["secret"], "h2-secret");
+
+        handle.shutdown_and_wait().await;
+        let _ = upstream_stop.send(());
     }
 }

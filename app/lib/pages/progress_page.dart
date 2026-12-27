@@ -308,9 +308,37 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
     final startTime = commonSessionState.startTime;
     final endTime = commonSessionState.endTime;
 
-    final fileStatusMap = receiveSession?.files.map((k, f) => MapEntry(k, f.status)) ?? sendSession!.files.map((k, f) => MapEntry(k, f.status));
-    final finishedCount = fileStatusMap.values.where((s) => s == FileStatus.finished).length;
-    final hasFailedFiles = sendSession != null && fileStatusMap.values.any((s) => s == FileStatus.failed);
+    final int totalBytes = (sendSession != null && sendSession.totalBytes > 0) ? sendSession.totalBytes : _totalBytes;
+    final int finishedCount;
+    final bool hasFailedFiles;
+    if (sendSession != null && sendSession.totalBytes > 0) {
+      finishedCount = sendSession.finishedCount;
+      hasFailedFiles = sendSession.failedCount > 0;
+    } else if (receiveSession != null) {
+      var finished = 0;
+      for (final entry in receiveSession.files.values) {
+        if (entry.status == FileStatus.finished) {
+          finished++;
+        }
+      }
+      finishedCount = finished;
+      hasFailedFiles = false;
+    } else if (sendSession != null) {
+      var finished = 0;
+      var failed = false;
+      for (final entry in sendSession.files.values) {
+        if (entry.status == FileStatus.finished) {
+          finished++;
+        } else if (entry.status == FileStatus.failed) {
+          failed = true;
+        }
+      }
+      finishedCount = finished;
+      hasFailedFiles = failed;
+    } else {
+      finishedCount = 0;
+      hasFailedFiles = false;
+    }
     final isReceiveFinished =
         receiveSession != null && (status == SessionStatus.finished || status == SessionStatus.finishedWithErrors);
     final finishedReceiveFiles = isReceiveFinished ? _finishedReceiveFiles(receiveSession) : <ReceivingFile>[];
@@ -368,12 +396,14 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                                 children: [
                                   TextSpan(
                                     text: '${t.settingsTab.receive.destination}: ',
-                                    style: const TextStyle(color: Colors.grey),
+                                    style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
                                   ),
                                   TextSpan(
                                     text: receiveSession.destinationDirectory,
                                     style: TextStyle(
-                                      color: checkPlatform([TargetPlatform.iOS]) ? Colors.grey : Theme.of(context).colorScheme.primary,
+                                      color: checkPlatform([TargetPlatform.iOS])
+                                          ? Theme.of(context).colorScheme.onSurfaceVariant
+                                          : Theme.of(context).colorScheme.primary,
                                     ),
                                     recognizer: checkPlatform([TargetPlatform.iOS])
                                         ? null
@@ -402,40 +432,27 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                 }
 
                 final file = _files[index - 2];
-                final String fileName = receiveSession?.files[file.id]?.desiredName ?? file.fileName;
+                final receiveEntry = receiveSession?.files[file.id];
+                final sendEntry = sendSession?.files[file.id];
+                final String fileName = receiveEntry?.desiredName ?? file.fileName;
 
-                final fileStatus = fileStatusMap[file.id]!;
-                final savedToGallery = receiveSession?.files[file.id]?.savedToGallery ?? false;
+                final fileStatus = receiveEntry?.status ?? sendEntry?.status ?? FileStatus.queue;
+                final savedToGallery = receiveEntry?.savedToGallery ?? false;
 
                 final String? filePath;
-                if (receiveSession != null && fileStatus == FileStatus.finished && !savedToGallery) {
-                  filePath = receiveSession.files[file.id]!.path;
-                } else if (sendSession != null) {
-                  filePath = sendSession.files[file.id]!.path;
+                if (receiveEntry != null && fileStatus == FileStatus.finished && !savedToGallery) {
+                  filePath = receiveEntry.path;
+                } else if (sendEntry != null) {
+                  filePath = sendEntry.path;
                 } else {
                   filePath = null;
                 }
 
-                final String? errorMessage;
-                if (receiveSession != null) {
-                  errorMessage = receiveSession.files[file.id]!.errorMessage;
-                } else if (sendSession != null) {
-                  errorMessage = sendSession.files[file.id]!.errorMessage;
-                } else {
-                  errorMessage = null;
-                }
+                final String? errorMessage = receiveEntry?.errorMessage ?? sendEntry?.errorMessage;
 
-                final Uint8List? thumbnail;
-                final AssetEntity? asset;
-                if (sendSession != null) {
-                  thumbnail = sendSession.files[file.id]!.thumbnail;
-                  asset = sendSession.files[file.id]!.asset;
-                } else {
-                  thumbnail = null;
-                  asset = null;
-                }
+                final Uint8List? thumbnail = sendEntry?.thumbnail;
+                final AssetEntity? asset = sendEntry?.asset;
 
-                final receiveEntry = receiveSession?.files[file.id];
                 final canTapReceivedRow = receiveEntry != null &&
                     fileStatus == FileStatus.finished &&
                     (filePath != null || (savedToGallery && defaultTargetPlatform == TargetPlatform.android));
@@ -456,6 +473,7 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                           asset: asset,
                           path: filePath,
                           fileType: file.fileType,
+                          fileName: file.fileName,
                         ),
                         const SizedBox(width: 10),
                         Expanded(
@@ -473,7 +491,10 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                                       softWrap: false,
                                     ),
                                   ),
-                                  Text(' (${file.size.asReadableFileSize})', style: const TextStyle(fontSize: 16, height: 1)),
+                                  Text(
+                                    ' (${file.size.asReadableFileSize})',
+                                    style: PulseTypography.tabular(const TextStyle(fontSize: 16, height: 1)),
+                                  ),
                                 ],
                               ),
                               const SizedBox(height: 5),
@@ -502,15 +523,15 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                                           await showDialog(
                                             context: context,
                                             builder: (_) => ErrorDialog(
-                                              error: errorMessage!,
-                                              onRetry: sendSession != null && fileStatus == FileStatus.failed
+                                              error: errorMessage,
+                                              onRetry: sendSession != null && sendEntry != null && fileStatus == FileStatus.failed
                                                   ? () async {
                                                       await ref
                                                           .notifier(sendProvider)
                                                           .sendFile(
                                                             sessionId: widget.sessionId,
                                                             isolateIndex: 0,
-                                                            file: sendSession.files[file.id]!,
+                                                            file: sendEntry,
                                                             isRetry: true,
                                                           );
                                                     }
@@ -520,7 +541,7 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                                         },
                                         child: Padding(
                                           padding: const EdgeInsets.symmetric(horizontal: 5),
-                                          child: Icon(Icons.info, color: Theme.of(context).colorScheme.warning, size: 20),
+                                          child: Icon(Icons.info, color: context.pulseTokens.warning, size: 20),
                                         ),
                                       ),
                                     ],
@@ -529,7 +550,7 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                             ],
                           ),
                         ),
-                        if (sendSession != null && fileStatus == FileStatus.failed)
+                        if (sendSession != null && sendEntry != null && fileStatus == FileStatus.failed)
                           IconButton(
                             icon: const Icon(Icons.refresh),
                             onPressed: () async {
@@ -538,7 +559,7 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                                   .sendFile(
                                     sessionId: widget.sessionId,
                                     isolateIndex: 0,
-                                    file: sendSession.files[file.id]!,
+                                    file: sendEntry,
                                     isRetry: true,
                                   );
                             },
@@ -571,10 +592,10 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
 
                               if (status == SessionStatus.sending) {
                                 final nowMs = DateTime.now().millisecondsSinceEpoch;
-                                if (nowMs - _lastTaskbarUpdate >= 100 || currBytes >= _totalBytes) {
+                                if (nowMs - _lastTaskbarUpdate >= 100 || currBytes >= totalBytes) {
                                   _lastTaskbarUpdate = nowMs;
                                   // ignore: discarded_futures
-                                  TaskbarHelper.setProgressBar(currBytes, _totalBytes);
+                                  TaskbarHelper.setProgressBar(currBytes, totalBytes);
                                 }
                               } else if (status != _lastStatus) {
                                 _lastStatus = status;
@@ -594,7 +615,7 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                                 if (now - _lastRemainingTimeUpdate >= 1000) {
                                   _remainingTime = getRemainingTime(
                                     bytesPerSeconds: speedInBytes,
-                                    remainingBytes: (_totalBytes - currBytes).clamp(0, _totalBytes),
+                                    remainingBytes: (totalBytes - currBytes).clamp(0, totalBytes),
                                   );
                                   _lastRemainingTimeUpdate = now;
                                 }
@@ -610,19 +631,12 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                                     status.getLabel(
                                       remainingTime: _remainingTime ?? '-',
                                     ),
-                                    style: const TextStyle(fontSize: 20),
+                                    style: PulseTypography.tabular(const TextStyle(fontSize: 20)),
                                   ),
                                   const SizedBox(height: 5),
-                                  TweenAnimationBuilder(
-                                    tween: Tween<double>(begin: 0, end: _totalBytes == 0 ? 0 : currBytes / _totalBytes),
-                                    duration: const Duration(milliseconds: 200),
-                                    curve: Curves.easeOut,
-                                    builder: (context, value, child) {
-                                      return CustomProgressBar(
-                                        progress: value,
-                                        borderRadius: 5,
-                                      );
-                                    },
+                                  CustomProgressBar(
+                                    progress: totalBytes == 0 ? 0 : currBytes / totalBytes,
+                                    borderRadius: 5,
                                   ),
                                   const SizedBox(height: 6),
                                   Text(
@@ -630,14 +644,16 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                                       finishedCount: finishedCount,
                                       totalCount: _selectedFiles.length,
                                       currBytes: currBytes,
-                                      totalBytes: _totalBytes,
+                                      totalBytes: totalBytes,
                                       speedInBytes: speedInBytes,
                                     ),
                                     key: const ValueKey('progress-summary-line'),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                    style: PulseTypography.tabular(
+                                      (Theme.of(context).textTheme.bodySmall ?? const TextStyle()).copyWith(
+                                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                      ),
                                     ),
                                   ),
                                   AnimatedCrossFade(
@@ -655,18 +671,21 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                                               curr: finishedCount,
                                               n: _selectedFiles.length,
                                             ),
+                                            style: PulseTypography.tabular(Theme.of(context).textTheme.bodyMedium ?? const TextStyle()),
                                           ),
                                           Text(
                                             t.progressPage.total.size(
                                               curr: currBytes.asReadableFileSize,
-                                              n: _totalBytes == double.maxFinite.toInt() ? '-' : _totalBytes.asReadableFileSize,
+                                              n: totalBytes == double.maxFinite.toInt() ? '-' : totalBytes.asReadableFileSize,
                                             ),
+                                            style: PulseTypography.tabular(Theme.of(context).textTheme.bodyMedium ?? const TextStyle()),
                                           ),
                                           if (speedInBytes != null)
                                             Text(
                                               t.progressPage.total.speed(
                                                 speed: speedInBytes.asReadableFileSize,
                                               ),
+                                              style: PulseTypography.tabular(Theme.of(context).textTheme.bodyMedium ?? const TextStyle()),
                                             ),
                                         ],
                                       ),
@@ -797,11 +816,11 @@ extension on FileStatus {
       case FileStatus.queue:
         return Theme.of(context).colorScheme.primary;
       case FileStatus.skipped:
-        return Colors.grey;
+        return Theme.of(context).colorScheme.onSurfaceVariant;
       case FileStatus.sending:
         return Theme.of(context).colorScheme.primary;
       case FileStatus.failed:
-        return Theme.of(context).colorScheme.warning;
+        return context.pulseTokens.warning;
       case FileStatus.finished:
         return Theme.of(context).colorScheme.primary;
     }

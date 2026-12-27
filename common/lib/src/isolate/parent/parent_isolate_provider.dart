@@ -76,7 +76,9 @@ class IsolateSetupAction extends AsyncReduxAction<IsolateController, ParentIsola
 
   @override
   Future<ParentIsolateState> reduce() async {
-    final httpScanDiscovery = await startIsolate<IsolateTaskStreamResult<Device>, SendToIsolateData<IsolateTask<HttpScanTask>>, InitialData>(
+    notifier.uriContentStreamResolver = uriContentStreamResolver;
+
+    final httpScanDiscoveryFuture = startIsolate<IsolateTaskStreamResult<Device>, SendToIsolateData<IsolateTask<HttpScanTask>>, InitialData>(
       task: setupHttpScanDiscoveryIsolate,
       param: InitialData(
         syncState: state.syncState,
@@ -84,7 +86,7 @@ class IsolateSetupAction extends AsyncReduxAction<IsolateController, ParentIsola
       ),
     );
 
-    final multicastDiscovery = await startIsolate<Device, SendToIsolateData<MulticastTask>, InitialData>(
+    final multicastDiscoveryFuture = startIsolate<Device, SendToIsolateData<MulticastTask>, InitialData>(
       task: setupMulticastDiscoveryIsolate,
       param: InitialData(
         syncState: state.syncState,
@@ -92,9 +94,7 @@ class IsolateSetupAction extends AsyncReduxAction<IsolateController, ParentIsola
       ),
     );
 
-    notifier.uriContentStreamResolver = uriContentStreamResolver;
-
-    final httpUploadIsolates = List.generate(
+    final httpUploadFutures = List.generate(
       _initialUploadIsolateCount,
       (index) async {
         final httpUpload = await startIsolate<IsolateTaskStreamResult<double>, SendToIsolateData<IsolateTask<BaseHttpUploadTask>>, InitialData>(
@@ -120,10 +120,16 @@ class IsolateSetupAction extends AsyncReduxAction<IsolateController, ParentIsola
       growable: false,
     );
 
+    final (httpScanDiscovery, multicastDiscovery, httpUpload) = await (
+      httpScanDiscoveryFuture,
+      multicastDiscoveryFuture,
+      Future.wait(httpUploadFutures),
+    ).wait;
+
     return state.copyWith(
       httpScanDiscovery: httpScanDiscovery,
       multicastDiscovery: multicastDiscovery,
-      httpUpload: await Future.wait(httpUploadIsolates),
+      httpUpload: httpUpload,
     );
   }
 }
