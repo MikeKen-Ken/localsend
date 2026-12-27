@@ -64,8 +64,13 @@ class _StubFavoritesService extends ReduxNotifier<List<FavoriteDevice>> implemen
 
 class _MemPersistenceService implements PersistenceService {
   List<ReceiveHistoryEntry> saved = [];
+  void Function()? onIsSaveToHistory;
   @override
-  bool isSaveToHistory() => false;
+  bool isSaveToHistory() {
+    onIsSaveToHistory?.call();
+    return false;
+  }
+
   @override
   List<ReceiveHistoryEntry> getReceiveHistory() => saved;
   @override
@@ -97,6 +102,8 @@ class _TestHarness {
   final SimpleServer server;
   final int port;
   final RefenaContainer container;
+  final ReceiveController receiveController;
+  final _MemPersistenceService persistence;
   final ServerState? Function() getServerState;
 
   _TestHarness({
@@ -104,6 +111,8 @@ class _TestHarness {
     required this.server,
     required this.port,
     required this.container,
+    required this.receiveController,
+    required this.persistence,
     required this.getServerState,
   });
 
@@ -216,6 +225,8 @@ Future<_TestHarness> _createHarness({
     server: simple,
     port: rawServer.port,
     container: container,
+    receiveController: receiveController,
+    persistence: memPersistence,
     getServerState: () => serverState,
   );
 }
@@ -454,6 +465,46 @@ void main() {
       final savedFile = File(retried.path!);
       expect(await savedFile.exists(), isTrue);
       expect(await savedFile.readAsBytes(), retryPayload);
+    });
+
+    test('returns HTTP 200 when session is closed concurrently (e.g. quickSave) after fileSavedOk becomes true', () async {
+      final payload = Uint8List.fromList(List.generate(512, (i) => i & 0xFF));
+      final harness = await _createHarness(
+        sessionId: 'sess-quicksave-race',
+        files: {
+          'f1': _makeReceivingFile(
+            id: 'f1',
+            fileName: 'concurrent_a.bin',
+            size: payload.length,
+            token: 'tok-1',
+          ),
+          'f2': _makeReceivingFile(
+            id: 'f2',
+            fileName: 'concurrent_b.bin',
+            size: payload.length,
+            token: 'tok-2',
+            status: FileStatus.finished,
+          ),
+        },
+      );
+      addTearDown(harness.dispose);
+
+      // Simulate a concurrent quickSave closeSession() running while _uploadHandler awaits AddHistoryEntryAction
+      // after fileSavedOk has already been set to true.
+      harness.persistence.onIsSaveToHistory = () {
+        harness.persistence.onIsSaveToHistory = null;
+        harness.receiveController.closeSession();
+      };
+
+      final status = await _postUpload(
+        port: harness.port,
+        sessionId: 'sess-quicksave-race',
+        fileId: 'f1',
+        token: 'tok-1',
+        bytes: payload,
+      );
+      expect(status, 200);
+      expect(harness.getServerState()!.session, isNull);
     });
   });
 }

@@ -1,8 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-mobile-tab="upload">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" href="/favicon.ico">
   <title>PulseDrop Workspace</title>
   <style>
     :root {
@@ -15,8 +16,8 @@
       --primary: #2563eb;
       --primary-hover: #1d4ed8;
       --accent: #06b6d4;
-      --success: #16a34a;
-      --warn: #d97706;
+      --success: #15803d;
+      --warn: #b45309;
       --danger: #dc2626;
       --shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
     }
@@ -29,12 +30,30 @@
       --muted: #94a3b8;
       --border: #233354;
       --primary: #3b82f6;
-      --primary-hover: #2563eb;
+      --primary-hover: #60a5fa;
       --accent: #22d3ee;
-      --success: #22c55e;
-      --warn: #f59e0b;
-      --danger: #ef4444;
+      --success: #4ade80;
+      --warn: #fbbf24;
+      --danger: #f87171;
       --shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      html:not([data-theme="light"]) {
+        --bg: #0b1120;
+        --card: #111c33;
+        --card-soft: #162646;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --border: #233354;
+        --primary: #3b82f6;
+        --primary-hover: #60a5fa;
+        --accent: #22d3ee;
+        --success: #4ade80;
+        --warn: #fbbf24;
+        --danger: #f87171;
+        --shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+      }
     }
 
     * { box-sizing: border-box; }
@@ -70,19 +89,6 @@
       gap: 10px;
     }
 
-    .brand-mark {
-      width: 34px;
-      height: 34px;
-      border-radius: 10px;
-      background: linear-gradient(135deg, var(--primary), var(--accent));
-      color: #fff;
-      font-weight: 700;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 16px;
-    }
-
     .brand-title {
       font-size: 18px;
       font-weight: 700;
@@ -103,6 +109,10 @@
       box-shadow: var(--shadow);
     }
 
+    .is-hidden {
+      display: none !important;
+    }
+
     .host-row {
       display: flex;
       align-items: center;
@@ -115,7 +125,7 @@
       height: 48px;
       border-radius: 50%;
       object-fit: cover;
-      background: linear-gradient(135deg, var(--primary), var(--accent));
+      background: linear-gradient(135deg, #4338ca, #2563eb, #06b6d4);
       color: #fff;
       font-weight: 700;
       font-size: 20px;
@@ -142,7 +152,7 @@
       align-items: center;
       gap: 8px;
       flex-wrap: wrap;
-      margin-top: 2px;
+      margin-top: 4px;
     }
 
     .pill {
@@ -156,11 +166,77 @@
       background: var(--card-soft);
       color: var(--primary);
       border: 1px solid var(--border);
+      font-variant-numeric: tabular-nums;
     }
 
     .pill.ok { color: var(--success); }
     .pill.warn { color: var(--warn); }
     .pill.err { color: var(--danger); }
+
+    .mobile-tabs {
+      display: none;
+    }
+
+    @media (max-width: 719px) {
+      .mobile-tabs {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 6px;
+        position: sticky;
+        top: 8px;
+        z-index: 20;
+        padding: 6px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        box-shadow: var(--shadow);
+      }
+
+      .mobile-tab-btn {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 9px 8px;
+        border: none;
+        border-radius: 10px;
+        background: transparent;
+        color: var(--muted);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .mobile-tab-btn.is-active {
+        background: var(--card-soft);
+        color: var(--primary);
+      }
+
+      .tab-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--danger);
+        display: inline-block;
+      }
+
+      html[data-mobile-tab="upload"] #panel-shared,
+      html[data-mobile-tab="upload"] #panel-clipboard {
+        display: none;
+      }
+
+      html[data-mobile-tab="shared"] #panel-upload,
+      html[data-mobile-tab="shared"] #panel-clipboard {
+        display: none;
+      }
+
+      html[data-mobile-tab="clipboard"] #panel-upload,
+      html[data-mobile-tab="clipboard"] #panel-shared {
+        display: none;
+      }
+    }
 
     .section-head {
       display: flex;
@@ -198,9 +274,13 @@
     .btn:hover:not(:disabled) { opacity: 0.92; }
 
     .btn-outline {
-      background: transparent;
+      background: var(--card);
       color: var(--text);
       border: 1px solid var(--border);
+    }
+
+    .btn-outline:hover:not(:disabled) {
+      background: var(--card-soft);
     }
 
     .btn-sm {
@@ -234,6 +314,18 @@
       border-color: var(--primary);
     }
 
+    .drop-hint {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+
+    .paste-hint {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 8px;
+    }
+
     .input, textarea {
       width: 100%;
       padding: 9px 12px;
@@ -245,9 +337,40 @@
       font-size: 14px;
     }
 
+    .device-name-input {
+      max-width: 190px;
+      padding: 5px 10px;
+      font-size: 12px;
+    }
+
     textarea {
       min-height: 76px;
       resize: vertical;
+    }
+
+    .pin-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .upload-controls {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .upload-summary {
+      font-size: 12px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .clip-actions {
+      justify-content: flex-end;
+      margin-top: 8px;
     }
 
     .list {
@@ -260,7 +383,7 @@
     .item-row {
       padding: 10px 12px;
       border: 1px solid var(--border);
-      border-radius: 12px;
+      border-radius: 10px;
       background: var(--bg);
       display: flex;
       flex-direction: column;
@@ -288,6 +411,14 @@
       align-items: center;
       gap: 8px;
       flex-wrap: wrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .item-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
     }
 
     .progress-track {
@@ -308,7 +439,7 @@
     .banner {
       display: none;
       padding: 10px 14px;
-      border-radius: 12px;
+      border-radius: 10px;
       font-size: 13px;
       font-weight: 600;
       border: 1px solid var(--border);
@@ -332,13 +463,19 @@
       text-align: center;
       padding: 10px 0;
     }
+
+    .workspace-panels {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
   </style>
 </head>
 <body>
   <div class="container">
     <div class="topbar">
       <div class="brand">
-        <div class="brand-mark">P</div>
+        <svg class="brand-svg" viewBox="0 0 36 36" width="32" height="32" aria-hidden="true"><defs><linearGradient id="pd-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#4338CA"/><stop offset="50%" stop-color="#2563EB"/><stop offset="100%" stop-color="#06B6D4"/></linearGradient></defs><rect width="36" height="36" rx="10" fill="url(#pd-g)"/><circle cx="18" cy="18" r="12" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.4"/><circle cx="18" cy="18" r="8.5" fill="none" stroke="#fff" stroke-opacity=".48" stroke-width="1.4"/><path d="M18 10.5c2.9 3.9 5.2 6.6 5.2 9.2a5.2 5.2 0 0 1-10.4 0c0-2.6 2.3-5.3 5.2-9.2z" fill="#fff"/></svg>
         <div class="brand-title" id="brand-title">PulseDrop Workspace</div>
       </div>
       <div class="top-actions">
@@ -349,47 +486,64 @@
 
     <div class="banner" id="status-banner"></div>
 
-    <div class="card" id="host-card" style="display:none;">
+    <div class="card is-hidden" id="host-card">
       <div class="host-row">
         <div id="avatar-wrap" class="avatar">P</div>
         <div class="host-meta">
           <div class="host-name" id="host-name">PulseDrop</div>
           <div class="host-sub">
             <span class="pill" id="sse-badge">Connecting…</span>
+            <button type="button" class="btn btn-outline btn-sm is-hidden" id="reconnect-btn">Reconnect</button>
             <span id="expiry-badge" class="pill"></span>
           </div>
         </div>
       </div>
     </div>
 
-    <div class="card" id="pin-card" style="display:none;">
+    <div class="card is-hidden" id="pin-card">
       <h3 class="section-title" id="pin-title">PIN Required</h3>
-      <div style="display:flex; gap:8px; margin-top:10px;">
+      <div class="pin-row">
         <input id="pin-input" class="input" type="password" placeholder="PIN">
         <button id="pin-submit-btn" class="btn" type="button">Unlock</button>
       </div>
     </div>
 
-    <div id="workspace-panels" style="display:none; flex-direction:column; gap:14px;">
+    <div id="workspace-panels" class="workspace-panels is-hidden">
+      <div class="mobile-tabs" id="mobile-tabs" role="tablist">
+        <button type="button" class="mobile-tab-btn is-active" id="tab-upload-btn" data-tab="upload">
+          <span id="tab-upload-label">Send</span>
+        </button>
+        <button type="button" class="mobile-tab-btn" id="tab-shared-btn" data-tab="shared">
+          <span id="tab-shared-label">Files</span>
+          <span id="tab-dot-shared" class="tab-dot is-hidden"></span>
+        </button>
+        <button type="button" class="mobile-tab-btn" id="tab-clipboard-btn" data-tab="clipboard">
+          <span id="tab-clipboard-label">Clipboard</span>
+          <span id="tab-dot-clipboard" class="tab-dot is-hidden"></span>
+        </button>
+      </div>
+
       <!-- 1. Send to PC (8 MB Chunked Resumable Upload) -->
-      <div class="card">
+      <div class="card" id="panel-upload">
         <div class="section-head">
           <h2 class="section-title" id="upload-title">Send to PC</h2>
-          <input id="sender-name-input" class="input" style="max-width:190px; padding:5px 10px; font-size:12px;" placeholder="Device name">
+          <input id="sender-name-input" class="input device-name-input" placeholder="Device name">
         </div>
         <div class="dropzone" id="dropzone">
-          <div id="drop-hint" style="font-size:13px; color:var(--muted); margin-bottom:10px;">Tap below or drop files (8 MB chunked resume)</div>
+          <div id="drop-hint" class="drop-hint">Tap below or drop files (8 MB chunked resume)</div>
           <div class="btn-row" style="justify-content:center;">
             <button type="button" class="btn btn-sm" id="pick-media-btn">Photos / Videos</button>
             <button type="button" class="btn btn-outline btn-sm" id="pick-files-btn">Any Files</button>
           </div>
-          <input id="media-input" type="file" accept="image/*,video/*" multiple style="display:none;">
-          <input id="file-input" type="file" multiple style="display:none;">
+          <div id="paste-hint" class="paste-hint">Paste screenshot or files (Ctrl+V)</div>
+          <input id="media-input" type="file" accept="image/*,video/*" multiple class="is-hidden">
+          <input id="file-input" type="file" multiple class="is-hidden">
         </div>
-        <div id="upload-controls" class="btn-row" style="display:none; justify-content:space-between; align-items:center;">
-          <span id="upload-summary" style="font-size:12px; color:var(--muted);"></span>
+        <div id="upload-controls" class="upload-controls is-hidden">
+          <span id="upload-summary" class="upload-summary"></span>
           <div class="btn-row">
-            <button type="button" class="btn btn-danger btn-sm" id="cancel-upload-btn" style="display:none;">Cancel</button>
+            <button type="button" class="btn btn-danger btn-sm is-hidden" id="cancel-upload-btn">Cancel</button>
+            <button type="button" class="btn btn-outline btn-sm is-hidden" id="retry-failed-btn">Retry failed</button>
             <button type="button" class="btn btn-outline btn-sm" id="clear-queue-btn">Clear</button>
             <button type="button" class="btn btn-sm" id="start-upload-btn">Send Files</button>
           </div>
@@ -398,22 +552,22 @@
       </div>
 
       <!-- 2. Shared from PC -->
-      <div class="card">
+      <div class="card" id="panel-shared">
         <div class="section-head">
           <h2 class="section-title" id="shared-title">Files from PC</h2>
-          <a id="download-zip-btn" class="btn btn-sm" style="display:none;" href="#">Download all (ZIP)</a>
+          <a id="download-zip-btn" class="btn btn-sm is-hidden" href="#">Download all (ZIP)</a>
         </div>
         <div id="shared-list" class="list"></div>
       </div>
 
       <!-- 3. Bi-directional Live Clipboard -->
-      <div class="card">
+      <div class="card" id="panel-clipboard">
         <div class="section-head">
           <h2 class="section-title" id="clip-title">Live Clipboard</h2>
-          <span id="clip-auto-badge" class="pill" style="display:none;"></span>
+          <span id="clip-auto-badge" class="pill is-hidden"></span>
         </div>
         <textarea id="clip-input" placeholder="Paste OTP, URL, or text to push to PC…"></textarea>
-        <div class="btn-row" style="justify-content:flex-end; margin-top:8px;">
+        <div class="btn-row clip-actions">
           <button type="button" class="btn btn-sm" id="clip-send-btn">Push to PC</button>
         </div>
         <div id="clip-list" class="list"></div>
@@ -425,13 +579,13 @@
       var m = /[?&]token=([^&]+)/.exec(window.location.search || '');
       var s = document.createElement('script');
       s.src = '/workspace-app.js' + (m ? ('?token=' + m[1]) : '');
-      s.onerror = function () {
+      s.addEventListener('error', function () {
         var b = document.getElementById('status-banner');
         if (b) {
           b.className = 'banner err show';
           b.textContent = 'Failed to load workspace script. Please re-scan the QR code.';
         }
-      };
+      });
       document.body.appendChild(s);
     })();
   </script>

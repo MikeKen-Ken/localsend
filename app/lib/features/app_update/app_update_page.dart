@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/features/app_update/app_update_service.dart';
 import 'package:localsend_app/features/app_update/github_release_models.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
 import 'package:localsend_app/widget/custom_basic_appbar.dart';
+import 'package:localsend_app/widget/custom_progress_bar.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:routerino/routerino.dart';
@@ -169,13 +171,13 @@ class _AppUpdatePageState extends State<AppUpdatePage> {
                       subtitle: Text(remoteSubtitleParts.join('\n')),
                     ),
                   if (_progress != null) ...[
-                    LinearProgressIndicator(value: _progress),
+                    CustomProgressBar(progress: _progress),
                     const SizedBox(height: 6),
                     Text(
                       (_progress ?? 0) >= 0.999
                           ? t.appUpdatePage.installing
                           : t.appUpdatePage.downloadProgress(percent: ((_progress ?? 0) * 100).toStringAsFixed(0)),
-                      style: Theme.of(context).textTheme.bodySmall,
+                      style: PulseTypography.tabular(Theme.of(context).textTheme.bodySmall ?? const TextStyle()),
                     ),
                   ],
                   if (_error != null)

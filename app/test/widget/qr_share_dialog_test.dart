@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:common/constants.dart';
 import 'package:common/model/file_type.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +10,7 @@ import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/cross_file.dart';
 import 'package:localsend_app/model/persistence/color_mode.dart';
 import 'package:localsend_app/model/state/network_state.dart';
+import 'package:localsend_app/model/state/send/web/web_send_session.dart';
 import 'package:localsend_app/model/state/send/web/web_send_state.dart';
 import 'package:localsend_app/model/state/server/server_state.dart';
 import 'package:localsend_app/provider/local_ip_provider.dart';
@@ -15,6 +18,7 @@ import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/util/short_code_guard.dart';
 import 'package:localsend_app/util/simple_server.dart';
 import 'package:localsend_app/widget/dialogs/qr_share_dialog.dart';
+import 'package:localsend_app/widget/pulse_qr_card.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
 class _FakeLocalIpService extends ReduxNotifier<NetworkState> implements LocalIpService {
@@ -37,6 +41,10 @@ class _FakeSimpleServer implements SimpleServer {
 class _FakeServerService extends Notifier<ServerState?> implements ServerService {
   final ServerState _initialState;
   final int? _httpSharePort;
+  int? lastSetMaxUses;
+  bool? lastSetAutoAccept;
+  String? acceptedSessionId;
+  String? declinedSessionId;
 
   _FakeServerService(this._initialState, {int? httpSharePort}) : _httpSharePort = httpSharePort;
 
@@ -55,13 +63,44 @@ class _FakeServerService extends Notifier<ServerState?> implements ServerService
   }) async {}
 
   @override
+  void setWebSendMaxUses(int? maxUses) {
+    lastSetMaxUses = maxUses;
+    final current = state?.webSendState;
+    if (current != null) {
+      state = state?.copyWith(webSendState: current.copyWith(maxUses: maxUses));
+    }
+  }
+
+  @override
+  void setWebSendAutoAccept(bool autoAccept) {
+    lastSetAutoAccept = autoAccept;
+    final current = state?.webSendState;
+    if (current != null) {
+      state = state?.copyWith(webSendState: current.copyWith(autoAccept: autoAccept));
+    }
+  }
+
+  @override
+  void acceptWebSendRequest(String sessionId) {
+    acceptedSessionId = sessionId;
+  }
+
+  @override
+  void declineWebSendRequest(String sessionId) {
+    declinedSessionId = sessionId;
+  }
+
+  @override
   void clearWebSend() {}
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-ServerState _buildServerState({bool dualProtocolEnabled = false}) {
+ServerState _buildServerState({
+  bool dualProtocolEnabled = false,
+  Map<String, WebSendSession> sessions = const {},
+}) {
   return ServerState(
     httpServer: _FakeSimpleServer(),
     alias: 'Tester',
@@ -69,7 +108,7 @@ ServerState _buildServerState({bool dualProtocolEnabled = false}) {
     https: true,
     session: null,
     webSendState: WebSendState(
-      sessions: const {},
+      sessions: sessions,
       files: const {},
       autoAccept: true,
       pin: null,
@@ -177,5 +216,78 @@ void main() {
 
     expect(find.text('http://[2409:8a00::1]:53317?token=share-tok'), findsOneWidget);
     expect(find.text('[2409:8a00::1]:53317'), findsOneWidget);
+  });
+
+  testWidgets('uses PulseQrCard and exposes collapsible security & approvals controls', (tester) async {
+    final pendingController = StreamController<bool>.broadcast();
+    addTearDown(pendingController.close);
+
+    final fakeServer = _FakeServerService(
+      _buildServerState(
+        sessions: {
+          'ws1': WebSendSession(
+            sessionId: 'ws1',
+            ip: '192.168.1.90',
+            deviceInfo: 'Pixel 9 · Chrome',
+            responseHandler: pendingController,
+          ),
+        },
+      ),
+    );
+
+    const files = [
+      CrossFile(
+        name: 'demo.txt',
+        fileType: FileType.text,
+        size: 4,
+        thumbnail: null,
+        asset: null,
+        path: null,
+        bytes: [1, 2, 3, 4],
+        lastModified: null,
+        lastAccessed: null,
+      ),
+    ];
+
+    await tester.pumpWidget(
+      RefenaScope(
+        overrides: [
+          localIpProvider.overrideWithNotifier((_) => _FakeLocalIpService(['192.168.1.88'])),
+          serverProvider.overrideWithNotifier((_) => fakeServer),
+        ],
+        child: TranslationProvider(
+          child: MaterialApp(
+            theme: getTheme(ColorMode.localsend, Brightness.dark, null),
+            home: const Scaffold(
+              body: QrShareDialog(files: files, maxUses: 1),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(PulseQrCard), findsOneWidget);
+    expect(find.text('Pixel 9 · Chrome'), findsOneWidget);
+
+    final acceptBtn = find.byTooltip(t.general.accept);
+    await tester.ensureVisible(acceptBtn);
+    await tester.tap(acceptBtn);
+    await tester.pump();
+    expect(fakeServer.acceptedSessionId, 'ws1');
+
+    // Expand Security & approvals drawer
+    final toggle = find.byKey(const ValueKey('qr-security-toggle'));
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('qr-require-pin-switch')), findsOneWidget);
+    expect(find.byKey(const ValueKey('qr-auto-accept-switch')), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const ValueKey('qr-limit-3')));
+    await tester.tap(find.byKey(const ValueKey('qr-limit-3')));
+    await tester.pumpAndSettle();
+    expect(fakeServer.lastSetMaxUses, 3);
   });
 }

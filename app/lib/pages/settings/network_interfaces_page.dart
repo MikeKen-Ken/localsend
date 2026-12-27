@@ -3,6 +3,7 @@ import 'package:common/util/network_interfaces.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:local_hero/local_hero.dart';
+import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/widget/custom_basic_appbar.dart';
@@ -89,11 +90,14 @@ class _NetworkInterfacesPageState extends State<NetworkInterfacesPage> {
                       excludeVpnInterfaces: settings.networkExcludeVpnInterfaces,
                     );
                     final style = ignored
-                        ? const TextStyle(
-                            color: Colors.grey,
+                        ? TextStyle(
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
                             decoration: TextDecoration.lineThrough,
                           )
                         : null;
+                    final ipStyle = PulseTypography.mono(
+                      style ?? const TextStyle(),
+                    );
                     return Padding(
                       padding: const EdgeInsets.only(right: 10),
                       child: Card(
@@ -103,7 +107,7 @@ class _NetworkInterfacesPageState extends State<NetworkInterfacesPage> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text('[#${i + 1}] ${e.$1}', style: style),
-                              ...e.$2.map((ip) => Text(ip, style: style)),
+                              ...e.$2.map((ip) => Text(ip, style: ipStyle)),
                             ],
                           ),
                         ),
@@ -216,8 +220,8 @@ class _NetworkInterfacesPageState extends State<NetworkInterfacesPage> {
                           Text(
                             '${t.general.example}:',
                           ),
-                          Text('123.123.123.123'),
-                          Text('123.123.123.*'),
+                          Text('123.123.123.123', style: PulseTypography.mono(const TextStyle())),
+                          Text('123.123.123.*', style: PulseTypography.mono(const TextStyle())),
                         ],
                       ),
                     ),

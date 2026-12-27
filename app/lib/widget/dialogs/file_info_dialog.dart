@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/persistence/receive_history_entry.dart';
 import 'package:localsend_app/util/device_resolver.dart';
@@ -51,7 +52,10 @@ class FileInfoDialog extends StatelessWidget {
                     children: [
                       Text(t.dialogs.fileInfo.size),
                       const SizedBox(width: 10),
-                      SelectableText(entry.fileSize.asReadableFileSize),
+                      SelectableText(
+                        entry.fileSize.asReadableFileSize,
+                        style: PulseTypography.tabular(const TextStyle()),
+                      ),
                     ],
                   ),
                   TableRow(
@@ -77,7 +81,10 @@ class FileInfoDialog extends StatelessWidget {
                     children: [
                       Text(t.dialogs.fileInfo.time),
                       const SizedBox(width: 10),
-                      SelectableText(entry.timestampString),
+                      SelectableText(
+                        entry.timestampString,
+                        style: PulseTypography.tabular(const TextStyle()),
+                      ),
                     ],
                   ),
                   if (entry.sha256 != null && entry.sha256!.isNotEmpty)
@@ -87,7 +94,12 @@ class FileInfoDialog extends StatelessWidget {
                         const SizedBox(width: 10),
                         SelectableText(
                           entry.sha256!,
-                          style: const TextStyle(fontFamily: 'RobotoMono', fontSize: 12),
+                          style: PulseTypography.mono(
+                            TextStyle(
+                              fontSize: 12,
+                              color: Theme.of(context).colorScheme.onSurfaceVariant,
+                            ),
+                          ),
                         ),
                       ],
                     ),

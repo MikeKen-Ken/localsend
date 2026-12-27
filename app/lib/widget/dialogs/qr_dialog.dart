@@ -3,7 +3,7 @@ import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/state/send/web/web_send_state.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
-import 'package:pretty_qr_code/pretty_qr_code.dart';
+import 'package:localsend_app/widget/pulse_qr_card.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
 
@@ -22,6 +22,7 @@ class QrDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.pulseTokens;
     final WebSendState? webSendState;
     if (listenIncomingWebSendRequests) {
       webSendState = context.ref.watch(serverProvider.select((s) => s?.webSendState));
@@ -34,24 +35,11 @@ class QrDialog extends StatelessWidget {
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Padding(
-            padding: const EdgeInsets.all(8.0),
-            child: SizedBox(
-              width: 200,
-              height: 200,
-              child: PrettyQrView.data(
-                errorCorrectLevel: QrErrorCorrectLevel.Q,
-                data: data,
-                decoration: PrettyQrDecoration(
-                  shape: PrettyQrSmoothSymbol(
-                    roundFactor: 0,
-                    color: Theme.of(context).colorScheme.onSurface,
-                  ),
-                ),
-              ),
-            ),
+          PulseQrCard(
+            data: data,
+            size: 200,
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           Text(label ?? data, textAlign: TextAlign.center),
           if (listenIncomingWebSendRequests && webSendState != null)
             Builder(
@@ -62,7 +50,7 @@ class QrDialog extends StatelessWidget {
                     padding: const EdgeInsets.only(top: 5),
                     child: Text(
                       t.webSharePage.pendingRequests(n: pending),
-                      style: TextStyle(color: Theme.of(context).colorScheme.warning),
+                      style: PulseTypography.tabular(TextStyle(color: tokens.warning)),
                       textAlign: TextAlign.center,
                     ),
                   );
@@ -77,9 +65,14 @@ class QrDialog extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Icon(Icons.vpn_key),
-                  const SizedBox(width: 5),
-                  Text(pin!),
+                  const Icon(Icons.key_rounded, size: 18),
+                  const SizedBox(width: 6),
+                  Text(
+                    pin!,
+                    style: PulseTypography.tabular(
+                      Theme.of(context).textTheme.titleSmall ?? const TextStyle(),
+                    ),
+                  ),
                 ],
               ),
             ),

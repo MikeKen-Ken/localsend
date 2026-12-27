@@ -16,6 +16,7 @@ import 'package:localsend_app/model/state/server/web_receive_state.dart';
 import 'package:localsend_app/pages/web_receive_page.dart';
 import 'package:localsend_app/provider/progress_provider.dart';
 import 'package:localsend_app/util/short_code_guard.dart';
+import 'package:localsend_app/widget/pulse_qr_card.dart';
 import 'package:pretty_qr_code/pretty_qr_code.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
@@ -167,6 +168,7 @@ void main() {
       final connectionRect = tester.getRect(find.byKey(const ValueKey('connection-card')));
       final transfersRect = tester.getRect(find.byKey(const ValueKey('transfers-section')));
       expect(transfersRect.left, greaterThanOrEqualTo(connectionRect.right));
+      expect(find.byType(PulseQrCard), findsOneWidget);
 
       // 3. Security settings start collapsed and expand on tap.
       expect(find.text(t.webReceivePage.autoAccept), findsNothing);

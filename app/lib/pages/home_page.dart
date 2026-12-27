@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:bitsdojo_window/bitsdojo_window.dart';
@@ -12,6 +13,8 @@ import 'package:localsend_app/pages/home_page_controller.dart';
 import 'package:localsend_app/pages/tabs/receive_tab.dart';
 import 'package:localsend_app/pages/tabs/send_tab.dart';
 import 'package:localsend_app/pages/tabs/settings_tab.dart';
+import 'package:localsend_app/pages/web_workspace_page.dart';
+import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/selection/selected_sending_files_provider.dart';
 import 'package:localsend_app/util/native/cross_file_converters.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
@@ -19,6 +22,7 @@ import 'package:localsend_app/widget/active_transfer_mini_bar.dart';
 import 'package:localsend_app/widget/local_send_logo.dart';
 import 'package:localsend_app/widget/responsive_builder.dart';
 import 'package:refena_flutter/refena_flutter.dart';
+import 'package:routerino/routerino.dart';
 
 enum HomeTab {
   receive(Icons.wifi_rounded, Icons.wifi_rounded),
@@ -77,6 +81,9 @@ class _HomePageState extends State<HomePage> with Refena {
     Translations.of(context); // rebuild on locale change
     ref.watch(avatarResolvedUrlProvider);
     final vm = context.watch(homePageControllerProvider);
+    final webWorkspaceState = ref.watch(serverProvider.select((s) => s?.webWorkspaceState));
+    final colorScheme = Theme.of(context).colorScheme;
+    final tokens = context.pulseTokens;
 
     return DropTarget(
       onDragEntered: (_) {
@@ -119,14 +126,14 @@ class _HomePageState extends State<HomePage> with Refena {
           return Scaffold(
             body: Row(
               children: [
-                if (!sizingInformation.isMobile)
+                if (!sizingInformation.isMobile) ...[
                   Stack(
                     children: [
                       NavigationRail(
                         selectedIndex: vm.currentTab.index,
                         onDestinationSelected: (index) => vm.changeTab(HomeTab.values[index]),
                         extended: sizingInformation.isDesktop,
-                        backgroundColor: Theme.of(context).cardColorWithElevation,
+                        backgroundColor: colorScheme.surfaceContainerLow,
                         leading: sizingInformation.isDesktop
                             ? Column(
                                 children: [
@@ -173,6 +180,12 @@ class _HomePageState extends State<HomePage> with Refena {
                       ),
                     ],
                   ),
+                  VerticalDivider(
+                    width: 1,
+                    thickness: 1,
+                    color: colorScheme.outlineVariant.withValues(alpha: 0.55),
+                  ),
+                ],
                 Expanded(
                   child: Column(
                     children: [
@@ -229,6 +242,65 @@ class _HomePageState extends State<HomePage> with Refena {
                           ],
                         ),
                       ),
+                      if (webWorkspaceState != null)
+                        Material(
+                          key: const ValueKey('home-workspace-status-bar'),
+                          color: tokens.successContainer.withValues(alpha: 0.72),
+                          child: InkWell(
+                            onTap: () async {
+                              await context.push(() => const WebWorkspacePage());
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                              decoration: BoxDecoration(
+                                border: Border(
+                                  top: BorderSide(color: tokens.success.withValues(alpha: 0.35)),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 8,
+                                    height: 8,
+                                    decoration: BoxDecoration(
+                                      color: tokens.success,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      t.webWorkspacePage.statusBarRunning(
+                                        n: webWorkspaceState.connectedClients.length,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: PulseTypography.tabular(
+                                        Theme.of(context).textTheme.labelLarge?.copyWith(
+                                              color: tokens.onSuccessContainer,
+                                              fontWeight: FontWeight.w600,
+                                            ) ??
+                                            TextStyle(
+                                              color: tokens.onSuccessContainer,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                      ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    key: const ValueKey('home-workspace-stop-btn'),
+                                    tooltip: t.webWorkspacePage.stopWorkspace,
+                                    visualDensity: VisualDensity.compact,
+                                    icon: Icon(Icons.stop_circle_outlined, color: tokens.onSuccessContainer, size: 20),
+                                    onPressed: () {
+                                      unawaited(ref.notifier(serverProvider).clearWebWorkspace());
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
                       ActiveTransferMiniBar(padBottomSafeArea: !sizingInformation.isMobile),
                     ],
                   ),

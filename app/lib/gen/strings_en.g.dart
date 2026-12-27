@@ -202,6 +202,9 @@ class TranslationsGeneralEn {
 
   /// en: 'No items in Clipboard.'
   String get noItemInClipboard => 'No items in Clipboard.';
+
+  /// en: 'Undo'
+  String get undo => 'Undo';
 }
 
 // Path: receiveTab
@@ -217,6 +220,9 @@ class TranslationsReceiveTabEn {
 
   /// en: 'Receive via link'
   String get receiveViaLink => 'Receive via link';
+
+  /// en: 'One-way link receive (controlled)'
+  String get secondaryReceiveViaLink => 'One-way link receive (controlled)';
 
   /// en: 'Web Workspace'
   String get webWorkspace => 'Web Workspace';
@@ -282,6 +288,24 @@ class TranslationsSendTabEn {
 
   /// en: 'Scanning your local network…'
   String get scanningHint => 'Scanning your local network…';
+
+  /// en: 'Check firewall'
+  String get emptyHintFirewall => 'Check firewall';
+
+  /// en: 'VPN / virtual NICs'
+  String get emptyHintVpnFilter => 'VPN / virtual NICs';
+
+  /// en: '6-digit code'
+  String get emptyHintShortCode => '6-digit code';
+
+  /// en: 'Web Workspace'
+  String get emptyHintWorkspace => 'Web Workspace';
+
+  /// en: 'Paste & send'
+  String get quickPasteSend => 'Paste & send';
+
+  /// en: 'Text queued from clipboard'
+  String get clipboardQueuedToast => 'Text queued from clipboard';
 }
 
 // Path: settingsTab
@@ -328,6 +352,7 @@ class TranslationsTroubleshootPageEn {
   late final TranslationsTroubleshootPageFirewallEn firewall = TranslationsTroubleshootPageFirewallEn.internal(_root);
   late final TranslationsTroubleshootPageNoDiscoveryEn noDiscovery = TranslationsTroubleshootPageNoDiscoveryEn.internal(_root);
   late final TranslationsTroubleshootPageNoConnectionEn noConnection = TranslationsTroubleshootPageNoConnectionEn.internal(_root);
+  late final TranslationsTroubleshootPageHealthCheckEn healthCheck = TranslationsTroubleshootPageHealthCheckEn.internal(_root);
 }
 
 // Path: networkInterfacesPage
@@ -388,6 +413,42 @@ class TranslationsReceiveHistoryPageEn {
   /// en: 'SHA-256 copied to clipboard'
   String get sha256Copied => 'SHA-256 copied to clipboard';
 
+  /// en: 'Search filename or device…'
+  String get searchHint => 'Search filename or device…';
+
+  /// en: 'All'
+  String get filterAll => 'All';
+
+  /// en: 'Received'
+  String get filterReceived => 'Received';
+
+  /// en: 'Sent'
+  String get filterSent => 'Sent';
+
+  /// en: 'Images'
+  String get filterImages => 'Images';
+
+  /// en: 'Videos'
+  String get filterVideos => 'Videos';
+
+  /// en: 'Text'
+  String get filterText => 'Text';
+
+  /// en: 'Files'
+  String get filterFiles => 'Files';
+
+  /// en: 'Today'
+  String get today => 'Today';
+
+  /// en: 'Yesterday'
+  String get yesterday => 'Yesterday';
+
+  /// en: 'Forward / Resend'
+  String get resend => 'Forward / Resend';
+
+  /// en: 'Added to Send queue'
+  String get addedToSendQueue => 'Added to Send queue';
+
   late final TranslationsReceiveHistoryPageEntryActionsEn entryActions = TranslationsReceiveHistoryPageEntryActionsEn.internal(_root);
 }
 
@@ -410,6 +471,15 @@ class TranslationsApkPickerPageEn {
 
   /// en: '{n} Apps'
   String apps({required Object n}) => '${n} Apps';
+
+  /// en: 'Select Multiple'
+  String get selectMultiple => 'Select Multiple';
+
+  /// en: 'Add {n} Apps'
+  String addSelected({required Object n}) => 'Add ${n} Apps';
+
+  /// en: 'Search apps…'
+  String get searchHint => 'Search apps…';
 }
 
 // Path: selectedFilesPage
@@ -433,8 +503,11 @@ class TranslationsReceivePageEn {
   // Translations
 
   /// en: '(one) {wants to send you a file} (other) {wants to send you {n} files}'
-  String subTitle({required num n}) =>
-      (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('en'))(n, one: 'wants to send you a file', other: 'wants to send you ${n} files');
+  String subTitle({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('en'))(
+    n,
+    one: 'wants to send you a file',
+    other: 'wants to send you ${n} files',
+  );
 
   /// en: 'sent you a message:'
   String get subTitleMessage => 'sent you a message:';
@@ -444,6 +517,15 @@ class TranslationsReceivePageEn {
 
   /// en: 'The sender has canceled the request.'
   String get canceled => 'The sender has canceled the request.';
+
+  /// en: 'Total size: {size}'
+  String totalSize({required Object size}) => 'Total size: ${size}';
+
+  /// en: '+{n} more files'
+  String moreFiles({required Object n}) => '+${n} more files';
+
+  /// en: 'Save to: {path}'
+  String saveTo({required Object path}) => 'Save to: ${path}';
 }
 
 // Path: receiveOptionsPage
@@ -687,6 +769,23 @@ class TranslationsWebWorkspacePageEn {
 
   /// en: '↑ {up} ↓ {down}'
   String trafficStats({required Object up, required Object down}) => '↑ ${up}  ↓ ${down}';
+
+  /// en: 'Workspace running · {n} connected'
+  String statusBarRunning({required Object n}) => 'Workspace running · ${n} connected';
+
+  /// en: 'Added clipboard content to shared queue'
+  String get pastedToShare => 'Added clipboard content to shared queue';
+
+  /// en: 'Pushed clipboard text to phone'
+  String get pastedToClipboard => 'Pushed clipboard text to phone';
+
+  /// en: 'Retry failed'
+  String get retryFailed => 'Retry failed';
+
+  /// en: 'Reconnect'
+  String get reconnect => 'Reconnect';
+
+  late final TranslationsWebWorkspacePageWebUiEn webUi = TranslationsWebWorkspacePageWebUiEn.internal(_root);
 }
 
 // Path: webReceivePage
@@ -831,6 +930,9 @@ class TranslationsWebCodePageEn {
 
   /// en: 'Enter code to connect'
   String get bothModeSubtitle => 'Enter code to connect';
+
+  /// en: 'Bidirectional file & clipboard workspace'
+  String get workspaceModeSubtitle => 'Bidirectional file & clipboard workspace';
 
   /// en: 'Enter 6-digit access code'
   String get inputLabel => 'Enter 6-digit access code';
@@ -1198,6 +1300,24 @@ class TranslationsWebEn {
 
   /// en: 'Download all (ZIP)'
   String get downloadAllZip => 'Download all (ZIP)';
+
+  /// en: 'Unlock'
+  String get pinSubmit => 'Unlock';
+
+  /// en: 'Copied to clipboard'
+  String get copied => 'Copied to clipboard';
+
+  /// en: 'Text preview'
+  String get previewTitle => 'Text preview';
+
+  /// en: 'Downloaded'
+  String get downloadedBadge => 'Downloaded';
+
+  /// en: 'Access unavailable'
+  String get error403Title => 'Access unavailable';
+
+  /// en: 'This share link is invalid, expired, or has been closed by the host.'
+  String get error403Hint => 'This share link is invalid, expired, or has been closed by the host.';
 }
 
 // Path: assetPicker
@@ -1673,6 +1793,30 @@ class TranslationsTroubleshootPageNoConnectionEn {
       'Does the problem exist on both sides? If so, you need to make sure that both devices are on the same Wi-Fi network and share the same configuration (port, multicast address, encryption). The Wi-Fi network may not allow communication between participants due to Access Point (AP) Isolation. In this case, this option must be disabled on the router.';
 }
 
+// Path: troubleshootPage.healthCheck
+class TranslationsTroubleshootPageHealthCheckEn {
+  TranslationsTroubleshootPageHealthCheckEn.internal(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Live Network Health'
+  String get title => 'Live Network Health';
+
+  /// en: 'Active LAN IPs: {count}'
+  String lanInterfaces({required Object count}) => 'Active LAN IPs: ${count}';
+
+  /// en: 'Port {port} · {protocol}'
+  String portProtocol({required Object port, required Object protocol}) => 'Port ${port} · ${protocol}';
+
+  /// en: 'VPN filter: On'
+  String get vpnFilterOn => 'VPN filter: On';
+
+  /// en: 'VPN filter: Off'
+  String get vpnFilterOff => 'VPN filter: Off';
+}
+
 // Path: receiveHistoryPage.entryActions
 class TranslationsReceiveHistoryPageEntryActionsEn {
   TranslationsReceiveHistoryPageEntryActionsEn.internal(this._root);
@@ -1757,6 +1901,168 @@ class TranslationsProgressPageRemainingTimeEn {
   ///
   /// en: '{d}d {h}h {m}m'
   String days({required Object d, required Object h, required Object m}) => '${d}d ${h}h ${m}m';
+}
+
+// Path: webWorkspacePage.webUi
+class TranslationsWebWorkspacePageWebUiEn {
+  TranslationsWebWorkspacePageWebUiEn.internal(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'PulseDrop Workspace'
+  String get brand => 'PulseDrop Workspace';
+
+  /// en: 'Connecting…'
+  String get connecting => 'Connecting…';
+
+  /// en: 'Live Connected'
+  String get connected => 'Live Connected';
+
+  /// en: 'Reconnecting…'
+  String get reconnecting => 'Reconnecting…';
+
+  /// en: 'Session closed'
+  String get closed => 'Session closed';
+
+  /// en: 'Link expired'
+  String get expired => 'Link expired';
+
+  /// en: 'Link invalid or closed'
+  String get invalid => 'Link invalid or closed';
+
+  /// en: 'PIN Required'
+  String get pinTitle => 'PIN Required';
+
+  /// en: 'Enter PIN'
+  String get pinPlaceholder => 'Enter PIN';
+
+  /// en: 'Unlock'
+  String get unlock => 'Unlock';
+
+  /// en: 'Invalid PIN, please retry'
+  String get wrongPin => 'Invalid PIN, please retry';
+
+  /// en: 'Too many incorrect PIN attempts'
+  String get tooManyPin => 'Too many incorrect PIN attempts';
+
+  /// en: 'Send to PC (8 MB Resumable)'
+  String get uploadTitle => 'Send to PC (8 MB Resumable)';
+
+  /// en: 'Device name'
+  String get devicePlaceholder => 'Device name';
+
+  /// en: 'Pick photos, any files, or drop here (8 MB chunked resume)'
+  String get dropHint => 'Pick photos, any files, or drop here (8 MB chunked resume)';
+
+  /// en: 'Photos / Videos'
+  String get pickMedia => 'Photos / Videos';
+
+  /// en: 'Any Files'
+  String get pickFiles => 'Any Files';
+
+  /// en: 'Cancel'
+  String get cancel => 'Cancel';
+
+  /// en: 'Clear'
+  String get clear => 'Clear';
+
+  /// en: 'Send Files'
+  String get sendFiles => 'Send Files';
+
+  /// en: 'Queued'
+  String get queued => 'Queued';
+
+  /// en: 'Uploading'
+  String get sending => 'Uploading';
+
+  /// en: 'Saved on PC'
+  String get finished => 'Saved on PC';
+
+  /// en: 'Failed'
+  String get failed => 'Failed';
+
+  /// en: 'All files saved to PC!'
+  String get uploadOk => 'All files saved to PC!';
+
+  /// en: 'Upload canceled'
+  String get uploadCanceled => 'Upload canceled';
+
+  /// en: 'Waiting for PC confirmation…'
+  String get waitingApproval => 'Waiting for PC confirmation…';
+
+  /// en: 'PC declined the upload'
+  String get uploadDeclined => 'PC declined the upload';
+
+  /// en: 'Files from PC'
+  String get sharedTitle => 'Files from PC';
+
+  /// en: 'Download all (ZIP)'
+  String get downloadZip => 'Download all (ZIP)';
+
+  /// en: 'Download'
+  String get download => 'Download';
+
+  /// en: 'Downloaded {n}x'
+  String downloadedCount({required Object n}) => 'Downloaded ${n}x';
+
+  /// en: 'No files shared from PC yet.'
+  String get noShared => 'No files shared from PC yet.';
+
+  /// en: 'Live Clipboard'
+  String get clipTitle => 'Live Clipboard';
+
+  /// en: 'Auto-write PC clipboard'
+  String get clipAutoOn => 'Auto-write PC clipboard';
+
+  /// en: 'Paste 2FA code, URL, or text to send to PC…'
+  String get clipPlaceholder => 'Paste 2FA code, URL, or text to send to PC…';
+
+  /// en: 'Push to PC'
+  String get clipSend => 'Push to PC';
+
+  /// en: 'No clipboard messages yet.'
+  String get clipEmpty => 'No clipboard messages yet.';
+
+  /// en: 'From PC'
+  String get fromHost => 'From PC';
+
+  /// en: 'From Phone'
+  String get fromPhone => 'From Phone';
+
+  /// en: 'Copy'
+  String get copy => 'Copy';
+
+  /// en: 'Copied to clipboard'
+  String get copied => 'Copied to clipboard';
+
+  /// en: 'Open'
+  String get open => 'Open';
+
+  /// en: 'Expires {time}'
+  String expiresIn({required Object time}) => 'Expires ${time}';
+
+  /// en: 'Active until closed'
+  String get noExpiry => 'Active until closed';
+
+  /// en: 'Retry failed'
+  String get retryFailed => 'Retry failed';
+
+  /// en: 'Reconnect'
+  String get reconnect => 'Reconnect';
+
+  /// en: 'Send'
+  String get tabUpload => 'Send';
+
+  /// en: 'Files'
+  String get tabShared => 'Files';
+
+  /// en: 'Clipboard'
+  String get tabClipboard => 'Clipboard';
+
+  /// en: 'Paste screenshot or files (Ctrl+V)'
+  String get pasteHint => 'Paste screenshot or files (Ctrl+V)';
 }
 
 // Path: webReceivePage.webUpload
@@ -2157,6 +2463,9 @@ class TranslationsDialogsNoFilesEn {
 
   /// en: 'Please select at least one file.'
   String get content => 'Please select at least one file.';
+
+  /// en: 'Send to {alias}'
+  String sendToTitle({required Object alias}) => 'Send to ${alias}';
 }
 
 // Path: dialogs.noPermission
@@ -2296,6 +2605,12 @@ class TranslationsDialogsQrEn {
 
   /// en: 'Open settings'
   String get openSettings => 'Open settings';
+
+  /// en: 'Security & approvals'
+  String get securitySection => 'Security & approvals';
+
+  /// en: 'Use limit'
+  String get useLimitLabel => 'Use limit';
 }
 
 // Path: dialogs.quickActions

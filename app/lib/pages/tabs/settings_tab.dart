@@ -290,8 +290,7 @@ class SettingsTab extends StatelessWidget {
                       AnimatedCrossFade(
                         crossFadeState:
                             vm.serverState != null &&
-                                (vm.serverState!.alias != vm.settings.alias ||
-                                    vm.serverState!.port != vm.settings.port ||
+                                (vm.serverState!.port != vm.settings.port ||
                                     vm.serverState!.https != vm.settings.https)
                             ? CrossFadeState.showSecond
                             : CrossFadeState.showFirst,
@@ -349,21 +348,15 @@ class SettingsTab extends StatelessWidget {
                           name: t.settingsTab.network.alias,
                           controller: vm.aliasController,
                           onChanged: (s) async {
-                            await ref.notifier(settingsProvider).setAlias(s);
+                            await ref.notifier(settingsTabControllerProvider).onAliasChanged(s);
                           },
                           actions: [
                             Tooltip(
                               message: t.settingsTab.network.generateRandomAlias,
                               child: IconButton(
                                 onPressed: () async {
-                                  // Generates random alias
                                   final newAlias = generateRandomAlias();
-
-                                  // Update the TextField with the new alias
-                                  vm.aliasController.text = newAlias;
-
-                                  // Persist the new alias using the settingsProvider
-                                  await ref.notifier(settingsProvider).setAlias(newAlias);
+                                  await ref.notifier(settingsTabControllerProvider).applyAliasNow(newAlias);
                                 },
                                 icon: const Icon(Icons.casino),
                               ),
@@ -380,8 +373,7 @@ class SettingsTab extends StatelessWidget {
                                     newAlias = Platform.localHostname;
                                   }
 
-                                  vm.aliasController.text = newAlias;
-                                  await ref.notifier(settingsProvider).setAlias(newAlias);
+                                  await ref.notifier(settingsTabControllerProvider).applyAliasNow(newAlias);
                                 },
                                 icon: const Icon(Icons.desktop_windows_rounded),
                               ),
@@ -512,7 +504,7 @@ class SettingsTab extends StatelessWidget {
                           padding: const EdgeInsets.only(bottom: 15),
                           child: Text(
                             t.settingsTab.network.portWarning(defaultPort: defaultPort),
-                            style: const TextStyle(color: Colors.grey),
+                            style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
                           ),
                         ),
                       ),
@@ -525,7 +517,7 @@ class SettingsTab extends StatelessWidget {
                           padding: const EdgeInsets.only(bottom: 15),
                           child: Text(
                             t.settingsTab.network.multicastGroupWarning(defaultMulticast: defaultMulticastGroup),
-                            style: const TextStyle(color: Colors.grey),
+                            style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
                           ),
                         ),
                       ),
@@ -621,13 +613,23 @@ class SettingsTab extends StatelessWidget {
                     sigmaX: 20.0,
                     sigmaY: 20.0,
                   ),
-                  child: MoveWindow(
-                    child: SafeArea(
-                      child: Container(
-                        alignment: Alignment.center,
-                        child: Padding(
-                          padding: const EdgeInsets.only(left: 8),
-                          child: Text(t.settingsTab.title, style: Theme.of(context).textTheme.titleLarge, textAlign: TextAlign.center),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.78),
+                      border: Border(
+                        bottom: BorderSide(
+                          color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.55),
+                        ),
+                      ),
+                    ),
+                    child: MoveWindow(
+                      child: SafeArea(
+                        child: Container(
+                          alignment: Alignment.center,
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 8),
+                            child: Text(t.settingsTab.title, style: Theme.of(context).textTheme.titleLarge, textAlign: TextAlign.center),
+                          ),
                         ),
                       ),
                     ),
@@ -645,7 +647,7 @@ class SettingsTab extends StatelessWidget {
 class _SettingsEntry extends StatelessWidget {
   final String label;
   final Widget child;
-  final double trailingWidth;
+  final double? trailingWidth;
 
   const _SettingsEntry({
     required this.label,
@@ -663,10 +665,13 @@ class _SettingsEntry extends StatelessWidget {
             child: Text(label),
           ),
           const SizedBox(width: 10),
-          SizedBox(
-            width: trailingWidth,
-            child: child,
-          ),
+          if (trailingWidth != null)
+            SizedBox(
+              width: trailingWidth,
+              child: child,
+            )
+          else
+            child,
         ],
       ),
     );
@@ -690,29 +695,14 @@ class _BooleanEntry extends StatelessWidget {
     final theme = Theme.of(context);
     return _SettingsEntry(
       label: label,
-      child: Stack(
-        children: [
-          Container(
-            width: double.infinity,
-            height: 50,
-            decoration: BoxDecoration(
-              color: theme.inputDecorationTheme.fillColor,
-              borderRadius: theme.inputDecorationTheme.borderRadius,
-            ),
-          ),
-          Positioned.fill(
-            child: Center(
-              child: Switch(
-                value: value,
-                onChanged: onChanged,
-                activeTrackColor: theme.colorScheme.primary,
-                activeThumbColor: theme.colorScheme.onPrimary,
-                inactiveThumbColor: theme.colorScheme.outline,
-                inactiveTrackColor: theme.colorScheme.surface,
-              ),
-            ),
-          ),
-        ],
+      trailingWidth: null,
+      child: Switch(
+        value: value,
+        onChanged: onChanged,
+        activeTrackColor: theme.colorScheme.primary,
+        activeThumbColor: theme.colorScheme.onPrimary,
+        inactiveThumbColor: theme.colorScheme.outline,
+        inactiveTrackColor: theme.colorScheme.surface,
       ),
     );
   }

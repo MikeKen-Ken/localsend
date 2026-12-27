@@ -1,5 +1,6 @@
 import 'dart:convert' show jsonDecode, utf8;
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:common/model/file_type.dart';
@@ -115,6 +116,60 @@ class AddBinaryAction extends ReduxAction<SelectedSendingFilesNotifier, List<Cro
   }
 }
 
+String _dedupKey(CrossFile file) => file.path ?? '${file.name}:${file.size}';
+
+class _ScannedDirectoryFile {
+  final String relativeName;
+  final String path;
+  final int size;
+  final DateTime lastModified;
+  final DateTime lastAccessed;
+
+  const _ScannedDirectoryFile({
+    required this.relativeName,
+    required this.path,
+    required this.size,
+    required this.lastModified,
+    required this.lastAccessed,
+  });
+}
+
+Future<List<_ScannedDirectoryFile>> _scanDirectoryIsolate(String directoryPath) async {
+  final results = <_ScannedDirectoryFile>[];
+  final directoryName = p.basename(directoryPath);
+  final sendIgnore = SendIgnore();
+  await for (final entity in Directory(directoryPath).list(recursive: true, followLinks: false)) {
+    if (entity is File) {
+      final innerRelative = p.relative(entity.path, from: directoryPath).replaceAll('\\', '/');
+      final relative = '$directoryName/$innerRelative';
+      try {
+        if (sendIgnore.isIgnoreFile(p.basename(entity.path))) {
+          sendIgnore.loadIgnoreContent(
+            parentPath: innerRelative.contains('/') ? p.dirname(innerRelative) : null,
+            ignoreContents: await entity.readAsLines(),
+          );
+          continue;
+        } else if (sendIgnore.isIgnored(innerRelative)) {
+          continue;
+        }
+
+        results.add(
+          _ScannedDirectoryFile(
+            relativeName: relative,
+            path: entity.path,
+            size: entity.lengthSync(),
+            lastModified: entity.lastModifiedSync().toUtc(),
+            lastAccessed: entity.lastAccessedSync().toUtc(),
+          ),
+        );
+      } on FileSystemException {
+        continue;
+      }
+    }
+  }
+  return results;
+}
+
 /// Adds one or more files to the list.
 class AddFilesAction<T> extends AsyncReduxAction<SelectedSendingFilesNotifier, List<CrossFile>> {
   final Iterable<T> files;
@@ -127,14 +182,16 @@ class AddFilesAction<T> extends AsyncReduxAction<SelectedSendingFilesNotifier, L
 
   @override
   Future<List<CrossFile>> reduce() async {
+    final existingKeys = <String>{
+      for (final f in state) _dedupKey(f),
+    };
     final newFiles = <CrossFile>[];
     for (final file in files) {
       // we do it sequential because there are bugs
       //  https://github.com/fluttercandies/flutter_photo_manager/issues/589
 
       final crossFile = await converter(file);
-      final isAlreadySelect = state.any((element) => element.isSameFile(otherFile: crossFile));
-      if (!isAlreadySelect) {
+      if (existingKeys.add(_dedupKey(crossFile))) {
         newFiles.add(crossFile);
       }
     }
@@ -153,47 +210,33 @@ class AddDirectoryAction extends AsyncReduxAction<SelectedSendingFilesNotifier, 
 
   @override
   Future<List<CrossFile>> reduce() async {
-    _logger.info('Reading files in $directoryPath');
+    final targetPath = directoryPath;
+    _logger.info('Reading files in $targetPath');
+    final scanned = await Isolate.run(() => _scanDirectoryIsolate(targetPath));
+    final existingKeys = <String>{
+      for (final f in state) _dedupKey(f),
+    };
     final newFiles = <CrossFile>[];
-    final directoryName = p.basename(directoryPath);
-    final sendIgnore = SendIgnore();
-    await for (final entity in Directory(directoryPath).list(recursive: true)) {
-      if (entity is File) {
-        final innerRelative = p.relative(entity.path, from: directoryPath).replaceAll('\\', '/');
-        final relative = '$directoryName/$innerRelative';
-        if (sendIgnore.isIgnoreFile(p.basename(entity.path))) {
-          sendIgnore.loadIgnoreContent(
-            parentPath: innerRelative.contains('/') ? p.dirname(innerRelative) : null,
-            ignoreContents: await entity.readAsLines(),
-          );
-          _logger.info('Loaded ignore file: $innerRelative');
-          continue;
-        } else if (sendIgnore.isIgnored(innerRelative)) {
-          _logger.info('Ignored: $innerRelative');
-          continue;
-        }
-
-        _logger.info('Add file $relative');
-
-        final fileType = relative.guessFileType();
-        final file = CrossFile(
-          name: relative,
-          fileType: fileType,
-          size: entity.lengthSync(),
+    for (final item in scanned) {
+      if (!existingKeys.add(item.path)) {
+        continue;
+      }
+      newFiles.add(
+        CrossFile(
+          name: item.relativeName,
+          fileType: item.relativeName.guessFileType(),
+          size: item.size,
           thumbnail: null,
           asset: null,
-          path: entity.path,
+          path: item.path,
           bytes: null,
-          lastModified: entity.lastModifiedSync().toUtc(),
-          lastAccessed: entity.lastAccessedSync().toUtc(),
-        );
-
-        final isAlreadySelect = state.any((element) => element.isSameFile(otherFile: file));
-        if (!isAlreadySelect) {
-          newFiles.add(file);
-        }
-      }
+          lastModified: item.lastModified,
+          lastAccessed: item.lastAccessed,
+        ),
+      );
     }
+
+    _logger.info('Added ${newFiles.length} file(s) from $directoryPath');
 
     return List.unmodifiable([
       ...state,
@@ -224,6 +267,10 @@ class AddAndroidDirectoryAction extends AsyncReduxAction<SelectedSendingFilesNot
       return state;
     }
 
+    final existingKeys = <String>{
+      for (final f in state) _dedupKey(f),
+    };
+
     for (final file in result.files) {
       final relative = ContentUriHelper.guessRelativePathFromPickedFileContentUri(
         folderContentUri: result.directoryUri,
@@ -249,8 +296,7 @@ class AddAndroidDirectoryAction extends AsyncReduxAction<SelectedSendingFilesNot
         lastAccessed: null,
       );
 
-      final isAlreadySelect = state.any((element) => element.isSameFile(otherFile: crossFile));
-      if (!isAlreadySelect) {
+      if (existingKeys.add(_dedupKey(crossFile))) {
         newFiles.add(crossFile);
       }
     }

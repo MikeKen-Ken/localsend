@@ -273,4 +273,52 @@ void main() {
     expect(progressBarRebuilds, greaterThan(0));
     expect(peerHeaderRebuilds, 0);
   });
+
+  testWidgets('applies tabular figures on mini bar status text without 360dp overflow', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final progress = ProgressNotifier();
+    addTearDown(progress.dispose);
+    final sendNotifier = _StubSendNotifier({
+      's1': _sendSession(sessionId: 's1', alias: 'Very Long Device Name On Narrow Phone', status: SessionStatus.sending),
+    });
+
+    progress.setProgress(
+      sessionId: 's1',
+      fileId: 'f-s1',
+      progress: 0.5,
+      fileSize: 1024 * 1024,
+    );
+
+    await tester.pumpWidget(
+      RefenaScope(
+        overrides: [
+          serverProvider.overrideWithNotifier((_) => _StubServerService(null)),
+          sendProvider.overrideWithNotifier((_) => sendNotifier),
+          progressProvider.overrideWithNotifier((_) => progress),
+          favoritesProvider.overrideWithNotifier((_) => _StubFavoritesService()),
+        ],
+        child: TranslationProvider(
+          child: MaterialApp(
+            theme: getTheme(ColorMode.localsend, Brightness.dark, null),
+            home: const Scaffold(
+              body: Align(
+                alignment: Alignment.bottomCenter,
+                child: ActiveTransferMiniBar(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    final statusFinder = find.textContaining('50%');
+    expect(statusFinder, findsOneWidget);
+    final statusWidget = tester.widget<Text>(statusFinder);
+    expect(statusWidget.style?.fontFeatures, contains(const FontFeature.tabularFigures()));
+  });
 }

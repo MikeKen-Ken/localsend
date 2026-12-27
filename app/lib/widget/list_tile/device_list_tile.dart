@@ -1,5 +1,6 @@
 import 'package:common/model/device.dart';
 import 'package:flutter/material.dart';
+import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/widget/custom_progress_bar.dart';
 import 'package:localsend_app/widget/device_avatar.dart';
 import 'package:localsend_app/widget/device_bage.dart';
@@ -17,6 +18,7 @@ class DeviceListTile extends StatelessWidget {
   final double? progress;
   final VoidCallback? onTap;
   final VoidCallback? onFavoriteTap;
+  final VoidCallback? onPasteSend;
   final bool useLocalAvatarFile;
   final int localAvatarRevision;
 
@@ -28,6 +30,7 @@ class DeviceListTile extends StatelessWidget {
     this.progress,
     this.onTap,
     this.onFavoriteTap,
+    this.onPasteSend,
     this.useLocalAvatarFile = false,
     this.localAvatarRevision = 0,
   });
@@ -38,6 +41,35 @@ class DeviceListTile extends StatelessWidget {
     final isLight = Theme.of(context).brightness == Brightness.light;
     final badgeBg = isLight ? colorScheme.primaryContainer.withValues(alpha: 0.65) : colorScheme.surfaceContainerHighest;
     final badgeFg = isLight ? colorScheme.onPrimaryContainer : colorScheme.onSurfaceVariant;
+    final Widget? trailing;
+    if (onPasteSend != null || onFavoriteTap != null) {
+      trailing = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (onPasteSend != null)
+            IconButton(
+              key: ValueKey('device-paste-send-${device.fingerprint}'),
+              tooltip: t.sendTab.quickPasteSend,
+              icon: Icon(
+                Icons.content_paste_go_rounded,
+                color: colorScheme.primary,
+              ),
+              onPressed: onPasteSend,
+            ),
+          if (onFavoriteTap != null)
+            IconButton(
+              icon: Icon(
+                isFavorite ? Icons.favorite : Icons.favorite_border,
+                color: isFavorite ? colorScheme.primary : colorScheme.onSurfaceVariant,
+              ),
+              onPressed: onFavoriteTap,
+            ),
+        ],
+      );
+    } else {
+      trailing = null;
+    }
+
     return CustomListTile(
       icon: DeviceAvatar(
         key: ValueKey('avatar-${device.fingerprint}'),
@@ -46,15 +78,7 @@ class DeviceListTile extends StatelessWidget {
         localAvatarRevision: localAvatarRevision,
       ),
       title: Text(nameOverride ?? device.alias, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
-      trailing: onFavoriteTap != null
-          ? IconButton(
-              icon: Icon(
-                isFavorite ? Icons.favorite : Icons.favorite_border,
-                color: isFavorite ? colorScheme.primary : colorScheme.onSurfaceVariant,
-              ),
-              onPressed: onFavoriteTap,
-            )
-          : null,
+      trailing: trailing,
       subTitle: Wrap(
         runSpacing: 8,
         spacing: 8,

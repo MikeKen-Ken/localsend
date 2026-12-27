@@ -143,8 +143,10 @@ class PickFileAction extends AsyncGlobalAction {
 }
 
 Future<void> _pickFiles(BuildContext context, Ref ref) async {
+  var showedLoading = false;
   if (checkPlatform([TargetPlatform.android])) {
     // On android, the files are copied to the cache which takes some time.
+    showedLoading = true;
     // ignore: unawaited_futures
     showDialog(
       context: context,
@@ -183,12 +185,14 @@ Future<void> _pickFiles(BuildContext context, Ref ref) async {
       return;
     }
 
-    // ignore: use_build_context_synchronously
-    await showDialog(context: context, builder: (_) => const NoPermissionDialog());
+    if (context.mounted) {
+      await showDialog(context: context, builder: (_) => const NoPermissionDialog());
+    }
     _logger.warning('Failed to pick files', e);
   } finally {
-    // ignore: use_build_context_synchronously
-    Routerino.context.popUntilRoot(); // remove loading dialog
+    if (showedLoading && context.mounted) {
+      Navigator.of(context, rootNavigator: true).pop(); // remove loading dialog
+    }
   }
 }
 
@@ -205,6 +209,7 @@ Future<void> _pickFolder(BuildContext context, Ref ref) async {
     return;
   }
 
+  var showedLoading = true;
   // ignore: unawaited_futures
   showDialog(
     context: context,
@@ -233,11 +238,13 @@ Future<void> _pickFolder(BuildContext context, Ref ref) async {
     }
 
     _logger.warning('Failed to pick directory', e);
-    // ignore: use_build_context_synchronously
-    await showDialog(context: context, builder: (_) => const NoPermissionDialog());
+    if (context.mounted) {
+      await showDialog(context: context, builder: (_) => const NoPermissionDialog());
+    }
   } finally {
-    // ignore: use_build_context_synchronously
-    Routerino.context.popUntilRoot(); // remove loading dialog
+    if (showedLoading && context.mounted) {
+      Navigator.of(context, rootNavigator: true).pop(); // remove loading dialog
+    }
   }
 }
 

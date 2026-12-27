@@ -21,6 +21,8 @@ class ZoomDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final width = MediaQuery.of(context).size.width * .80;
     final fontSize = width / 400 * 48;
+    final tokens = context.pulseTokens;
+    final colorScheme = Theme.of(context).colorScheme;
 
     final WebSendState? webSendState;
     if (listenIncomingWebSendRequests) {
@@ -42,7 +44,7 @@ class ZoomDialog extends StatelessWidget {
               child: Text(
                 label,
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: fontSize),
+                style: PulseTypography.tabular(TextStyle(fontSize: fontSize)),
               ),
             ),
           ),
@@ -51,9 +53,26 @@ class ZoomDialog extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.all(8.0),
               child: FittedBox(
-                fit: BoxFit.fill,
+                fit: BoxFit.scaleDown,
                 clipBehavior: Clip.antiAlias,
-                child: Text('🔑 $pin', textAlign: TextAlign.center, style: const TextStyle(fontSize: 100)),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.key_rounded,
+                      size: 40,
+                      color: colorScheme.primary,
+                    ),
+                    const SizedBox(width: 12),
+                    Text(
+                      pin!,
+                      textAlign: TextAlign.center,
+                      style: PulseTypography.tabular(
+                        const TextStyle(fontSize: 44, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           if (listenIncomingWebSendRequests && webSendState != null)
@@ -65,7 +84,7 @@ class ZoomDialog extends StatelessWidget {
                     padding: const EdgeInsets.only(top: 5),
                     child: Text(
                       t.webSharePage.pendingRequests(n: pending),
-                      style: TextStyle(color: Theme.of(context).colorScheme.warning),
+                      style: PulseTypography.tabular(TextStyle(color: tokens.warning)),
                       textAlign: TextAlign.center,
                     ),
                   );

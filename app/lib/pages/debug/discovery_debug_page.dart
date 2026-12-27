@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/provider/logging/discovery_logs_provider.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/widget/copyable_text.dart';
@@ -16,6 +17,7 @@ class DiscoveryDebugPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final ref = context.ref;
     final logs = ref.watch(discoveryLoggerProvider);
+    final tokens = context.pulseTokens;
     return Scaffold(
       appBar: basicLocalSendAppbar('Discovery Debugging'),
       body: ResponsiveListView(
@@ -23,12 +25,12 @@ class DiscoveryDebugPage extends StatelessWidget {
         children: [
           Row(
             children: [
-              ElevatedButton(
+              FilledButton(
                 onPressed: () => ref.redux(nearbyDevicesProvider).dispatch(StartMulticastScan()),
                 child: const Text('Announce'),
               ),
               const SizedBox(width: 20),
-              ElevatedButton(
+              OutlinedButton(
                 onPressed: () => ref.notifier(discoveryLoggerProvider).clear(),
                 child: const Text('Clear'),
               ),
@@ -39,9 +41,11 @@ class DiscoveryDebugPage extends StatelessWidget {
             (log) => CopyableText(
               prefix: TextSpan(
                 text: '[${_dateFormat.format(log.timestamp)}] ',
-                style: const TextStyle(
-                  color: Colors.green,
-                  fontWeight: FontWeight.bold,
+                style: PulseTypography.mono(
+                  TextStyle(
+                    color: tokens.success,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
               name: log.log,

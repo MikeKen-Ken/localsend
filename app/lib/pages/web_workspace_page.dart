@@ -33,11 +33,11 @@ import 'package:localsend_app/widget/dialogs/pin_dialog.dart';
 import 'package:localsend_app/widget/dialogs/qr_dialog.dart';
 import 'package:localsend_app/widget/dialogs/zoom_dialog.dart';
 import 'package:localsend_app/widget/local_ip_selector.dart';
+import 'package:localsend_app/widget/pulse_qr_card.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
 import 'package:localsend_app/widget/short_code_entry_card.dart';
 import 'package:pasteboard/pasteboard.dart';
 import 'package:path/path.dart' as p;
-import 'package:pretty_qr_code/pretty_qr_code.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -53,11 +53,12 @@ class WebWorkspacePage extends StatefulWidget {
   State<WebWorkspacePage> createState() => _WebWorkspacePageState();
 }
 
-class _WebWorkspacePageState extends State<WebWorkspacePage> with Refena {
+class _WebWorkspacePageState extends State<WebWorkspacePage> with Refena, SingleTickerProviderStateMixin {
   _PageStatus _pageStatus = _PageStatus.initializing;
   String? _error;
   int _selectedIpIndex = 0;
   final TextEditingController _clipController = TextEditingController();
+  late final TabController _tabController = TabController(length: 3, vsync: this);
 
   @override
   void initState() {
@@ -67,6 +68,7 @@ class _WebWorkspacePageState extends State<WebWorkspacePage> with Refena {
 
   @override
   void dispose() {
+    _tabController.dispose();
     _clipController.dispose();
     super.dispose();
   }
@@ -195,6 +197,35 @@ class _WebWorkspacePageState extends State<WebWorkspacePage> with Refena {
     return results;
   }
 
+  bool _isEditableFocused() {
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    if (focusContext == null) {
+      return false;
+    }
+    if (focusContext.widget is EditableText) {
+      return true;
+    }
+    return focusContext.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  Future<void> _handleShortcutPaste() async {
+    if (_isEditableFocused()) {
+      return;
+    }
+    if (_tabController.index == 2) {
+      final textData = await Clipboard.getData(Clipboard.kTextPlain);
+      final text = textData?.text;
+      if (text != null && text.trim().isNotEmpty) {
+        ref.notifier(serverProvider).pushWebWorkspaceClipboard(text);
+        if (mounted) {
+          context.showSnackBar(t.webWorkspacePage.pastedToClipboard);
+        }
+        return;
+      }
+    }
+    await _pasteClipboardToShare();
+  }
+
   Future<void> _pasteClipboardToShare() async {
     final textData = await Clipboard.getData(Clipboard.kTextPlain);
     if (textData?.text != null && textData!.text!.trim().isNotEmpty) {
@@ -213,7 +244,7 @@ class _WebWorkspacePageState extends State<WebWorkspacePage> with Refena {
         ),
       ]);
       if (mounted) {
-        context.showSnackBar(t.webWorkspacePage.tabShare);
+        context.showSnackBar(t.webWorkspacePage.pastedToShare);
       }
       return;
     }
@@ -242,6 +273,9 @@ class _WebWorkspacePageState extends State<WebWorkspacePage> with Refena {
           lastAccessed: null,
         ),
       ]);
+      if (mounted) {
+        context.showSnackBar(t.webWorkspacePage.pastedToShare);
+      }
       return;
     }
 
@@ -249,6 +283,9 @@ class _WebWorkspacePageState extends State<WebWorkspacePage> with Refena {
     if (files.isNotEmpty) {
       final converted = await Future.wait(files.map((e) => CrossFileConverters.convertXFile(XFile(e))));
       ref.notifier(serverProvider).addWebWorkspaceSharedFiles(converted);
+      if (mounted) {
+        context.showSnackBar(t.webWorkspacePage.pastedToShare);
+      }
       return;
     }
 
@@ -285,8 +322,8 @@ class _WebWorkspacePageState extends State<WebWorkspacePage> with Refena {
   Widget build(BuildContext context) {
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyV, control: true): _pasteClipboardToShare,
-        const SingleActivator(LogicalKeyboardKey.keyV, meta: true): _pasteClipboardToShare,
+        const SingleActivator(LogicalKeyboardKey.keyV, control: true): _handleShortcutPaste,
+        const SingleActivator(LogicalKeyboardKey.keyV, meta: true): _handleShortcutPaste,
       },
       child: Focus(
         autofocus: true,
@@ -317,7 +354,7 @@ class _WebWorkspacePageState extends State<WebWorkspacePage> with Refena {
                               style: Theme.of(context).textTheme.titleMedium,
                             ),
                           ] else ...[
-                            const Icon(Icons.error_outline, size: 48, color: Colors.red),
+                            Icon(Icons.error_outline, size: 48, color: context.pulseTokens.danger),
                             const SizedBox(height: 12),
                             Text(t.webWorkspacePage.error, style: Theme.of(context).textTheme.titleMedium),
                             if (_error != null) ...[
@@ -365,6 +402,7 @@ class _WebWorkspacePageState extends State<WebWorkspacePage> with Refena {
                     effectivePort: effectivePort,
                     effectiveHttps: effectiveHttps,
                     serverHttpsWarning: serverSnapshot.https && !useBrowserHttp,
+                    tabController: _tabController,
                     onExpired: () {
                       if (mounted) {
                         setState(() {});
@@ -430,6 +468,7 @@ class WebWorkspaceBody extends StatelessWidget {
   final int effectivePort;
   final bool effectiveHttps;
   final bool serverHttpsWarning;
+  final TabController? tabController;
   final VoidCallback? onExpired;
   final TextEditingController? clipboardController;
   final ValueChanged<int> onSelectIp;
@@ -459,6 +498,7 @@ class WebWorkspaceBody extends StatelessWidget {
     required this.effectivePort,
     required this.effectiveHttps,
     this.serverHttpsWarning = false,
+    this.tabController,
     this.onExpired,
     this.clipboardController,
     required this.onSelectIp,
@@ -516,23 +556,25 @@ class WebWorkspaceBody extends StatelessWidget {
       onTogglePin: onTogglePin,
     );
 
-    final rightTabs = _WorkspaceTabsPanel(
-      state: state,
-      clipboardController: clipboardController,
-      onToggleAutoAcceptUploads: onToggleAutoAcceptUploads,
-      onToggleAutoCopyClipboard: onToggleAutoCopyClipboard,
-      onAddFiles: onAddFiles,
-      onAddFolder: onAddFolder,
-      onPasteShare: onPasteShare,
-      onClearShared: onClearShared,
-      onRemoveShared: onRemoveShared,
-      onOpenReceiveFolder: onOpenReceiveFolder,
-      onAcceptUpload: onAcceptUpload,
-      onDeclineUpload: onDeclineUpload,
-      onPushCurrentClipboard: onPushCurrentClipboard,
-      onSendClipboardText: onSendClipboardText,
-      onClearClipboard: onClearClipboard,
-    );
+    Widget buildTabsPanel({required bool isNarrowNested}) => _WorkspaceTabsPanel(
+          state: state,
+          tabController: tabController,
+          isNarrowNested: isNarrowNested,
+          clipboardController: clipboardController,
+          onToggleAutoAcceptUploads: onToggleAutoAcceptUploads,
+          onToggleAutoCopyClipboard: onToggleAutoCopyClipboard,
+          onAddFiles: onAddFiles,
+          onAddFolder: onAddFolder,
+          onPasteShare: onPasteShare,
+          onClearShared: onClearShared,
+          onRemoveShared: onRemoveShared,
+          onOpenReceiveFolder: onOpenReceiveFolder,
+          onAcceptUpload: onAcceptUpload,
+          onDeclineUpload: onDeclineUpload,
+          onPushCurrentClipboard: onPushCurrentClipboard,
+          onSendClipboardText: onSendClipboardText,
+          onClearClipboard: onClearClipboard,
+        );
 
     final bottomPad = 20 + getNavBarPadding(context);
 
@@ -552,7 +594,7 @@ class WebWorkspaceBody extends StatelessWidget {
                       child: SingleChildScrollView(child: leftColumn),
                     ),
                     const SizedBox(width: 20),
-                    Expanded(child: rightTabs),
+                    Expanded(child: buildTabsPanel(isNarrowNested: false)),
                   ],
                 ),
               ),
@@ -570,7 +612,7 @@ class WebWorkspaceBody extends StatelessWidget {
                 children: [
                   leftColumn,
                   const SizedBox(height: 16),
-                  SizedBox(height: 520, child: rightTabs),
+                  buildTabsPanel(isNarrowNested: true),
                 ],
               ),
             ),
@@ -625,7 +667,10 @@ class _ConnectionPanel extends StatelessWidget {
               children: [
                 Chip(
                   avatar: const Icon(Icons.devices, size: 16),
-                  label: Text(t.webWorkspacePage.connectedCount(n: state.connectedClients.length)),
+                  label: Text(
+                    t.webWorkspacePage.connectedCount(n: state.connectedClients.length),
+                    style: PulseTypography.tabular(const TextStyle()),
+                  ),
                   visualDensity: VisualDensity.compact,
                 ),
                 Chip(
@@ -634,6 +679,7 @@ class _ConnectionPanel extends StatelessWidget {
                       up: state.totalBytesUp.asReadableFileSize,
                       down: state.totalBytesDown.asReadableFileSize,
                     ),
+                    style: PulseTypography.tabular(const TextStyle()),
                   ),
                   visualDensity: VisualDensity.compact,
                 ),
@@ -666,7 +712,9 @@ class _ConnectionPanel extends StatelessWidget {
             if (primaryUrl != null) ...[
               const SizedBox(height: 14),
               Center(
-                child: InkWell(
+                child: PulseQrCard(
+                  data: primaryUrl!,
+                  size: 156,
                   onTap: () async {
                     await showDialog(
                       context: context,
@@ -677,18 +725,6 @@ class _ConnectionPanel extends StatelessWidget {
                       ),
                     );
                   },
-                  child: Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: colorScheme.outlineVariant),
-                    ),
-                    child: _CachedQrView(
-                      data: primaryUrl!,
-                      size: 156,
-                    ),
-                  ),
                 ),
               ),
             ],
@@ -786,8 +822,10 @@ class _ConnectionPanel extends StatelessWidget {
   }
 }
 
-class _WorkspaceTabsPanel extends StatelessWidget {
+class _WorkspaceTabsPanel extends StatefulWidget {
   final WebWorkspaceState state;
+  final TabController? tabController;
+  final bool isNarrowNested;
   final TextEditingController? clipboardController;
   final ValueChanged<bool> onToggleAutoAcceptUploads;
   final ValueChanged<bool> onToggleAutoCopyClipboard;
@@ -805,6 +843,8 @@ class _WorkspaceTabsPanel extends StatelessWidget {
 
   const _WorkspaceTabsPanel({
     required this.state,
+    this.tabController,
+    required this.isNarrowNested,
     this.clipboardController,
     required this.onToggleAutoAcceptUploads,
     required this.onToggleAutoCopyClipboard,
@@ -822,52 +862,100 @@ class _WorkspaceTabsPanel extends StatelessWidget {
   });
 
   @override
+  State<_WorkspaceTabsPanel> createState() => _WorkspaceTabsPanelState();
+}
+
+class _WorkspaceTabsPanelState extends State<_WorkspaceTabsPanel> with SingleTickerProviderStateMixin {
+  TabController? _ownedController;
+
+  TabController get _controller => widget.tabController ?? (_ownedController ??= TabController(length: 3, vsync: this));
+
+  @override
+  void dispose() {
+    _ownedController?.dispose();
+    super.dispose();
+  }
+
+  Widget _buildActiveTab(int index, {required bool shrinkWrap}) {
+    switch (index) {
+      case 0:
+        return _SharedTab(
+          state: widget.state,
+          shrinkWrap: shrinkWrap,
+          onAddFiles: widget.onAddFiles,
+          onAddFolder: widget.onAddFolder,
+          onPasteShare: widget.onPasteShare,
+          onClearShared: widget.onClearShared,
+          onRemoveShared: widget.onRemoveShared,
+        );
+      case 1:
+        return _ReceivedTab(
+          state: widget.state,
+          shrinkWrap: shrinkWrap,
+          onToggleAutoAcceptUploads: widget.onToggleAutoAcceptUploads,
+          onOpenReceiveFolder: widget.onOpenReceiveFolder,
+          onAcceptUpload: widget.onAcceptUpload,
+          onDeclineUpload: widget.onDeclineUpload,
+        );
+      default:
+        return _ClipboardTab(
+          state: widget.state,
+          shrinkWrap: shrinkWrap,
+          controller: widget.clipboardController,
+          onToggleAutoCopyClipboard: widget.onToggleAutoCopyClipboard,
+          onPushCurrentClipboard: widget.onPushCurrentClipboard,
+          onSendClipboardText: widget.onSendClipboardText,
+          onClearClipboard: widget.onClearClipboard,
+        );
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return DefaultTabController(
-      length: 3,
-      child: Card(
+    final controller = _controller;
+    final tabBar = TabBar(
+      controller: controller,
+      labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+      tabs: [
+        _WorkspaceTab(label: '${t.webWorkspacePage.tabShare} (${widget.state.sharedFiles.length})'),
+        _WorkspaceTab(label: '${t.webWorkspacePage.tabReceived} (${widget.state.receivedFiles.length})'),
+        _WorkspaceTab(label: '${t.webWorkspacePage.tabClipboard} (${widget.state.clipboardEntries.length})'),
+      ],
+    );
+
+    if (widget.isNarrowNested) {
+      return Card(
         clipBehavior: Clip.antiAlias,
         child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            TabBar(
-              labelPadding: const EdgeInsets.symmetric(horizontal: 4),
-              tabs: [
-                _WorkspaceTab(label: '${t.webWorkspacePage.tabShare} (${state.sharedFiles.length})'),
-                _WorkspaceTab(label: '${t.webWorkspacePage.tabReceived} (${state.receivedFiles.length})'),
-                _WorkspaceTab(label: '${t.webWorkspacePage.tabClipboard} (${state.clipboardEntries.length})'),
-              ],
-            ),
-            Expanded(
-              child: TabBarView(
-                children: [
-                  _SharedTab(
-                    state: state,
-                    onAddFiles: onAddFiles,
-                    onAddFolder: onAddFolder,
-                    onPasteShare: onPasteShare,
-                    onClearShared: onClearShared,
-                    onRemoveShared: onRemoveShared,
-                  ),
-                  _ReceivedTab(
-                    state: state,
-                    onToggleAutoAcceptUploads: onToggleAutoAcceptUploads,
-                    onOpenReceiveFolder: onOpenReceiveFolder,
-                    onAcceptUpload: onAcceptUpload,
-                    onDeclineUpload: onDeclineUpload,
-                  ),
-                  _ClipboardTab(
-                    state: state,
-                    controller: clipboardController,
-                    onToggleAutoCopyClipboard: onToggleAutoCopyClipboard,
-                    onPushCurrentClipboard: onPushCurrentClipboard,
-                    onSendClipboardText: onSendClipboardText,
-                    onClearClipboard: onClearClipboard,
-                  ),
-                ],
-              ),
+            tabBar,
+            AnimatedBuilder(
+              animation: controller,
+              builder: (context, _) => _buildActiveTab(controller.index, shrinkWrap: true),
             ),
           ],
         ),
+      );
+    }
+
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          tabBar,
+          Expanded(
+            child: TabBarView(
+              controller: controller,
+              children: [
+                _buildActiveTab(0, shrinkWrap: false),
+                _buildActiveTab(1, shrinkWrap: false),
+                _buildActiveTab(2, shrinkWrap: false),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -891,6 +979,7 @@ class _WorkspaceTab extends StatelessWidget {
 
 class _SharedTab extends StatelessWidget {
   final WebWorkspaceState state;
+  final bool shrinkWrap;
   final VoidCallback onAddFiles;
   final VoidCallback onAddFolder;
   final VoidCallback onPasteShare;
@@ -899,6 +988,7 @@ class _SharedTab extends StatelessWidget {
 
   const _SharedTab({
     required this.state,
+    this.shrinkWrap = false,
     required this.onAddFiles,
     required this.onAddFolder,
     required this.onPasteShare,
@@ -909,9 +999,41 @@ class _SharedTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final items = state.sharedFiles.values.toList();
+    final listWidget = items.isEmpty
+        ? Padding(
+            padding: const EdgeInsets.symmetric(vertical: 28),
+            child: Center(child: Text(t.webWorkspacePage.noSharedFiles)),
+          )
+        : ListView.separated(
+            shrinkWrap: shrinkWrap,
+            physics: shrinkWrap ? const NeverScrollableScrollPhysics() : null,
+            itemCount: items.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 6),
+            itemBuilder: (context, idx) {
+              final item = items[idx];
+              return ListTile(
+                dense: true,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+                ),
+                title: Text(item.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(
+                  '${item.size.asReadableFileSize} · ${t.webSharePage.downloadedCount(n: item.downloadCount)}',
+                  style: PulseTypography.tabular(const TextStyle()),
+                ),
+                trailing: IconButton(
+                  icon: const Icon(Icons.close, size: 18),
+                  onPressed: () => onRemoveShared(item.id),
+                ),
+              );
+            },
+          );
+
     return Padding(
       padding: const EdgeInsets.all(14),
       child: Column(
+        mainAxisSize: shrinkWrap ? MainAxisSize.min : MainAxisSize.max,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Wrap(
@@ -946,32 +1068,7 @@ class _SharedTab extends StatelessWidget {
             style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
           ),
           const SizedBox(height: 10),
-          Expanded(
-            child: items.isEmpty
-                ? Center(child: Text(t.webWorkspacePage.noSharedFiles))
-                : ListView.separated(
-                    itemCount: items.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 6),
-                    itemBuilder: (context, idx) {
-                      final item = items[idx];
-                      return ListTile(
-                        dense: true,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
-                        ),
-                        title: Text(item.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Text(
-                          '${item.size.asReadableFileSize} · ${t.webSharePage.downloadedCount(n: item.downloadCount)}',
-                        ),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.close, size: 18),
-                          onPressed: () => onRemoveShared(item.id),
-                        ),
-                      );
-                    },
-                  ),
-          ),
+          if (shrinkWrap) listWidget else Expanded(child: listWidget),
         ],
       ),
     );
@@ -980,6 +1077,7 @@ class _SharedTab extends StatelessWidget {
 
 class _ReceivedTab extends StatelessWidget {
   final WebWorkspaceState state;
+  final bool shrinkWrap;
   final ValueChanged<bool> onToggleAutoAcceptUploads;
   final VoidCallback onOpenReceiveFolder;
   final ValueChanged<String> onAcceptUpload;
@@ -987,6 +1085,7 @@ class _ReceivedTab extends StatelessWidget {
 
   const _ReceivedTab({
     required this.state,
+    this.shrinkWrap = false,
     required this.onToggleAutoAcceptUploads,
     required this.onOpenReceiveFolder,
     required this.onAcceptUpload,
@@ -996,9 +1095,153 @@ class _ReceivedTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final items = state.receivedFiles.values.toList().reversed.toList();
+    final colorScheme = Theme.of(context).colorScheme;
+    final tokens = context.pulseTokens;
+    final listWidget = items.isEmpty
+        ? Padding(
+            padding: const EdgeInsets.symmetric(vertical: 28),
+            child: Center(child: Text(t.webWorkspacePage.noReceivedFiles)),
+          )
+        : ListView.separated(
+            shrinkWrap: shrinkWrap,
+            physics: shrinkWrap ? const NeverScrollableScrollPhysics() : null,
+            itemCount: items.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 8),
+            itemBuilder: (context, idx) {
+              final item = items[idx];
+              return Card(
+                margin: EdgeInsets.zero,
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(item.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          ),
+                          Text(
+                            item.size.asReadableFileSize,
+                            style: PulseTypography.tabular(Theme.of(context).textTheme.bodySmall ?? const TextStyle()),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${item.senderLabel} (${item.senderIp})',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+                      ),
+                      if (item.status == FileStatus.sending) ...[
+                        const SizedBox(height: 6),
+                        Builder(
+                          builder: (context) {
+                            Widget buildBar(double value) => LinearProgressIndicator(
+                                  value: value,
+                                  minHeight: 6,
+                                  borderRadius: BorderRadius.circular(tokens.radiusPill),
+                                  backgroundColor: colorScheme.surfaceContainerHighest,
+                                  color: colorScheme.primary,
+                                );
+                            final hasRefenaScope = context.findAncestorWidgetOfExactType<RefenaScope>() != null;
+                            if (!hasRefenaScope) {
+                              return buildBar(item.progress);
+                            }
+                            return Consumer(
+                              builder: (context, ref) {
+                                final liveProgress = ref.watch(progressProvider).getProgress(
+                                      sessionId: 'web_workspace',
+                                      fileId: item.id,
+                                    );
+                                final effectiveProgress = liveProgress > 0 ? liveProgress : item.progress;
+                                final displayedBytes = (item.size > 0 && effectiveProgress > 0)
+                                    ? (effectiveProgress * item.size).round()
+                                    : item.savedBytes;
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    buildBar(effectiveProgress),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      '${displayedBytes.asReadableFileSize} / ${item.size.asReadableFileSize}',
+                                      style: PulseTypography.tabular(
+                                        Theme.of(context).textTheme.bodySmall?.copyWith(
+                                              color: colorScheme.onSurfaceVariant,
+                                            ) ??
+                                            TextStyle(color: colorScheme.onSurfaceVariant),
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
+                            );
+                          },
+                        ),
+                      ],
+                      if (item.sha256 != null && item.sha256!.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        ActionChip(
+                          avatar: const Icon(Icons.verified_outlined, size: 14),
+                          label: Text(
+                            'SHA-256: ${item.sha256!.length > 8 ? '${item.sha256!.substring(0, 8)}…' : item.sha256!}',
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () async {
+                            await Clipboard.setData(ClipboardData(text: item.sha256!));
+                            if (context.mounted) {
+                              context.showSnackBar(t.receiveHistoryPage.sha256Copied);
+                            }
+                          },
+                        ),
+                      ],
+                      if (item.approvalHandler != null) ...[
+                        const SizedBox(height: 6),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            TextButton(
+                              onPressed: () => onDeclineUpload(item.id),
+                              child: Text(t.general.decline),
+                            ),
+                            const SizedBox(width: 8),
+                            FilledButton(
+                              onPressed: () => onAcceptUpload(item.id),
+                              child: Text(t.general.accept),
+                            ),
+                          ],
+                        ),
+                      ] else if (item.status == FileStatus.finished && item.path != null) ...[
+                        const SizedBox(height: 6),
+                        Wrap(
+                          alignment: WrapAlignment.end,
+                          spacing: 4,
+                          runSpacing: 4,
+                          children: [
+                            TextButton(
+                              onPressed: () => openFile(context, item.fileType, item.path!),
+                              child: Text(t.general.open),
+                            ),
+                            TextButton(
+                              onPressed: () => openFolder(
+                                folderPath: File(item.path!).parent.path,
+                                fileName: p.basename(item.path!),
+                              ),
+                              child: Text(t.receiveHistoryPage.entryActions.showInFolder),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+
     return Padding(
       padding: const EdgeInsets.all(14),
       child: Column(
+        mainAxisSize: shrinkWrap ? MainAxisSize.min : MainAxisSize.max,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Wrap(
@@ -1030,130 +1273,7 @@ class _ReceivedTab extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          Expanded(
-            child: items.isEmpty
-                ? Center(child: Text(t.webWorkspacePage.noReceivedFiles))
-                : ListView.separated(
-                    itemCount: items.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 8),
-                    itemBuilder: (context, idx) {
-                      final item = items[idx];
-                      return Card(
-                        margin: EdgeInsets.zero,
-                        child: Padding(
-                          padding: const EdgeInsets.all(10),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(item.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
-                                  ),
-                                  Text(item.size.asReadableFileSize, style: Theme.of(context).textTheme.bodySmall),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                '${item.senderLabel} (${item.senderIp})',
-                                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.grey),
-                              ),
-                              if (item.status == FileStatus.sending) ...[
-                                const SizedBox(height: 6),
-                                Builder(
-                                  builder: (context) {
-                                    final hasRefenaScope = context.findAncestorWidgetOfExactType<RefenaScope>() != null;
-                                    if (!hasRefenaScope) {
-                                      return LinearProgressIndicator(value: item.progress);
-                                    }
-                                    return Consumer(
-                                      builder: (context, ref) {
-                                        final liveProgress = ref.watch(progressProvider).getProgress(
-                                              sessionId: 'web_workspace',
-                                              fileId: item.id,
-                                            );
-                                        final effectiveProgress = liveProgress > 0 ? liveProgress : item.progress;
-                                        final displayedBytes = (item.size > 0 && effectiveProgress > 0)
-                                            ? (effectiveProgress * item.size).round()
-                                            : item.savedBytes;
-                                        return Column(
-                                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                                          children: [
-                                            LinearProgressIndicator(value: effectiveProgress),
-                                            const SizedBox(height: 4),
-                                            Text(
-                                              '${displayedBytes.asReadableFileSize} / ${item.size.asReadableFileSize}',
-                                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                                                  ),
-                                            ),
-                                          ],
-                                        );
-                                      },
-                                    );
-                                  },
-                                ),
-                              ],
-                              if (item.sha256 != null && item.sha256!.isNotEmpty) ...[
-                                const SizedBox(height: 6),
-                                ActionChip(
-                                  avatar: const Icon(Icons.verified_outlined, size: 14),
-                                  label: Text(
-                                    'SHA-256: ${item.sha256!.length > 8 ? '${item.sha256!.substring(0, 8)}…' : item.sha256!}',
-                                  ),
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: () async {
-                                    await Clipboard.setData(ClipboardData(text: item.sha256!));
-                                    if (context.mounted) {
-                                      context.showSnackBar(t.receiveHistoryPage.sha256Copied);
-                                    }
-                                  },
-                                ),
-                              ],
-                              if (item.approvalHandler != null) ...[
-                                const SizedBox(height: 6),
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.end,
-                                  children: [
-                                    TextButton(
-                                      onPressed: () => onDeclineUpload(item.id),
-                                      child: Text(t.general.decline),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    FilledButton(
-                                      onPressed: () => onAcceptUpload(item.id),
-                                      child: Text(t.general.accept),
-                                    ),
-                                  ],
-                                ),
-                              ] else if (item.status == FileStatus.finished && item.path != null) ...[
-                                const SizedBox(height: 6),
-                                Wrap(
-                                  alignment: WrapAlignment.end,
-                                  spacing: 4,
-                                  runSpacing: 4,
-                                  children: [
-                                    TextButton(
-                                      onPressed: () => openFile(context, item.fileType, item.path!),
-                                      child: Text(t.general.open),
-                                    ),
-                                    TextButton(
-                                      onPressed: () => openFolder(
-                                        folderPath: File(item.path!).parent.path,
-                                        fileName: p.basename(item.path!),
-                                      ),
-                                      child: Text(t.receiveHistoryPage.entryActions.showInFolder),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
+          if (shrinkWrap) listWidget else Expanded(child: listWidget),
         ],
       ),
     );
@@ -1162,6 +1282,7 @@ class _ReceivedTab extends StatelessWidget {
 
 class _ClipboardTab extends StatefulWidget {
   final WebWorkspaceState state;
+  final bool shrinkWrap;
   final TextEditingController? controller;
   final ValueChanged<bool> onToggleAutoCopyClipboard;
   final VoidCallback onPushCurrentClipboard;
@@ -1170,6 +1291,7 @@ class _ClipboardTab extends StatefulWidget {
 
   const _ClipboardTab({
     required this.state,
+    this.shrinkWrap = false,
     this.controller,
     required this.onToggleAutoCopyClipboard,
     required this.onPushCurrentClipboard,
@@ -1195,9 +1317,67 @@ class _ClipboardTabState extends State<_ClipboardTab> {
   @override
   Widget build(BuildContext context) {
     final entries = widget.state.clipboardEntries;
+    final colorScheme = Theme.of(context).colorScheme;
+    final listWidget = entries.isEmpty
+        ? Padding(
+            padding: const EdgeInsets.symmetric(vertical: 28),
+            child: Center(child: Text(t.webWorkspacePage.noClipboardEntries)),
+          )
+        : ListView.separated(
+            shrinkWrap: widget.shrinkWrap,
+            physics: widget.shrinkWrap ? const NeverScrollableScrollPhysics() : null,
+            itemCount: entries.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 8),
+            itemBuilder: (context, idx) {
+              final e = entries[idx];
+              return Card(
+                margin: EdgeInsets.zero,
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${e.fromHost ? t.webWorkspacePage.fromHost : t.webWorkspacePage.fromPhone} · ${e.senderLabel}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+                            ),
+                          ),
+                          if (e.isLink && WebWorkspaceClipboardEntry.isSafeHttpUrl(e.text))
+                            TextButton(
+                              onPressed: () => launchUrl(
+                                Uri.parse(e.text.trim()),
+                                mode: LaunchMode.externalApplication,
+                              ),
+                              child: Text(t.webWorkspacePage.openLink),
+                            ),
+                          IconButton(
+                            icon: const Icon(Icons.copy, size: 16),
+                            onPressed: () async {
+                              await Clipboard.setData(ClipboardData(text: e.text));
+                              if (context.mounted) {
+                                context.showSnackBar(t.general.copiedToClipboard);
+                              }
+                            },
+                          ),
+                        ],
+                      ),
+                      SelectableText(e.text),
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+
     return Padding(
       padding: const EdgeInsets.all(14),
       child: Column(
+        mainAxisSize: widget.shrinkWrap ? MainAxisSize.min : MainAxisSize.max,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Wrap(
@@ -1254,58 +1434,7 @@ class _ClipboardTabState extends State<_ClipboardTab> {
             ],
           ),
           const SizedBox(height: 10),
-          Expanded(
-            child: entries.isEmpty
-                ? Center(child: Text(t.webWorkspacePage.noClipboardEntries))
-                : ListView.separated(
-                    itemCount: entries.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 8),
-                    itemBuilder: (context, idx) {
-                      final e = entries[idx];
-                      return Card(
-                        margin: EdgeInsets.zero,
-                        child: Padding(
-                          padding: const EdgeInsets.all(10),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      '${e.fromHost ? t.webWorkspacePage.fromHost : t.webWorkspacePage.fromPhone} · ${e.senderLabel}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.grey),
-                                    ),
-                                  ),
-                                  if (e.isLink && WebWorkspaceClipboardEntry.isSafeHttpUrl(e.text))
-                                    TextButton(
-                                      onPressed: () => launchUrl(
-                                        Uri.parse(e.text.trim()),
-                                        mode: LaunchMode.externalApplication,
-                                      ),
-                                      child: Text(t.webWorkspacePage.openLink),
-                                    ),
-                                  IconButton(
-                                    icon: const Icon(Icons.copy, size: 16),
-                                    onPressed: () async {
-                                      await Clipboard.setData(ClipboardData(text: e.text));
-                                      if (context.mounted) {
-                                        context.showSnackBar(t.general.copiedToClipboard);
-                                      }
-                                    },
-                                  ),
-                                ],
-                              ),
-                              SelectableText(e.text),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
+          if (widget.shrinkWrap) listWidget else Expanded(child: listWidget),
         ],
       ),
     );
@@ -1396,59 +1525,11 @@ class _WorkspaceExpiryChipState extends State<_WorkspaceExpiryChip> {
       ),
       label: Text(
         label,
-        style: isExpired ? TextStyle(color: colorScheme.error) : null,
+        style: PulseTypography.tabular(
+          isExpired ? TextStyle(color: colorScheme.error) : const TextStyle(),
+        ),
       ),
       visualDensity: VisualDensity.compact,
     );
   }
-}
-
-class _CachedQrView extends StatefulWidget {
-  final String data;
-  final double size;
-
-  const _CachedQrView({
-    required this.data,
-    required this.size,
-  });
-
-  @override
-  State<_CachedQrView> createState() => _CachedQrViewState();
-}
-
-class _CachedQrViewState extends State<_CachedQrView> {
-  late Widget _qrWidget;
-
-  @override
-  void initState() {
-    super.initState();
-    _qrWidget = _buildQr();
-  }
-
-  @override
-  void didUpdateWidget(covariant _CachedQrView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.data != widget.data || oldWidget.size != widget.size) {
-      _qrWidget = _buildQr();
-    }
-  }
-
-  Widget _buildQr() {
-    return RepaintBoundary(
-      child: SizedBox(
-        width: widget.size,
-        height: widget.size,
-        child: PrettyQrView.data(
-          errorCorrectLevel: QrErrorCorrectLevel.Q,
-          data: widget.data,
-          decoration: const PrettyQrDecoration(
-            shape: PrettyQrSmoothSymbol(roundFactor: 0, color: Colors.black),
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) => _qrWidget;
 }

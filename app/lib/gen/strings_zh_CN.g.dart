@@ -184,6 +184,8 @@ class _TranslationsGeneralZhCn extends TranslationsGeneralEn {
   String get unknown => '未知';
   @override
   String get noItemInClipboard => '剪贴板为空';
+  @override
+  String get undo => '撤销';
 }
 
 // Path: receiveTab
@@ -197,6 +199,8 @@ class _TranslationsReceiveTabZhCn extends TranslationsReceiveTabEn {
   String get title => '接收';
   @override
   String get receiveViaLink => '通过链接接收';
+  @override
+  String get secondaryReceiveViaLink => '单向受控链接接收';
   @override
   String get webWorkspace => '网页双向空间';
   @override
@@ -248,6 +252,18 @@ class _TranslationsSendTabZhCn extends TranslationsSendTabEn {
   String get dropZoneHint => '支持多文件与文件夹 · 松手立即加入发送列表';
   @override
   String get scanningHint => '正在局域网内搜索可用设备…';
+  @override
+  String get emptyHintFirewall => '检查防火墙';
+  @override
+  String get emptyHintVpnFilter => 'VPN / 虚拟网卡';
+  @override
+  String get emptyHintShortCode => '6 位口令连接';
+  @override
+  String get emptyHintWorkspace => '网页双向空间';
+  @override
+  String get quickPasteSend => '一键粘贴直发';
+  @override
+  String get clipboardQueuedToast => '已从剪贴板加入待发文本';
 }
 
 // Path: settingsTab
@@ -294,6 +310,8 @@ class _TranslationsTroubleshootPageZhCn extends TranslationsTroubleshootPageEn {
   late final _TranslationsTroubleshootPageNoDiscoveryZhCn noDiscovery = _TranslationsTroubleshootPageNoDiscoveryZhCn._(_root);
   @override
   late final _TranslationsTroubleshootPageNoConnectionZhCn noConnection = _TranslationsTroubleshootPageNoConnectionZhCn._(_root);
+  @override
+  late final _TranslationsTroubleshootPageHealthCheckZhCn healthCheck = _TranslationsTroubleshootPageHealthCheckZhCn._(_root);
 }
 
 // Path: receiveHistoryPage
@@ -316,6 +334,30 @@ class _TranslationsReceiveHistoryPageZhCn extends TranslationsReceiveHistoryPage
   @override
   String get sha256Copied => '已复制 SHA-256';
   @override
+  String get searchHint => '搜索文件名或设备…';
+  @override
+  String get filterAll => '全部';
+  @override
+  String get filterReceived => '接收';
+  @override
+  String get filterSent => '发出';
+  @override
+  String get filterImages => '图片';
+  @override
+  String get filterVideos => '视频';
+  @override
+  String get filterText => '文本';
+  @override
+  String get filterFiles => '文件';
+  @override
+  String get today => '今天';
+  @override
+  String get yesterday => '昨天';
+  @override
+  String get resend => '转发重发';
+  @override
+  String get addedToSendQueue => '已加入发送队列';
+  @override
   late final _TranslationsReceiveHistoryPageEntryActionsZhCn entryActions = _TranslationsReceiveHistoryPageEntryActionsZhCn._(_root);
 }
 
@@ -334,6 +376,12 @@ class _TranslationsApkPickerPageZhCn extends TranslationsApkPickerPageEn {
   String get excludeAppsWithoutLaunchIntent => '排除无法启动的应用';
   @override
   String apps({required Object n}) => '${n} 个应用';
+  @override
+  String get selectMultiple => '多选应用';
+  @override
+  String addSelected({required Object n}) => '添加 ${n} 个应用';
+  @override
+  String get searchHint => '搜索应用…';
 }
 
 // Path: selectedFilesPage
@@ -355,14 +403,23 @@ class _TranslationsReceivePageZhCn extends TranslationsReceivePageEn {
 
   // Translations
   @override
-  String subTitle({required num n}) =>
-      (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('zh'))(n, one: '想要发送给你一个文件', other: '想要发送给你 ${n} 个文件');
+  String subTitle({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('zh'))(
+    n,
+    one: '想要发送给你一个文件',
+    other: '想要发送给你 ${n} 个文件',
+  );
   @override
   String get subTitleMessage => '发送给你了一条消息：';
   @override
   String get subTitleLink => '发送给你了一个链接：';
   @override
   String get canceled => '发送者取消了请求。';
+  @override
+  String totalSize({required Object size}) => '总大小：${size}';
+  @override
+  String moreFiles({required Object n}) => '还有 ${n} 个文件';
+  @override
+  String saveTo({required Object path}) => '保存目录：${path}';
 }
 
 // Path: receiveOptionsPage
@@ -442,8 +499,11 @@ class _TranslationsWebSharePageZhCn extends TranslationsWebSharePageEn {
   @override
   String get error => '在启动服务器过程中发生了错误。';
   @override
-  String openLink({required num n}) =>
-      (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('zh'))(n, one: '在浏览器中打开链接：', other: '在浏览器中打开其中一个链接：');
+  String openLink({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('zh'))(
+    n,
+    one: '在浏览器中打开链接：',
+    other: '在浏览器中打开其中一个链接：',
+  );
   @override
   String get requests => '请求';
   @override
@@ -541,6 +601,18 @@ class _TranslationsWebWorkspacePageZhCn extends TranslationsWebWorkspacePageEn {
   String get pinProtect => '启用 PIN 密码';
   @override
   String trafficStats({required Object up, required Object down}) => '↑ ${up}  ↓ ${down}';
+  @override
+  String statusBarRunning({required Object n}) => '双向空间运行中 · 已连 ${n} 台';
+  @override
+  String get pastedToShare => '已将剪贴板内容加入分享队列';
+  @override
+  String get pastedToClipboard => '已推送剪贴板文本到手机';
+  @override
+  String get retryFailed => '仅重试失败项';
+  @override
+  String get reconnect => '重新连接';
+  @override
+  late final _TranslationsWebWorkspacePageWebUiZhCn webUi = _TranslationsWebWorkspacePageWebUiZhCn._(_root);
 }
 
 // Path: webReceivePage
@@ -643,6 +715,8 @@ class _TranslationsWebCodePageZhCn extends TranslationsWebCodePageEn {
   String get receiveModeSubtitle => '向对方上传文件或发送文字';
   @override
   String get bothModeSubtitle => '输入 6 位口令连接';
+  @override
+  String get workspaceModeSubtitle => '双向文件与剪贴板空间';
   @override
   String get inputLabel => '输入 6 位访问口令';
   @override
@@ -976,6 +1050,18 @@ class _TranslationsWebZhCn extends TranslationsWebEn {
   String get usesStatusUnlimited => '扫码次数：不限';
   @override
   String get downloadAllZip => '一键打包下载 (ZIP)';
+  @override
+  String get pinSubmit => '解锁';
+  @override
+  String get copied => '已复制到剪贴板';
+  @override
+  String get previewTitle => '文本预览';
+  @override
+  String get downloadedBadge => '已下载';
+  @override
+  String get error403Title => '链接暂不可用';
+  @override
+  String get error403Hint => '该分享链接无效、已过期或已被发送方关闭。';
 }
 
 // Path: assetPicker
@@ -1358,6 +1444,25 @@ class _TranslationsTroubleshootPageNoConnectionZhCn extends TranslationsTroubles
   String get solution => '当问题发生在双方设备上时，请先确认双方设备处于同一个 Wi‑Fi 网络上，且共享相同的网络配置（端口、多播地址、加密选项）。若因 Wi‑Fi 不允许参与者间通信，那么请在路由器中关闭“接入点(AP)隔离”选项。';
 }
 
+// Path: troubleshootPage.healthCheck
+class _TranslationsTroubleshootPageHealthCheckZhCn extends TranslationsTroubleshootPageHealthCheckEn {
+  _TranslationsTroubleshootPageHealthCheckZhCn._(TranslationsZhCn root) : this._root = root, super.internal(root);
+
+  final TranslationsZhCn _root; // ignore: unused_field
+
+  // Translations
+  @override
+  String get title => '实时网络体检';
+  @override
+  String lanInterfaces({required Object count}) => '可用局域网 IP：${count}';
+  @override
+  String portProtocol({required Object port, required Object protocol}) => '端口 ${port} · ${protocol}';
+  @override
+  String get vpnFilterOn => 'VPN 网卡过滤：已开启';
+  @override
+  String get vpnFilterOff => 'VPN 网卡过滤：已关闭';
+}
+
 // Path: receiveHistoryPage.entryActions
 class _TranslationsReceiveHistoryPageEntryActionsZhCn extends TranslationsReceiveHistoryPageEntryActionsEn {
   _TranslationsReceiveHistoryPageEntryActionsZhCn._(TranslationsZhCn root) : this._root = root, super.internal(root);
@@ -1429,6 +1534,117 @@ class _TranslationsProgressPageRemainingTimeZhCn extends TranslationsProgressPag
   String seconds({required Object n, required Object ss}) => '${n}:${ss}';
   @override
   String minutes({required Object n, required Object ss}) => '${n}:${ss}';
+}
+
+// Path: webWorkspacePage.webUi
+class _TranslationsWebWorkspacePageWebUiZhCn extends TranslationsWebWorkspacePageWebUiEn {
+  _TranslationsWebWorkspacePageWebUiZhCn._(TranslationsZhCn root) : this._root = root, super.internal(root);
+
+  final TranslationsZhCn _root; // ignore: unused_field
+
+  // Translations
+  @override
+  String get brand => 'PulseDrop 双向空间';
+  @override
+  String get connecting => '正在连接…';
+  @override
+  String get connected => '实时已连接';
+  @override
+  String get reconnecting => '重连中…';
+  @override
+  String get closed => '会话已关闭';
+  @override
+  String get expired => '链接已过期';
+  @override
+  String get invalid => '链接无效或已关闭';
+  @override
+  String get pinTitle => '需要输入 PIN 密码';
+  @override
+  String get pinPlaceholder => '输入 PIN';
+  @override
+  String get unlock => '解锁';
+  @override
+  String get wrongPin => 'PIN 错误，请重试';
+  @override
+  String get tooManyPin => 'PIN 错误次数过多，已锁定';
+  @override
+  String get uploadTitle => '发送到电脑（8 MB 分片续传）';
+  @override
+  String get devicePlaceholder => '我的设备名';
+  @override
+  String get dropHint => '选择相册、任意文件或拖入文件（支持 8 MB 断点续传）';
+  @override
+  String get pickMedia => '相册照片 / 视频';
+  @override
+  String get pickFiles => '选择任意文件';
+  @override
+  String get cancel => '取消上传';
+  @override
+  String get clear => '清空';
+  @override
+  String get sendFiles => '开始发送';
+  @override
+  String get queued => '待发送';
+  @override
+  String get sending => '传输中';
+  @override
+  String get finished => '已写入电脑';
+  @override
+  String get failed => '失败';
+  @override
+  String get uploadOk => '全部文件已安全写入电脑！';
+  @override
+  String get uploadCanceled => '上传已取消';
+  @override
+  String get waitingApproval => '等待电脑端确认接收…';
+  @override
+  String get uploadDeclined => '电脑端已拒绝接收该次上传';
+  @override
+  String get sharedTitle => '电脑分享的文件';
+  @override
+  String get downloadZip => '一键打包下载 (ZIP)';
+  @override
+  String get download => '下载';
+  @override
+  String downloadedCount({required Object n}) => '已下载 ${n} 次';
+  @override
+  String get noShared => '电脑端暂未分享文件';
+  @override
+  String get clipTitle => '实时剪贴板互传';
+  @override
+  String get clipAutoOn => '自动写入电脑剪贴板';
+  @override
+  String get clipPlaceholder => '粘贴验证码、链接或文本发送到电脑…';
+  @override
+  String get clipSend => '推送到电脑';
+  @override
+  String get clipEmpty => '暂无剪贴板消息';
+  @override
+  String get fromHost => '来自电脑';
+  @override
+  String get fromPhone => '来自手机';
+  @override
+  String get copy => '复制';
+  @override
+  String get copied => '已复制到剪贴板';
+  @override
+  String get open => '打开';
+  @override
+  String expiresIn({required Object time}) => '剩余 ${time}';
+  @override
+  String get noExpiry => '手动关闭前有效';
+  @override
+  String get retryFailed => '仅重试失败项';
+  @override
+  String get reconnect => '重新连接';
+  @override
+  String get tabUpload => '发送';
+  @override
+  String get tabShared => '文件';
+  @override
+  String get tabClipboard => '剪贴板';
+  @override
+  String get pasteHint => '支持直接 Ctrl+V 粘贴截图或文件';
 }
 
 // Path: webReceivePage.webUpload
@@ -1746,6 +1962,8 @@ class _TranslationsDialogsNoFilesZhCn extends TranslationsDialogsNoFilesEn {
   String get title => '未选择文件';
   @override
   String get content => '请至少选择一个文件。';
+  @override
+  String sendToTitle({required Object alias}) => '发给 ${alias}';
 }
 
 // Path: dialogs.noPermission
@@ -1847,6 +2065,10 @@ class _TranslationsDialogsQrZhCn extends TranslationsDialogsQrEn {
   String get cameraPermissionDenied => '请在系统设置中授予相机权限后再扫描二维码。';
   @override
   String get openSettings => '打开设置';
+  @override
+  String get securitySection => '安全与审批';
+  @override
+  String get useLimitLabel => '使用次数限制';
 }
 
 // Path: dialogs.quickActions
@@ -1893,7 +2115,11 @@ class _TranslationsDialogsQuickSaveFromFavoritesNoticeZhCn extends TranslationsD
   @override
   String get title => _root.general.quickSaveFromFavorites;
   @override
-  List<String> get content => ['当前会自动接受收藏夹中设备的文件请求。', '警告：这目前并非绝对安全，知道您收藏夹列表中的设备指纹被黑客窃取，其仍可以向您发送文件。', '但是，此选项比“允许任何设备”更安全。'];
+  List<String> get content => [
+    '当前会自动接受收藏夹中设备的文件请求。',
+    '警告：这目前并非绝对安全，知道您收藏夹列表中的设备指纹被黑客窃取，其仍可以向您发送文件。',
+    '但是，此选项比“允许任何设备”更安全。',
+  ];
 }
 
 // Path: dialogs.pin

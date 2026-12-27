@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:localsend_app/features/avatar/avatar_server_helper.dart';
 import 'package:localsend_app/features/avatar/avatar_service.dart';
 import 'package:localsend_app/gen/assets.gen.dart';
+import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/cross_file.dart';
 import 'package:localsend_app/model/state/server/web_workspace_state.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
@@ -115,6 +116,10 @@ class _SseSubscriber {
       _draining = false;
       _activeDrain = null;
     }
+  }
+
+  void sendRetry([int ms = 3000]) {
+    _enqueue('retry: $ms\n\n');
   }
 
   void sendEvent(String eventName, Map<String, dynamic> data) {
@@ -335,6 +340,63 @@ class WebWorkspaceController {
     return true;
   }
 
+  Map<String, String> _buildWorkspaceI18n() {
+    final ui = t.webWorkspacePage.webUi;
+    return {
+      'brand': ui.brand,
+      'connecting': ui.connecting,
+      'connected': ui.connected,
+      'reconnecting': ui.reconnecting,
+      'closed': ui.closed,
+      'expired': ui.expired,
+      'invalid': ui.invalid,
+      'pinTitle': ui.pinTitle,
+      'pinPlaceholder': ui.pinPlaceholder,
+      'unlock': ui.unlock,
+      'wrongPin': ui.wrongPin,
+      'tooManyPin': ui.tooManyPin,
+      'uploadTitle': ui.uploadTitle,
+      'devicePlaceholder': ui.devicePlaceholder,
+      'dropHint': ui.dropHint,
+      'pickMedia': ui.pickMedia,
+      'pickFiles': ui.pickFiles,
+      'cancel': ui.cancel,
+      'clear': ui.clear,
+      'sendFiles': ui.sendFiles,
+      'queued': ui.queued,
+      'sending': ui.sending,
+      'finished': ui.finished,
+      'failed': ui.failed,
+      'uploadOk': ui.uploadOk,
+      'uploadCanceled': ui.uploadCanceled,
+      'waitingApproval': ui.waitingApproval,
+      'uploadDeclined': ui.uploadDeclined,
+      'sharedTitle': ui.sharedTitle,
+      'downloadZip': ui.downloadZip,
+      'download': ui.download,
+      'downloadedCount': ui.downloadedCount(n: '{n}'),
+      'noShared': ui.noShared,
+      'clipTitle': ui.clipTitle,
+      'clipAutoOn': ui.clipAutoOn,
+      'clipPlaceholder': ui.clipPlaceholder,
+      'clipSend': ui.clipSend,
+      'clipEmpty': ui.clipEmpty,
+      'fromHost': ui.fromHost,
+      'fromPhone': ui.fromPhone,
+      'copy': ui.copy,
+      'copied': ui.copied,
+      'open': ui.open,
+      'expiresIn': ui.expiresIn(time: '{time}'),
+      'noExpiry': ui.noExpiry,
+      'retryFailed': ui.retryFailed,
+      'reconnect': ui.reconnect,
+      'tabUpload': ui.tabUpload,
+      'tabShared': ui.tabShared,
+      'tabClipboard': ui.tabClipboard,
+      'pasteHint': ui.pasteHint,
+    };
+  }
+
   Map<String, dynamic> _buildSnapshotPayload(WebWorkspaceState s, {String? avatarUrl}) {
     return {
       'hostAlias': _routeAlias,
@@ -350,6 +412,7 @@ class WebWorkspaceController {
       'connectedCount': s.connectedClients.length,
       'totalBytesUp': s.totalBytesUp,
       'totalBytesDown': s.totalBytesDown,
+      'i18n': _buildWorkspaceI18n(),
     };
   }
 
@@ -381,6 +444,7 @@ class WebWorkspaceController {
             'locked': true,
             'expiresAtMs': current.expiresAt?.millisecondsSinceEpoch,
             'serverNowMs': DateTime.now().millisecondsSinceEpoch,
+            'i18n': _buildWorkspaceI18n(),
           },
         );
       }
@@ -438,6 +502,7 @@ class WebWorkspaceController {
     _sseSubscribers.add(subscriber);
     _ensureSseHeartbeat();
 
+    subscriber.sendRetry(3000);
     final snapshot = _state;
     if (snapshot != null) {
       subscriber.sendEvent('init', _buildSnapshotPayload(snapshot));

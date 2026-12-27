@@ -40,11 +40,13 @@
     "save": "Save",
     "unchanged": "Unchanged",
     "unknown": "Unknown",
-    "noItemInClipboard": "No items in Clipboard."
+    "noItemInClipboard": "No items in Clipboard.",
+    "undo": "Undo"
   },
   "receiveTab": {
     "title": "Receive",
     "receiveViaLink": "Receive via link",
+    "secondaryReceiveViaLink": "One-way link receive (controlled)",
     "webWorkspace": "Web Workspace",
     "webWorkspaceRunning": "Workspace Running",
     "infoBox": {
@@ -90,7 +92,13 @@
     "placeItems": "Place items to share.",
     "dropZoneTitle": "Drop files or folders here",
     "dropZoneHint": "Multi-file & folder supported · Release to queue",
-    "scanningHint": "Scanning your local network…"
+    "scanningHint": "Scanning your local network…",
+    "emptyHintFirewall": "Check firewall",
+    "emptyHintVpnFilter": "VPN / virtual NICs",
+    "emptyHintShortCode": "6-digit code",
+    "emptyHintWorkspace": "Web Workspace",
+    "quickPasteSend": "Paste & send",
+    "clipboardQueuedToast": "Text queued from clipboard"
   },
   "settingsTab": {
     "title": "Settings",
@@ -210,6 +218,13 @@
     "noConnection": {
       "symptom": "Both devices cannot discover each other nor can they share files.",
       "solution": "Does the problem exist on both sides? If so, you need to make sure that both devices are on the same Wi-Fi network and share the same configuration (port, multicast address, encryption). The Wi-Fi network may not allow communication between participants due to Access Point (AP) Isolation. In this case, this option must be disabled on the router."
+    },
+    "healthCheck": {
+      "title": "Live Network Health",
+      "lanInterfaces": "Active LAN IPs: {count}",
+      "portProtocol": "Port {port} · {protocol}",
+      "vpnFilterOn": "VPN filter: On",
+      "vpnFilterOff": "VPN filter: Off"
     }
   },
   "networkInterfacesPage": {
@@ -228,6 +243,18 @@
     "empty": "The history is empty.",
     "sentTo": "Sent to {alias}",
     "sha256Copied": "SHA-256 copied to clipboard",
+    "searchHint": "Search filename or device…",
+    "filterAll": "All",
+    "filterReceived": "Received",
+    "filterSent": "Sent",
+    "filterImages": "Images",
+    "filterVideos": "Videos",
+    "filterText": "Text",
+    "filterFiles": "Files",
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "resend": "Forward / Resend",
+    "addedToSendQueue": "Added to Send queue",
     "entryActions": {
       "open": "Open file",
       "showInFolder": "Show in folder",
@@ -239,7 +266,10 @@
     "title": "Apps (APK)",
     "excludeSystemApps": "Exclude system apps",
     "excludeAppsWithoutLaunchIntent": "Exclude non-launchable apps",
-    "apps": "{n} Apps"
+    "apps": "{n} Apps",
+    "selectMultiple": "Select Multiple",
+    "addSelected": "Add {n} Apps",
+    "searchHint": "Search apps…"
   },
   "selectedFilesPage": {
     "deleteAll": "Delete all"
@@ -251,7 +281,10 @@
     },
     "subTitleMessage": "sent you a message:",
     "subTitleLink": "sent you a link:",
-    "canceled": "The sender has canceled the request."
+    "canceled": "The sender has canceled the request.",
+    "totalSize": "Total size: {size}",
+    "moreFiles": "+{n} more files",
+    "saveTo": "Save to: {path}"
   },
   "receiveOptionsPage": {
     "title": "Options",
@@ -352,7 +385,65 @@
     "fromHost": "From PC",
     "openLink": "Open link",
     "pinProtect": "Require PIN",
-    "trafficStats": "↑ {up}  ↓ {down}"
+    "trafficStats": "↑ {up}  ↓ {down}",
+    "statusBarRunning": "Workspace running · {n} connected",
+    "pastedToShare": "Added clipboard content to shared queue",
+    "pastedToClipboard": "Pushed clipboard text to phone",
+    "retryFailed": "Retry failed",
+    "reconnect": "Reconnect",
+    "webUi": {
+      "brand": "PulseDrop Workspace",
+      "connecting": "Connecting…",
+      "connected": "Live Connected",
+      "reconnecting": "Reconnecting…",
+      "closed": "Session closed",
+      "expired": "Link expired",
+      "invalid": "Link invalid or closed",
+      "pinTitle": "PIN Required",
+      "pinPlaceholder": "Enter PIN",
+      "unlock": "Unlock",
+      "wrongPin": "Invalid PIN, please retry",
+      "tooManyPin": "Too many incorrect PIN attempts",
+      "uploadTitle": "Send to PC (8 MB Resumable)",
+      "devicePlaceholder": "Device name",
+      "dropHint": "Pick photos, any files, or drop here (8 MB chunked resume)",
+      "pickMedia": "Photos / Videos",
+      "pickFiles": "Any Files",
+      "cancel": "Cancel",
+      "clear": "Clear",
+      "sendFiles": "Send Files",
+      "queued": "Queued",
+      "sending": "Uploading",
+      "finished": "Saved on PC",
+      "failed": "Failed",
+      "uploadOk": "All files saved to PC!",
+      "uploadCanceled": "Upload canceled",
+      "waitingApproval": "Waiting for PC confirmation…",
+      "uploadDeclined": "PC declined the upload",
+      "sharedTitle": "Files from PC",
+      "downloadZip": "Download all (ZIP)",
+      "download": "Download",
+      "downloadedCount": "Downloaded {n}x",
+      "noShared": "No files shared from PC yet.",
+      "clipTitle": "Live Clipboard",
+      "clipAutoOn": "Auto-write PC clipboard",
+      "clipPlaceholder": "Paste 2FA code, URL, or text to send to PC…",
+      "clipSend": "Push to PC",
+      "clipEmpty": "No clipboard messages yet.",
+      "fromHost": "From PC",
+      "fromPhone": "From Phone",
+      "copy": "Copy",
+      "copied": "Copied to clipboard",
+      "open": "Open",
+      "expiresIn": "Expires {time}",
+      "noExpiry": "Active until closed",
+      "retryFailed": "Retry failed",
+      "reconnect": "Reconnect",
+      "tabUpload": "Send",
+      "tabShared": "Files",
+      "tabClipboard": "Clipboard",
+      "pasteHint": "Paste screenshot or files (Ctrl+V)"
+    }
   },
   "webReceivePage": {
     "title": "Receive via link",
@@ -437,6 +528,7 @@
     "sendModeSubtitle": "Download shared files",
     "receiveModeSubtitle": "Upload files or text",
     "bothModeSubtitle": "Enter code to connect",
+    "workspaceModeSubtitle": "Bidirectional file & clipboard workspace",
     "inputLabel": "Enter 6-digit access code",
     "inputHint": "Enter the 6-digit code shown on the host device.",
     "submitButton": "Continue",
@@ -642,7 +734,8 @@
     },
     "noFiles": {
       "title": "No files selected",
-      "content": "Please select at least one file."
+      "content": "Please select at least one file.",
+      "sendToTitle": "Send to {alias}"
     },
     "noPermission": {
       "title": "No permission",
@@ -685,7 +778,9 @@
       "cameraPermissionTitle": "Camera permission required",
       "cameraRequired": "Camera permission is required to scan QR codes.",
       "cameraPermissionDenied": "Please grant camera permission in system settings to scan QR codes.",
-      "openSettings": "Open settings"
+      "openSettings": "Open settings",
+      "securitySection": "Security & approvals",
+      "useLimitLabel": "Use limit"
     },
     "quickActions": {
       "title": "Quick Actions",
@@ -772,7 +867,13 @@
     "filesFrom": "Files from {alias}",
     "usesStatusLimited": "{remaining}/{total} scans remaining",
     "usesStatusUnlimited": "Scans: unlimited",
-    "downloadAllZip": "Download all (ZIP)"
+    "downloadAllZip": "Download all (ZIP)",
+    "pinSubmit": "Unlock",
+    "copied": "Copied to clipboard",
+    "previewTitle": "Text preview",
+    "downloadedBadge": "Downloaded",
+    "error403Title": "Access unavailable",
+    "error403Hint": "This share link is invalid, expired, or has been closed by the host."
   },
   "assetPicker": {
     "@info": "Translations for the Media selection tool for Android and iPhone",

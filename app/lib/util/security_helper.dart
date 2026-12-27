@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:basic_utils/basic_utils.dart';
@@ -31,6 +32,11 @@ StoredSecurityContext generateSecurityContext([AsymmetricKeyPair? keyPair]) {
     certificate: certificate,
     certificateHash: hash,
   );
+}
+
+/// Generates a random [StoredSecurityContext] off the UI isolate.
+Future<StoredSecurityContext> generateSecurityContextAsync() {
+  return Isolate.run(() => generateSecurityContext());
 }
 
 /// Calculates the hash of a certificate.

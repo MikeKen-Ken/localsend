@@ -1,11 +1,200 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
+
 <head>
     <meta charset="utf-8">
-    <title>PulseDrop</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" href="/favicon.ico">
+    <title>PulseDrop · 403</title>
+    <style>
+        :root {
+            --bg: #f4f7fb;
+            --card: #ffffff;
+            --card-soft: #eff6ff;
+            --text: #0f172a;
+            --muted: #52637a;
+            --border: #dbe6f5;
+            --primary: #2563eb;
+            --danger: #dc2626;
+            --danger-bg: #fef2f2;
+            --shadow: 0 8px 28px rgba(15, 23, 42, 0.08);
+        }
+
+        html[data-theme="dark"] {
+            --bg: #0b1120;
+            --card: #111c33;
+            --card-soft: #162646;
+            --text: #f1f5f9;
+            --muted: #94a3b8;
+            --border: #233354;
+            --primary: #3b82f6;
+            --danger: #f87171;
+            --danger-bg: #3b1419;
+            --shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+        }
+
+        @media (prefers-color-scheme: dark) {
+            html:not([data-theme="light"]) {
+                --bg: #0b1120;
+                --card: #111c33;
+                --card-soft: #162646;
+                --text: #f1f5f9;
+                --muted: #94a3b8;
+                --border: #233354;
+                --primary: #3b82f6;
+                --danger: #f87171;
+                --danger-bg: #3b1419;
+                --shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+            }
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            margin: 0;
+            min-height: 100vh;
+            padding: 24px 16px;
+            background: var(--bg);
+            color: var(--text);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            line-height: 1.55;
+        }
+
+        .wrap {
+            width: 100%;
+            max-width: 440px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .brand-title {
+            font-size: 1.15rem;
+            font-weight: 700;
+            color: var(--primary);
+        }
+
+        .card {
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 24px 20px;
+            box-shadow: var(--shadow);
+            text-align: center;
+        }
+
+        .code-pill {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 4px 12px;
+            border-radius: 999px;
+            background: var(--danger-bg);
+            color: var(--danger);
+            font-size: 0.82rem;
+            font-weight: 700;
+            margin-bottom: 12px;
+        }
+
+        h1 {
+            margin: 0 0 8px;
+            font-size: 1.35rem;
+            font-weight: 700;
+        }
+
+        .sub {
+            margin: 0 0 10px;
+            font-size: 0.94rem;
+            color: var(--muted);
+        }
+
+        .sub-alt {
+            margin: 0;
+            font-size: 0.86rem;
+            color: var(--muted);
+            padding-top: 10px;
+            border-top: 1px solid var(--border);
+        }
+
+        .btn-outline {
+            border-radius: 10px;
+            border: 1px solid var(--border);
+            background: var(--card);
+            color: var(--text);
+            padding: 6px 10px;
+            font: inherit;
+            font-size: 0.8rem;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .btn-outline:hover {
+            background: var(--card-soft);
+        }
+    </style>
 </head>
+
 <body>
-    <h1>403 Forbidden</h1>
-    <p>You don't have permission to access this resource.</p>
+    <div class="wrap">
+        <div class="topbar">
+            <div class="brand">
+                <svg class="brand-svg" viewBox="0 0 36 36" width="32" height="32" aria-hidden="true"><defs><linearGradient id="pd-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#4338CA"/><stop offset="50%" stop-color="#2563EB"/><stop offset="100%" stop-color="#06B6D4"/></linearGradient></defs><rect width="36" height="36" rx="10" fill="url(#pd-g)"/><circle cx="18" cy="18" r="12" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.4"/><circle cx="18" cy="18" r="8.5" fill="none" stroke="#fff" stroke-opacity=".48" stroke-width="1.4"/><path d="M18 10.5c2.9 3.9 5.2 6.6 5.2 9.2a5.2 5.2 0 0 1-10.4 0c0-2.6 2.3-5.3 5.2-9.2z" fill="#fff"/></svg>
+                <span class="brand-title">PulseDrop</span>
+            </div>
+            <button id="theme-btn" type="button" class="btn-outline" aria-label="Toggle theme">☀ / ☾</button>
+        </div>
+
+        <div class="card">
+            <span class="code-pill">403 Forbidden</span>
+            <h1 id="err-title">Access Unavailable · 链接暂不可用</h1>
+            <p id="err-hint" class="sub">This share link is invalid, expired, or has been closed by the host.</p>
+            <p id="err-hint-alt" class="sub-alt">该分享链接无效、已过期或已被发送方关闭，请重新扫码或向对方获取最新口令。</p>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            var storedTheme = null;
+            try {
+                storedTheme = localStorage.getItem('pd_theme') || localStorage.getItem('pd_ws_theme');
+            } catch (e) {}
+            var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+            var currentTheme = storedTheme || (prefersDark ? 'dark' : 'light');
+            if (storedTheme) {
+                document.documentElement.setAttribute('data-theme', storedTheme);
+            }
+
+            var btn = document.getElementById('theme-btn');
+            if (btn) {
+                btn.addEventListener('click', function () {
+                    currentTheme = currentTheme === 'dark' ? 'light' : 'dark';
+                    document.documentElement.setAttribute('data-theme', currentTheme);
+                    try {
+                        localStorage.setItem('pd_theme', currentTheme);
+                        localStorage.setItem('pd_ws_theme', currentTheme);
+                    } catch (e) {}
+                });
+            }
+        })();
+    </script>
 </body>
+
 </html>

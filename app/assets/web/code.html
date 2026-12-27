@@ -4,6 +4,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" href="/favicon.ico">
     <title>PulseDrop</title>
     <style>
         :root {
@@ -16,15 +17,34 @@
             --primary: #2563eb;
             --primary-hover: #1d4ed8;
             --primary-text: #ffffff;
+            --accent: #06b6d4;
             --danger: #dc2626;
             --danger-bg: #fef2f2;
             --warn: #b45309;
-            --warn-bg: #fffbeb;
+            --warn-bg: #fef3c7;
             --shadow: 0 8px 28px rgba(15, 23, 42, 0.08);
         }
 
+        html[data-theme="dark"] {
+            --bg: #0b1120;
+            --card: #111c33;
+            --card-soft: #162646;
+            --text: #f1f5f9;
+            --muted: #94a3b8;
+            --border: #233354;
+            --primary: #3b82f6;
+            --primary-hover: #60a5fa;
+            --primary-text: #ffffff;
+            --accent: #22d3ee;
+            --danger: #f87171;
+            --danger-bg: #3b1419;
+            --warn: #fbbf24;
+            --warn-bg: #36270e;
+            --shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+        }
+
         @media (prefers-color-scheme: dark) {
-            :root {
+            html:not([data-theme="light"]) {
                 --bg: #0b1120;
                 --card: #111c33;
                 --card-soft: #162646;
@@ -34,11 +54,12 @@
                 --primary: #3b82f6;
                 --primary-hover: #60a5fa;
                 --primary-text: #ffffff;
+                --accent: #22d3ee;
                 --danger: #f87171;
                 --danger-bg: #3b1419;
                 --warn: #fbbf24;
                 --warn-bg: #36270e;
-                --shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+                --shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
             }
         }
 
@@ -49,7 +70,7 @@
         body {
             font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
             margin: 0;
-            padding: 32px 16px 48px;
+            padding: 24px 16px 48px;
             background: var(--bg);
             color: var(--text);
             line-height: 1.5;
@@ -63,16 +84,41 @@
             gap: 16px;
         }
 
-        .header {
-            text-align: center;
+        .topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
         }
 
-        .header h1 {
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .brand h1 {
             margin: 0;
-            font-size: 1.8rem;
+            font-size: 1.35rem;
             font-weight: 700;
             color: var(--primary);
             letter-spacing: -0.02em;
+        }
+
+        .btn-outline {
+            border-radius: 10px;
+            border: 1px solid var(--border);
+            background: var(--card);
+            color: var(--text);
+            padding: 6px 10px;
+            font: inherit;
+            font-size: 0.8rem;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .btn-outline:hover {
+            background: var(--card-soft);
         }
 
         .card {
@@ -83,12 +129,16 @@
             box-shadow: var(--shadow);
         }
 
+        .is-hidden {
+            display: none !important;
+        }
+
         .host-card {
             display: flex;
             align-items: center;
             gap: 14px;
             background: var(--card-soft);
-            border-color: transparent;
+            border-color: var(--border);
         }
 
         .avatar-wrap img,
@@ -101,7 +151,7 @@
         }
 
         .avatar-placeholder {
-            background: var(--primary);
+            background: linear-gradient(135deg, #4338ca, #2563eb, #06b6d4);
             color: var(--primary-text);
             display: flex;
             align-items: center;
@@ -155,7 +205,7 @@
         .code-input {
             width: 100%;
             padding: 14px 16px;
-            border-radius: 12px;
+            border-radius: 10px;
             border: 2px solid var(--border);
             background: var(--bg);
             color: var(--text);
@@ -216,11 +266,15 @@
     </noscript>
 
     <div class="container">
-        <div class="header">
-            <h1 id="page-title">PulseDrop</h1>
+        <div class="topbar">
+            <div class="brand">
+                <svg class="brand-svg" viewBox="0 0 36 36" width="32" height="32" aria-hidden="true"><defs><linearGradient id="pd-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#4338CA"/><stop offset="50%" stop-color="#2563EB"/><stop offset="100%" stop-color="#06B6D4"/></linearGradient></defs><rect width="36" height="36" rx="10" fill="url(#pd-g)"/><circle cx="18" cy="18" r="12" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.4"/><circle cx="18" cy="18" r="8.5" fill="none" stroke="#fff" stroke-opacity=".48" stroke-width="1.4"/><path d="M18 10.5c2.9 3.9 5.2 6.6 5.2 9.2a5.2 5.2 0 0 1-10.4 0c0-2.6 2.3-5.3 5.2-9.2z" fill="#fff"/></svg>
+                <h1 id="page-title">PulseDrop</h1>
+            </div>
+            <button id="theme-btn" type="button" class="btn-outline" aria-label="Toggle theme">☀ / ☾</button>
         </div>
 
-        <div id="host-card" class="card host-card" style="display: none;">
+        <div id="host-card" class="card host-card is-hidden">
             <div id="avatar-wrap" class="avatar-wrap"></div>
             <div class="host-meta">
                 <h2 id="host-alias"></h2>
@@ -230,7 +284,7 @@
 
         <div id="status-banner" class="banner"></div>
 
-        <form id="code-form" class="card" style="display: none;" novalidate>
+        <form id="code-form" class="card is-hidden" novalidate>
             <label id="code-label" class="code-label" for="code-input">Enter 6-digit access code</label>
             <input
                 id="code-input"
@@ -256,11 +310,14 @@
                 i18n: {},
                 locked: false,
                 busy: false,
-                cooldownTimer: null
+                hasActiveError: false,
+                cooldownTimer: null,
+                theme: null
             };
 
             var el = {
                 pageTitle: document.getElementById('page-title'),
+                themeBtn: document.getElementById('theme-btn'),
                 hostCard: document.getElementById('host-card'),
                 avatarWrap: document.getElementById('avatar-wrap'),
                 hostAlias: document.getElementById('host-alias'),
@@ -272,6 +329,28 @@
                 codeHint: document.getElementById('code-hint'),
                 submitBtn: document.getElementById('submit-btn')
             };
+
+            function initTheme() {
+                var stored = null;
+                try {
+                    stored = localStorage.getItem('pd_theme') || localStorage.getItem('pd_ws_theme');
+                } catch (e) {}
+                var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+                state.theme = stored || (prefersDark ? 'dark' : 'light');
+                if (stored) {
+                    document.documentElement.setAttribute('data-theme', stored);
+                }
+                if (el.themeBtn) {
+                    el.themeBtn.addEventListener('click', function () {
+                        state.theme = state.theme === 'dark' ? 'light' : 'dark';
+                        document.documentElement.setAttribute('data-theme', state.theme);
+                        try {
+                            localStorage.setItem('pd_theme', state.theme);
+                            localStorage.setItem('pd_ws_theme', state.theme);
+                        } catch (e) {}
+                    });
+                }
+            }
 
             function t(key, fallback) {
                 return (state.i18n && state.i18n[key]) ? state.i18n[key] : (fallback || key);
@@ -314,8 +393,9 @@
 
             function lockInterface(message) {
                 state.locked = true;
+                state.hasActiveError = true;
                 clearCooldownTimer();
-                el.codeForm.style.display = 'none';
+                el.codeForm.classList.add('is-hidden');
                 showBanner('error', message);
             }
 
@@ -328,6 +408,7 @@
 
             function startCooldown(seconds) {
                 clearCooldownTimer();
+                state.hasActiveError = true;
                 var remaining = Math.max(1, parseInt(seconds, 10) || 30);
                 setFormDisabled(true);
 
@@ -345,6 +426,7 @@
                     if (remaining <= 0) {
                         clearCooldownTimer();
                         if (!state.locked) {
+                            state.hasActiveError = false;
                             setFormDisabled(false);
                             showBanner('', '');
                             el.codeInput.focus();
@@ -362,9 +444,9 @@
                     var img = document.createElement('img');
                     img.src = info.avatarUrl;
                     img.alt = alias;
-                    img.onerror = function () {
+                    img.addEventListener('error', function () {
                         renderAvatarPlaceholder(alias);
-                    };
+                    });
                     el.avatarWrap.appendChild(img);
                 } else {
                     renderAvatarPlaceholder(alias);
@@ -386,6 +468,8 @@
                     el.modeSubtitle.textContent = t('sendModeSubtitle', 'Download shared files');
                 } else if (info.mode === 'receive') {
                     el.modeSubtitle.textContent = t('receiveModeSubtitle', 'Upload files or text');
+                } else if (info.mode === 'workspace') {
+                    el.modeSubtitle.textContent = t('workspaceModeSubtitle', 'Bidirectional file & clipboard workspace');
                 } else {
                     el.modeSubtitle.textContent = t('bothModeSubtitle', 'Enter code to connect');
                 }
@@ -399,6 +483,7 @@
                 if (!codeError) return;
 
                 if (codeError === 'invalid_code') {
+                    state.hasActiveError = true;
                     var remaining = getQueryParam('remaining') || '1';
                     var postCooldown = getQueryParam('postCooldown') === '1';
                     var tpl = postCooldown
@@ -415,6 +500,7 @@
 
                 if (codeError === 'ip_blocked') {
                     state.locked = true;
+                    state.hasActiveError = true;
                     setFormDisabled(true);
                     showBanner('error', t('ipBlocked', 'This device has been blocked for this session. Scan the QR code or ask the host to rotate the code.'));
                 }
@@ -435,8 +521,8 @@
                     }
 
                     if (xhr.status === 200 && data.active) {
-                        el.hostCard.style.display = 'flex';
-                        el.codeForm.style.display = 'block';
+                        el.hostCard.classList.remove('is-hidden');
+                        el.codeForm.classList.remove('is-hidden');
                         renderAvatar(data);
                         applyI18n(data);
                         applyInitialQueryError();
@@ -458,17 +544,19 @@
             }
 
             function submitCode(evt) {
-                evt.preventDefault();
+                if (evt && evt.preventDefault) evt.preventDefault();
                 if (state.locked || state.busy || state.cooldownTimer) return;
 
                 var digits = extractDigits(el.codeInput.value);
                 if (digits.length !== 6) {
+                    state.hasActiveError = true;
                     showBanner('warn', t('incompleteCode', 'Please enter all 6 digits.'));
                     el.codeInput.focus();
                     return;
                 }
 
                 state.busy = true;
+                state.hasActiveError = false;
                 setFormDisabled(true);
                 showBanner('', '');
 
@@ -490,6 +578,7 @@
                     }
 
                     if (xhr.status === 401) {
+                        state.hasActiveError = true;
                         setFormDisabled(false);
                         var remaining = data.remainingAttempts != null ? String(data.remainingAttempts) : '1';
                         var tpl = data.isPostCooldown
@@ -502,6 +591,7 @@
                     }
 
                     if (xhr.status === 429) {
+                        state.hasActiveError = true;
                         if (data.reason === 'ip_blocked') {
                             state.locked = true;
                             setFormDisabled(true);
@@ -528,6 +618,7 @@
                         return;
                     }
 
+                    state.hasActiveError = true;
                     setFormDisabled(false);
                     showBanner('error', data.message || ('Error (' + xhr.status + ')'));
                 };
@@ -535,14 +626,19 @@
             }
 
             el.codeInput.addEventListener('input', function () {
+                state.hasActiveError = false;
                 var digits = extractDigits(el.codeInput.value);
                 var formatted = formatCode(digits);
                 if (el.codeInput.value !== formatted) {
                     el.codeInput.value = formatted;
                 }
+                if (digits.length === 6 && !state.locked && !state.busy && !state.cooldownTimer && !state.hasActiveError) {
+                    submitCode();
+                }
             });
 
             el.codeForm.addEventListener('submit', submitCode);
+            initTheme();
             loadInfo();
         })();
     </script>

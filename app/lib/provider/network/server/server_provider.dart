@@ -358,6 +358,19 @@ class ServerService extends Notifier<ServerState?> {
     );
   }
 
+  /// Updates the max uses limit for web send without rotating token or short code.
+  void setWebSendMaxUses(int? maxUses) {
+    final current = state?.webSendState;
+    if (current == null) {
+      return;
+    }
+    state = state?.copyWith(
+      webSendState: current.copyWith(
+        maxUses: maxUses,
+      ),
+    );
+  }
+
   /// Accepts the web send request.
   void acceptWebSendRequest(String sessionId) {
     _sendController.acceptRequest(sessionId);

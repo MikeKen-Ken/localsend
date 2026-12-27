@@ -25,10 +25,10 @@ import 'package:localsend_app/widget/dialogs/pin_dialog.dart';
 import 'package:localsend_app/widget/dialogs/qr_dialog.dart';
 import 'package:localsend_app/widget/dialogs/zoom_dialog.dart';
 import 'package:localsend_app/widget/local_ip_selector.dart';
+import 'package:localsend_app/widget/pulse_qr_card.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
 import 'package:localsend_app/widget/short_code_entry_card.dart';
 import 'package:path/path.dart' as p;
-import 'package:pretty_qr_code/pretty_qr_code.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
 
@@ -146,7 +146,7 @@ class _WebReceivePageState extends State<WebReceivePage> with Refena {
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                       ] else ...[
-                        const Icon(Icons.error_outline, size: 48, color: Colors.red),
+                        Icon(Icons.error_outline, size: 48, color: context.pulseTokens.danger),
                         const SizedBox(height: 12),
                         Text(t.webReceivePage.error, style: Theme.of(context).textTheme.titleMedium),
                         if (_error != null) ...[
@@ -575,19 +575,9 @@ class _ConnectionCard extends StatelessWidget {
             if (primaryUrl != null) ...[
               const SizedBox(height: 14),
               Center(
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: colorScheme.outlineVariant.withValues(alpha: 0.5),
-                    ),
-                  ),
-                  child: _CachedQrView(
-                    data: primaryUrl!,
-                    size: 164,
-                  ),
+                child: PulseQrCard(
+                  data: primaryUrl!,
+                  size: 164,
                 ),
               ),
             ],
@@ -774,10 +764,16 @@ class _StatusPill extends StatelessWidget {
           ],
           Text(
             label,
-            style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: foregroundColor,
-                  fontWeight: fontWeight,
-                ),
+            style: PulseTypography.tabular(
+              Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: foregroundColor,
+                    fontWeight: fontWeight,
+                  ) ??
+                  TextStyle(
+                    color: foregroundColor,
+                    fontWeight: fontWeight,
+                  ),
+            ),
           ),
         ],
       ),
@@ -1297,9 +1293,12 @@ class _SessionCard extends StatelessWidget {
                                     isSending
                                         ? '${file.savedBytes.asReadableFileSize} / ${file.size.asReadableFileSize}'
                                         : file.size.asReadableFileSize,
-                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                          color: colorScheme.onSurfaceVariant,
-                                        ),
+                                    style: PulseTypography.tabular(
+                                      Theme.of(context).textTheme.bodySmall?.copyWith(
+                                            color: colorScheme.onSurfaceVariant,
+                                          ) ??
+                                          TextStyle(color: colorScheme.onSurfaceVariant),
+                                    ),
                                   );
                                 }
                                 return Consumer(
@@ -1313,9 +1312,12 @@ class _SessionCard extends StatelessWidget {
                                         : file.savedBytes;
                                     return Text(
                                       '${displayedBytes.asReadableFileSize} / ${file.size.asReadableFileSize}',
-                                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                            color: colorScheme.onSurfaceVariant,
-                                          ),
+                                      style: PulseTypography.tabular(
+                                        Theme.of(context).textTheme.bodySmall?.copyWith(
+                                              color: colorScheme.onSurfaceVariant,
+                                            ) ??
+                                            TextStyle(color: colorScheme.onSurfaceVariant),
+                                      ),
                                     );
                                   },
                                 );
@@ -1351,11 +1353,19 @@ class _SessionCard extends StatelessWidget {
                             padding: const EdgeInsets.only(top: 4),
                             child: Builder(
                               builder: (context) {
+                                final tokens = context.pulseTokens;
                                 final isSending = file.status == FileStatus.sending;
                                 final hasRefenaScope =
                                     isSending && context.findAncestorWidgetOfExactType<RefenaScope>() != null;
+                                Widget buildBar(double value) => LinearProgressIndicator(
+                                      value: value,
+                                      minHeight: 6,
+                                      borderRadius: BorderRadius.circular(tokens.radiusPill),
+                                      backgroundColor: colorScheme.surfaceContainerHighest,
+                                      color: colorScheme.primary,
+                                    );
                                 if (!hasRefenaScope) {
-                                  return LinearProgressIndicator(value: file.progress);
+                                  return buildBar(file.progress);
                                 }
                                 return Consumer(
                                   builder: (context, ref) {
@@ -1363,9 +1373,7 @@ class _SessionCard extends StatelessWidget {
                                           sessionId: 'web_receive_${session.sessionId}',
                                           fileId: file.id,
                                         );
-                                    return LinearProgressIndicator(
-                                      value: progress > 0 ? progress : file.progress,
-                                    );
+                                    return buildBar(progress > 0 ? progress : file.progress);
                                   },
                                 );
                               },
@@ -1437,57 +1445,4 @@ class _SessionCard extends StatelessWidget {
       ),
     );
   }
-}
-
-class _CachedQrView extends StatefulWidget {
-  final String data;
-  final double size;
-
-  const _CachedQrView({
-    required this.data,
-    required this.size,
-  });
-
-  @override
-  State<_CachedQrView> createState() => _CachedQrViewState();
-}
-
-class _CachedQrViewState extends State<_CachedQrView> {
-  late Widget _qrWidget;
-
-  @override
-  void initState() {
-    super.initState();
-    _qrWidget = _buildQr();
-  }
-
-  @override
-  void didUpdateWidget(covariant _CachedQrView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.data != widget.data || oldWidget.size != widget.size) {
-      _qrWidget = _buildQr();
-    }
-  }
-
-  Widget _buildQr() {
-    return RepaintBoundary(
-      child: SizedBox(
-        width: widget.size,
-        height: widget.size,
-        child: PrettyQrView.data(
-          errorCorrectLevel: QrErrorCorrectLevel.Q,
-          data: widget.data,
-          decoration: const PrettyQrDecoration(
-            shape: PrettyQrSmoothSymbol(
-              roundFactor: 0,
-              color: Colors.black,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) => _qrWidget;
 }

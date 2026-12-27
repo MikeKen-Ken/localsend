@@ -4,6 +4,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" href="/favicon.ico">
     <title>PulseDrop</title>
     <style>
         :root {
@@ -20,14 +21,34 @@
             --danger: #dc2626;
             --danger-bg: #fef2f2;
             --warn: #b45309;
-            --warn-bg: #fffbeb;
+            --warn-bg: #fef3c7;
             --success: #15803d;
-            --success-bg: #f0fdf4;
-            --shadow: 0 6px 24px rgba(15, 23, 42, 0.06);
+            --success-bg: #dcfce7;
+            --shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+        }
+
+        html[data-theme="dark"] {
+            --bg: #0b1120;
+            --card: #111c33;
+            --card-soft: #162646;
+            --text: #f1f5f9;
+            --muted: #94a3b8;
+            --border: #233354;
+            --primary: #3b82f6;
+            --primary-hover: #60a5fa;
+            --primary-text: #ffffff;
+            --accent: #22d3ee;
+            --danger: #f87171;
+            --danger-bg: #3b1419;
+            --warn: #fbbf24;
+            --warn-bg: #36270e;
+            --success: #4ade80;
+            --success-bg: #113222;
+            --shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
         }
 
         @media (prefers-color-scheme: dark) {
-            :root {
+            html:not([data-theme="light"]) {
                 --bg: #0b1120;
                 --card: #111c33;
                 --card-soft: #162646;
@@ -44,7 +65,7 @@
                 --warn-bg: #36270e;
                 --success: #4ade80;
                 --success-bg: #113222;
-                --shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+                --shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
             }
         }
 
@@ -55,7 +76,7 @@
         body {
             font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
             margin: 0;
-            padding: 24px 16px 48px;
+            padding: 20px 16px 48px;
             background: var(--bg);
             color: var(--text);
             line-height: 1.5;
@@ -69,24 +90,37 @@
             gap: 16px;
         }
 
-        .header {
-            text-align: center;
-            margin-bottom: 4px;
+        .topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
         }
 
-        .header h1 {
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .brand h1 {
             margin: 0;
-            font-size: 1.75rem;
+            font-size: 1.35rem;
             font-weight: 700;
             color: var(--primary);
+            letter-spacing: -0.02em;
         }
 
         .card {
             background: var(--card);
             border: 1px solid var(--border);
-            border-radius: 14px;
+            border-radius: 16px;
             padding: 18px;
             box-shadow: var(--shadow);
+        }
+
+        .is-hidden {
+            display: none !important;
         }
 
         .receiver-card {
@@ -94,7 +128,6 @@
             align-items: center;
             gap: 14px;
             background: var(--card-soft);
-            border-color: transparent;
         }
 
         .avatar-wrap img,
@@ -107,7 +140,7 @@
         }
 
         .avatar-placeholder {
-            background: var(--primary);
+            background: linear-gradient(135deg, #4338ca, #2563eb, #06b6d4);
             color: var(--primary-text);
             display: flex;
             align-items: center;
@@ -136,6 +169,7 @@
             background: var(--card);
             color: var(--muted);
             border: 1px solid var(--border);
+            font-variant-numeric: tabular-nums;
         }
 
         .banner {
@@ -165,6 +199,12 @@
             color: var(--success);
         }
 
+        .main-panels {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
         .field-grid {
             display: grid;
             grid-template-columns: 1fr;
@@ -190,7 +230,7 @@
         textarea {
             width: 100%;
             padding: 10px 12px;
-            border-radius: 8px;
+            border-radius: 10px;
             border: 1px solid var(--border);
             background: var(--bg);
             color: var(--text);
@@ -206,14 +246,15 @@
         .dropzone {
             border: 2px dashed var(--primary);
             border-radius: 12px;
-            padding: 28px 16px;
+            padding: 26px 16px;
             text-align: center;
             cursor: pointer;
+            background: var(--card-soft);
             transition: background-color 0.15s ease, border-color 0.15s ease;
         }
 
         .dropzone.dragover {
-            background: var(--card-soft);
+            border-color: var(--accent);
         }
 
         .dropzone.disabled {
@@ -233,7 +274,7 @@
             justify-content: center;
             gap: 6px;
             padding: 10px 16px;
-            border-radius: 8px;
+            border-radius: 10px;
             border: none;
             font: inherit;
             font-weight: 600;
@@ -256,9 +297,13 @@
         }
 
         .btn-outline {
-            background: transparent;
+            background: var(--card);
             color: var(--text);
             border: 1px solid var(--border);
+        }
+
+        .btn-outline:hover:not(:disabled) {
+            background: var(--card-soft);
         }
 
         .btn-danger {
@@ -269,6 +314,7 @@
         .btn-sm {
             padding: 5px 10px;
             font-size: 0.82rem;
+            border-radius: 8px;
         }
 
         .section-head {
@@ -317,6 +363,7 @@
             font-size: 0.82rem;
             color: var(--muted);
             flex-shrink: 0;
+            font-variant-numeric: tabular-nums;
         }
 
         .progress-track {
@@ -331,7 +378,7 @@
         .progress-fill {
             height: 100%;
             width: 0%;
-            background: var(--primary);
+            background: linear-gradient(90deg, var(--primary), var(--accent));
             transition: width 0.1s linear;
         }
 
@@ -342,6 +389,23 @@
             flex-wrap: wrap;
             gap: 10px;
             margin-top: 14px;
+        }
+
+        .actions-group {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .actions-right {
+            justify-content: flex-end;
+            margin-top: 10px;
+        }
+
+        .summary-text {
+            font-size: 0.88rem;
+            color: var(--muted);
+            font-variant-numeric: tabular-nums;
         }
 
         .overall-progress {
@@ -363,6 +427,7 @@
             font-size: 0.85rem;
             color: var(--muted);
             margin-bottom: 4px;
+            font-variant-numeric: tabular-nums;
         }
     </style>
 </head>
@@ -373,11 +438,15 @@
     </noscript>
 
     <div class="container">
-        <div class="header">
-            <h1 id="page-title">PulseDrop</h1>
+        <div class="topbar">
+            <div class="brand">
+                <svg class="brand-svg" viewBox="0 0 36 36" width="32" height="32" aria-hidden="true"><defs><linearGradient id="pd-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#4338CA"/><stop offset="50%" stop-color="#2563EB"/><stop offset="100%" stop-color="#06B6D4"/></linearGradient></defs><rect width="36" height="36" rx="10" fill="url(#pd-g)"/><circle cx="18" cy="18" r="12" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.4"/><circle cx="18" cy="18" r="8.5" fill="none" stroke="#fff" stroke-opacity=".48" stroke-width="1.4"/><path d="M18 10.5c2.9 3.9 5.2 6.6 5.2 9.2a5.2 5.2 0 0 1-10.4 0c0-2.6 2.3-5.3 5.2-9.2z" fill="#fff"/></svg>
+                <h1 id="page-title">PulseDrop</h1>
+            </div>
+            <button id="theme-btn" type="button" class="btn btn-outline btn-sm" aria-label="Toggle theme">☀ / ☾</button>
         </div>
 
-        <div id="receiver-card" class="card receiver-card" style="display: none;">
+        <div id="receiver-card" class="card receiver-card is-hidden">
             <div id="avatar-wrap" class="avatar-wrap"></div>
             <div class="receiver-meta">
                 <h2 id="receiver-title"></h2>
@@ -390,14 +459,14 @@
 
         <div id="status-banner" class="banner"></div>
 
-        <div id="main-panels" style="display: none; flex-direction: column; gap: 16px;">
+        <div id="main-panels" class="main-panels is-hidden">
             <div class="card">
                 <div id="meta-grid" class="field-grid">
                     <div>
                         <label id="sender-name-label" for="sender-name-input">Sender name</label>
                         <input id="sender-name-input" type="text" maxlength="80" />
                     </div>
-                    <div id="pin-field" style="display: none;">
+                    <div id="pin-field" class="is-hidden">
                         <label id="pin-label" for="pin-input">PIN</label>
                         <input id="pin-input" type="password" autocomplete="off" maxlength="32" />
                     </div>
@@ -408,10 +477,10 @@
                 <div id="dropzone" class="dropzone" tabindex="0" role="button">
                     <p id="drop-hint" class="dropzone-title">Drag and drop files here, or click to select</p>
                     <button id="select-files-btn" type="button" class="btn btn-outline">Select files</button>
-                    <input id="file-input" type="file" multiple style="display: none;" />
+                    <input id="file-input" type="file" multiple class="is-hidden" />
                 </div>
 
-                <div id="selected-section" style="display: none;">
+                <div id="selected-section" class="is-hidden">
                     <div class="section-head">
                         <h3 id="selected-files-title">Selected files</h3>
                         <button id="clear-files-btn" type="button" class="btn btn-outline btn-sm">Clear</button>
@@ -430,9 +499,10 @@
                 </div>
 
                 <div class="actions-bar">
-                    <span id="total-summary" style="font-size: 0.88rem; color: var(--muted);"></span>
-                    <div style="display: flex; gap: 8px;">
-                        <button id="cancel-upload-btn" type="button" class="btn btn-danger" style="display: none;">Cancel</button>
+                    <span id="total-summary" class="summary-text"></span>
+                    <div class="actions-group">
+                        <button id="cancel-upload-btn" type="button" class="btn btn-danger is-hidden">Cancel</button>
+                        <button id="retry-failed-btn" type="button" class="btn btn-outline is-hidden">Retry failed</button>
                         <button id="send-files-btn" type="button" class="btn btn-primary" disabled>Send files</button>
                     </div>
                 </div>
@@ -441,7 +511,7 @@
             <div class="card">
                 <label id="message-title" for="message-input">Send text message</label>
                 <textarea id="message-input" rows="3"></textarea>
-                <div class="actions-bar" style="justify-content: flex-end; margin-top: 10px;">
+                <div class="actions-bar actions-right">
                     <button id="send-message-btn" type="button" class="btn btn-outline">Send text</button>
                 </div>
             </div>

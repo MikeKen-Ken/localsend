@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bitsdojo_window/bitsdojo_window.dart';
 import 'package:collection/collection.dart';
 import 'package:common/model/device.dart';
@@ -9,8 +11,10 @@ import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/send_mode.dart';
 import 'package:localsend_app/pages/qr_scan_page.dart';
 import 'package:localsend_app/pages/selected_files_page.dart';
+import 'package:localsend_app/pages/settings/network_interfaces_page.dart';
 import 'package:localsend_app/pages/tabs/send_tab_vm.dart';
 import 'package:localsend_app/pages/troubleshoot_page.dart';
+import 'package:localsend_app/pages/web_workspace_page.dart';
 import 'package:localsend_app/provider/animation_provider.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
@@ -262,51 +266,9 @@ class SendTab extends StatelessWidget {
                   ),
                 ),
                 if (vm.nearbyDevices.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10, left: _horizontalPadding, right: _horizontalPadding),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const Opacity(
-                          opacity: 0.35,
-                          child: DevicePlaceholderListTile(),
-                        ),
-                        const SizedBox(height: 8),
-                        Consumer(
-                          builder: (context, ref) {
-                            final isScanning = ref.watch(
-                              nearbyDevicesProvider.select((s) => s.runningFavoriteScan || s.runningIps.isNotEmpty),
-                            );
-                            final colorScheme = Theme.of(context).colorScheme;
-                            return Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                if (isScanning) ...[
-                                  SizedBox(
-                                    width: 12,
-                                    height: 12,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: colorScheme.primary,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                ],
-                                Flexible(
-                                  child: Text(
-                                    t.sendTab.scanningHint,
-                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                      color: colorScheme.onSurfaceVariant,
-                                    ),
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ),
-                              ],
-                            );
-                          },
-                        ),
-                      ],
-                    ),
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 10, left: _horizontalPadding, right: _horizontalPadding),
+                    child: _EmptyDevicesSection(),
                   ),
                 ...vm.nearbyDevices.map((device) {
                   final favoriteEntry = vm.favoriteDevices.findDevice(device);
@@ -326,6 +288,7 @@ class SendTab extends StatelessWidget {
                               isFavorite: favoriteEntry != null,
                               nameOverride: favoriteEntry?.alias,
                               onFavoriteTap: () async => await vm.onToggleFavorite(context, device),
+                              onPasteSend: favoriteEntry != null ? () async => await vm.onPasteSend(context, device) : null,
                               onTap: () async => await vm.onTapDevice(context, device),
                             ),
                     ),
@@ -346,19 +309,20 @@ class SendTab extends StatelessWidget {
                   child: Consumer(
                     builder: (context, ref) {
                       final animations = ref.watch(animationProvider);
+                      final hintStyle = TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant);
                       return OpacitySlideshow(
                         durationMillis: 6000,
                         running: animations,
                         children: [
                           Text(
                             t.sendTab.help,
-                            style: const TextStyle(color: Colors.grey),
+                            style: hintStyle,
                             textAlign: TextAlign.center,
                           ),
                           if (checkPlatformCanReceiveShareIntent())
                             Text(
                               t.sendTab.shareIntentInfo,
-                              style: const TextStyle(color: Colors.grey),
+                              style: hintStyle,
                               textAlign: TextAlign.center,
                             ),
                         ],
@@ -619,6 +583,7 @@ class _SendModeButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _CircularPopupButton<int>(
+      key: const ValueKey('send-mode-btn'),
       tooltip: t.sendTab.sendMode,
       onSelected: (mode) async {
         switch (mode) {
@@ -627,9 +592,6 @@ class _SendModeButton extends StatelessWidget {
             break;
           case 1:
             onSelect(SendMode.multiple);
-            break;
-          case 2:
-            onSelect(SendMode.link);
             break;
           case -1:
             await showDialog(context: context, builder: (_) => const SendModeHelpDialog());
@@ -645,8 +607,9 @@ class _SendModeButton extends StatelessWidget {
               Consumer(
                 builder: (context, ref) {
                   final sendMode = ref.watch(settingsProvider.select((s) => s.sendMode));
+                  final isSingle = sendMode == SendMode.single || sendMode == SendMode.link;
                   return Visibility(
-                    visible: sendMode == SendMode.single,
+                    visible: isSingle,
                     maintainSize: true,
                     maintainAnimation: true,
                     maintainState: true,
@@ -693,29 +656,6 @@ class _SendModeButton extends StatelessWidget {
             ],
           ),
         ),
-        PopupMenuItem(
-          value: 2,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Visibility(
-                visible: false,
-                maintainSize: true,
-                maintainAnimation: true,
-                maintainState: true,
-                child: Icon(Icons.check_circle),
-              ),
-              const SizedBox(width: 10),
-              Flexible(
-                child: Text(
-                  t.sendTab.sendModes.link,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
-          ),
-        ),
         const PopupMenuDivider(),
         PopupMenuItem(
           value: -1,
@@ -743,9 +683,8 @@ class _SendModeButton extends StatelessWidget {
           final sendMode = ref.watch(settingsProvider.select((s) => s.sendMode));
           final colorScheme = Theme.of(context).colorScheme;
           final modeLabel = switch (sendMode) {
-            SendMode.single => t.sendTab.sendModes.single,
+            SendMode.single || SendMode.link => t.sendTab.sendModes.single,
             SendMode.multiple => t.sendTab.sendModes.multiple,
-            SendMode.link => t.sendTab.sendModes.link,
           };
           return Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -960,7 +899,125 @@ class _MultiSendDeviceListTile extends StatelessWidget {
       isFavorite: isFavorite,
       nameOverride: nameOverride,
       onFavoriteTap: device.ip == null ? null : () async => await vm.onToggleFavorite(context, device),
+      onPasteSend: isFavorite ? () async => await vm.onPasteSend(context, device) : null,
       onTap: () async => await vm.onTapDeviceMultiSend(context, device),
+    );
+  }
+}
+
+class _EmptyDevicesSection extends StatefulWidget {
+  const _EmptyDevicesSection();
+
+  @override
+  State<_EmptyDevicesSection> createState() => _EmptyDevicesSectionState();
+}
+
+class _EmptyDevicesSectionState extends State<_EmptyDevicesSection> {
+  Timer? _timer;
+  bool _showDiagnostics = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer(const Duration(seconds: 5), () {
+      if (mounted) {
+        setState(() => _showDiagnostics = true);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Opacity(
+          opacity: 0.35,
+          child: DevicePlaceholderListTile(),
+        ),
+        const SizedBox(height: 8),
+        if (!_showDiagnostics)
+          Consumer(
+            builder: (context, ref) {
+              final isScanning = ref.watch(
+                nearbyDevicesProvider.select((s) => s.runningFavoriteScan || s.runningIps.isNotEmpty),
+              );
+              return Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (isScanning) ...[
+                    SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: colorScheme.primary,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  Flexible(
+                    child: Text(
+                      t.sendTab.scanningHint,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ],
+              );
+            },
+          )
+        else
+          Wrap(
+            key: const ValueKey('send-empty-diagnostics'),
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              ActionChip(
+                key: const ValueKey('empty-hint-firewall'),
+                avatar: const Icon(Icons.shield_outlined, size: 16),
+                label: Text(t.sendTab.emptyHintFirewall),
+                onPressed: () async {
+                  await context.push(() => const TroubleshootPage());
+                },
+              ),
+              ActionChip(
+                key: const ValueKey('empty-hint-vpn'),
+                avatar: const Icon(Icons.hub_outlined, size: 16),
+                label: Text(t.sendTab.emptyHintVpnFilter),
+                onPressed: () async {
+                  await context.push(() => const NetworkInterfacesPage());
+                },
+              ),
+              ActionChip(
+                key: const ValueKey('empty-hint-short-code'),
+                avatar: const Icon(Icons.dialpad_rounded, size: 16),
+                label: Text(t.sendTab.emptyHintShortCode),
+                onPressed: () async {
+                  await ShortCodeConnectDialog.open(context);
+                },
+              ),
+              ActionChip(
+                key: const ValueKey('empty-hint-workspace'),
+                avatar: const Icon(Icons.sync_alt_rounded, size: 16),
+                label: Text(t.sendTab.emptyHintWorkspace),
+                onPressed: () async {
+                  await context.push(() => const WebWorkspacePage());
+                },
+              ),
+            ],
+          ),
+      ],
     );
   }
 }

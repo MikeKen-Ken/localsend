@@ -6,7 +6,7 @@ import 'package:localsend_app/model/persistence/receive_history_entry.dart';
 import 'package:localsend_app/provider/persistence_provider.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
-const _maxHistoryEntries = 30;
+const _maxHistoryEntries = 200;
 const _historyPersistDebounce = Duration(milliseconds: 250);
 
 /// This provider stores the history of received files.

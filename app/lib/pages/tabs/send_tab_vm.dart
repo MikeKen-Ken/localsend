@@ -1,7 +1,13 @@
+import 'dart:convert';
+
 import 'package:collection/collection.dart';
 import 'package:common/model/device.dart';
+import 'package:common/model/file_type.dart';
 import 'package:common/model/session_status.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/cross_file.dart';
 import 'package:localsend_app/model/persistence/favorite_device.dart';
 import 'package:localsend_app/model/send_mode.dart';
@@ -15,14 +21,25 @@ import 'package:localsend_app/provider/network/scan_facade.dart';
 import 'package:localsend_app/provider/network/send_provider.dart';
 import 'package:localsend_app/provider/selection/selected_sending_files_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
+import 'package:localsend_app/util/determine_image_type.dart';
 import 'package:localsend_app/util/favorites.dart';
+import 'package:localsend_app/util/file_path_helper.dart';
+import 'package:localsend_app/util/image_converter.dart';
+import 'package:localsend_app/util/native/cross_file_converters.dart';
+import 'package:localsend_app/util/ui/snackbar.dart';
 import 'package:localsend_app/widget/dialogs/address_input_dialog.dart';
 import 'package:localsend_app/widget/dialogs/favorite_delete_dialog.dart';
 import 'package:localsend_app/widget/dialogs/favorite_dialog.dart';
 import 'package:localsend_app/widget/dialogs/favorite_edit_dialog.dart';
 import 'package:localsend_app/widget/dialogs/no_files_dialog.dart';
+import 'package:pasteboard/pasteboard.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
+import 'package:uri_content/uri_content.dart';
+import 'package:uuid/uuid.dart';
+
+const _uuid = Uuid();
+final _uriContent = UriContent();
 
 class SendTabVm {
   final SendMode sendMode;
@@ -36,6 +53,7 @@ class SendTabVm {
   final Future<void> Function(BuildContext context, Device device) onToggleFavorite;
   final Future<void> Function(BuildContext context, Device device) onTapDevice;
   final Future<void> Function(BuildContext context, Device device) onTapDeviceMultiSend;
+  final Future<void> Function(BuildContext context, Device device) onPasteSend;
 
   const SendTabVm({
     required this.sendMode,
@@ -49,6 +67,7 @@ class SendTabVm {
     required this.onToggleFavorite,
     required this.onTapDevice,
     required this.onTapDeviceMultiSend,
+    required this.onPasteSend,
   });
 }
 
@@ -66,22 +85,27 @@ final sendTabVmProvider = ViewProvider((ref) {
     nearbyDevices: nearbyDevices,
     favoriteDevices: favoriteDevices,
     onTapAddress: (context) async {
-      final files = ref.read(selectedSendingFilesProvider);
-      if (files.isEmpty) {
-        await context.pushBottomSheet(() => const NoFilesDialog());
-        return;
-      }
       final device = await showDialog<Device?>(
         context: context,
         builder: (_) => const AddressInputDialog(),
       );
       if (device != null && context.mounted) {
+        final files = ref.read(selectedSendingFilesProvider);
+        if (files.isEmpty) {
+          await context.pushBottomSheet(
+            () => NoFilesDialog(
+              targetDevice: device,
+              background: sendMode == SendMode.multiple,
+            ),
+          );
+          return;
+        }
         await ref
             .notifier(sendProvider)
             .startSession(
               target: device,
               files: files,
-              background: false,
+              background: sendMode == SendMode.multiple,
             );
       }
     },
@@ -93,7 +117,12 @@ final sendTabVmProvider = ViewProvider((ref) {
       if (device != null && context.mounted) {
         final files = ref.read(selectedSendingFilesProvider);
         if (files.isEmpty) {
-          await context.pushBottomSheet(() => const NoFilesDialog());
+          await context.pushBottomSheet(
+            () => NoFilesDialog(
+              targetDevice: device,
+              background: sendMode == SendMode.multiple,
+            ),
+          );
           return;
         }
 
@@ -102,7 +131,7 @@ final sendTabVmProvider = ViewProvider((ref) {
             .startSession(
               target: device,
               files: files,
-              background: false,
+              background: sendMode == SendMode.multiple,
             );
       }
     },
@@ -141,7 +170,7 @@ final sendTabVmProvider = ViewProvider((ref) {
     },
     onTapDevice: (context, device) async {
       if (selectedFiles.isEmpty) {
-        await context.pushBottomSheet(() => const NoFilesDialog());
+        await context.pushBottomSheet(() => NoFilesDialog(targetDevice: device));
         return;
       }
 
@@ -174,7 +203,12 @@ final sendTabVmProvider = ViewProvider((ref) {
 
       final files = ref.read(selectedSendingFilesProvider);
       if (files.isEmpty) {
-        await context.pushBottomSheet(() => const NoFilesDialog());
+        await context.pushBottomSheet(
+          () => NoFilesDialog(
+            targetDevice: device,
+            background: true,
+          ),
+        );
         return;
       }
 
@@ -191,8 +225,102 @@ final sendTabVmProvider = ViewProvider((ref) {
             background: true,
           );
     },
+    onPasteSend: (context, device) async {
+      final filesToSend = await _readClipboardAsCrossFiles();
+      if (filesToSend.isEmpty) {
+        if (context.mounted) {
+          context.showSnackBar(t.general.noItemInClipboard);
+        }
+        return;
+      }
+      await ref
+          .notifier(sendProvider)
+          .startSession(
+            target: device,
+            files: filesToSend,
+            background: sendMode == SendMode.multiple,
+          );
+    },
   );
 });
+
+Future<List<CrossFile>> _readClipboardAsCrossFiles() async {
+  final textData = await Clipboard.getData(Clipboard.kTextPlain);
+  final text = textData?.text;
+  if (text != null && text.trim().isNotEmpty) {
+    final bytes = utf8.encode(text);
+    return [
+      CrossFile(
+        name: '${_uuid.v4()}.txt',
+        fileType: FileType.text,
+        size: bytes.length,
+        thumbnail: null,
+        asset: null,
+        path: null,
+        bytes: bytes,
+        lastModified: null,
+        lastAccessed: null,
+      ),
+    ];
+  }
+
+  final image = await Pasteboard.image;
+  if (image != null) {
+    Uint8List currImage = image;
+    String imageType = determineImageType(image);
+    if (imageType == 'bmp') {
+      try {
+        currImage = await convertBmpToPng(image);
+        imageType = 'png';
+      } catch (_) {}
+    }
+    final now = DateTime.now();
+    String twoDigit(int n) => n.toString().padLeft(2, '0');
+    final fileName =
+        'clipboard_${now.year}-${twoDigit(now.month)}-${twoDigit(now.day)}_${twoDigit(now.hour)}-${twoDigit(now.minute)}.$imageType';
+    return [
+      CrossFile(
+        name: fileName,
+        fileType: FileType.image,
+        size: currImage.length,
+        thumbnail: currImage,
+        asset: null,
+        path: null,
+        bytes: currImage,
+        lastModified: null,
+        lastAccessed: null,
+      ),
+    ];
+  }
+
+  final paths = await Pasteboard.files();
+  if (paths.isNotEmpty) {
+    final results = <CrossFile>[];
+    for (final filePath in paths) {
+      final xFile = XFile(filePath);
+      if (!filePath.startsWith('content://')) {
+        results.add(await CrossFileConverters.convertXFile(xFile));
+      } else {
+        results.add(
+          CrossFile(
+            name: xFile.name,
+            fileType: xFile.name.guessFileType(),
+            size: await _uriContent.getContentLength(Uri.parse(filePath)) ?? -1,
+            path: filePath,
+            thumbnail: null,
+            asset: null,
+            bytes: null,
+            lastModified: null,
+            lastAccessed: null,
+          ),
+        );
+      }
+    }
+    return results;
+  }
+
+  return const [];
+}
 
 class SendTabInitAction extends AsyncGlobalAction {
   final BuildContext context;

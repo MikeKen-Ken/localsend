@@ -120,7 +120,7 @@ class _ApkPickerPageState extends State<ApkPickerPage> with Refena {
                 children: [
                   const Icon(Icons.add),
                   const SizedBox(width: 5),
-                  Text('Add ${_selectedApps.length} ${(_selectedApps.length == 1) ? "App" : "Apps"}'),
+                  Text(t.apkPickerPage.addSelected(n: _selectedApps.length)),
                 ],
               ),
             ),
@@ -138,7 +138,6 @@ class _ApkPickerPageState extends State<ApkPickerPage> with Refena {
                 padding: const EdgeInsets.only(top: 10),
                 child: TextFormField(
                   controller: _textController,
-                  autofocus: true,
                   onChanged: (s) {
                     ref.notifier(apkSearchParamProvider).setState((old) => old.copyWith(query: s));
                     setState(() {});
@@ -149,6 +148,7 @@ class _ApkPickerPageState extends State<ApkPickerPage> with Refena {
                       Theme.of(context).colorScheme.surfaceTint,
                       3,
                     ),
+                    hintText: t.apkPickerPage.searchHint,
                     prefixIcon: const Icon(Icons.search),
                     suffixIcon: apkParams.query.isNotEmpty
                         ? IconButton(
@@ -158,7 +158,7 @@ class _ApkPickerPageState extends State<ApkPickerPage> with Refena {
                             },
                             icon: const Icon(Icons.clear),
                           )
-                        : Text(apkParams.query),
+                        : null,
                   ),
                 ),
               ),
@@ -170,7 +170,7 @@ class _ApkPickerPageState extends State<ApkPickerPage> with Refena {
                   const Spacer(),
                   Row(
                     children: [
-                      const Text('Select Multiple Apps'),
+                      Text(t.apkPickerPage.selectMultiple),
                       const SizedBox(width: 5),
                       Switch(
                         value: apkParams.selectMultipleApps,
@@ -254,7 +254,9 @@ class _ApkPickerPageState extends State<ApkPickerPage> with Refena {
                               if (apkParams.selectMultipleApps)
                                 Icon(
                                   _selectedApps.contains(app) ? Icons.check_circle : Icons.radio_button_unchecked,
-                                  color: _selectedApps.contains(app) ? Theme.of(context).iconTheme.color : Colors.grey,
+                                  color: _selectedApps.contains(app)
+                                      ? Theme.of(context).iconTheme.color
+                                      : Theme.of(context).colorScheme.onSurfaceVariant,
                                 ),
                             ],
                           ),
