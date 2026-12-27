@@ -6,11 +6,21 @@ param(
   [Parameter(Mandatory = \$true)][string]\$ExePath,
   [Parameter(Mandatory = \$true)][int]\$TargetPid,
   [string]\$OldExePath = '',
+  [string]\$LogPath = '',
+  [string]\$ReceiptPath = '',
   [switch]\$SkipLaunch
 )
 \$ErrorActionPreference = 'Stop'
-\$log = Join-Path \$env:TEMP ("pulsedrop_updater_" + \$TargetPid + ".log")
+\$log = if ([string]::IsNullOrWhiteSpace(\$LogPath)) {
+  Join-Path \$env:TEMP ("pulsedrop_updater_" + \$TargetPid + ".log")
+} else {
+  \$LogPath
+}
 function Write-Log([string]\$msg) {
+  \$logParent = Split-Path -Parent \$log
+  if (-not [string]::IsNullOrWhiteSpace(\$logParent) -and -not (Test-Path -LiteralPath \$logParent)) {
+    New-Item -ItemType Directory -Path \$logParent -Force | Out-Null
+  }
   \$line = ("[{0}] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), \$msg)
   Add-Content -LiteralPath \$log -Value \$line -Encoding UTF8
 }
@@ -137,6 +147,13 @@ try {
     }
   }
   Write-Log "Copied \$n files"
+  if (-not [string]::IsNullOrWhiteSpace(\$ReceiptPath)) {
+    \$receiptParent = Split-Path -Parent \$ReceiptPath
+    if (-not [string]::IsNullOrWhiteSpace(\$receiptParent) -and -not (Test-Path -LiteralPath \$receiptParent)) {
+      New-Item -ItemType Directory -Path \$receiptParent -Force | Out-Null
+    }
+    Set-Content -LiteralPath \$ReceiptPath -Value 'ok' -Encoding UTF8
+  }
   if (\$SkipLaunch) { Write-Log "SkipLaunch" }
   Remove-Item -LiteralPath \$SourceDir -Recurse -Force -ErrorAction SilentlyContinue
 } catch {
@@ -152,12 +169,26 @@ const windowsRelaunchScript = '''
 param(
   [Parameter(Mandatory = \$true)][string]\$InstallDir,
   [Parameter(Mandatory = \$true)][string]\$ExePath,
-  [Parameter(Mandatory = \$true)][int]\$TargetPid
+  [Parameter(Mandatory = \$true)][int]\$TargetPid,
+  [string]\$LogPath = '',
+  [string]\$UpdaterLogPath = ''
 )
 \$ErrorActionPreference = 'Stop'
-\$log = Join-Path \$env:TEMP ("pulsedrop_relaunch_" + \$TargetPid + ".log")
-\$updLog = Join-Path \$env:TEMP ("pulsedrop_updater_" + \$TargetPid + ".log")
+\$log = if ([string]::IsNullOrWhiteSpace(\$LogPath)) {
+  Join-Path \$env:TEMP ("pulsedrop_relaunch_" + \$TargetPid + ".log")
+} else {
+  \$LogPath
+}
+\$updLog = if ([string]::IsNullOrWhiteSpace(\$UpdaterLogPath)) {
+  Join-Path \$env:TEMP ("pulsedrop_updater_" + \$TargetPid + ".log")
+} else {
+  \$UpdaterLogPath
+}
 function Write-Log([string]\$msg) {
+  \$logParent = Split-Path -Parent \$log
+  if (-not [string]::IsNullOrWhiteSpace(\$logParent) -and -not (Test-Path -LiteralPath \$logParent)) {
+    New-Item -ItemType Directory -Path \$logParent -Force | Out-Null
+  }
   \$line = ("[{0}] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), \$msg)
   Add-Content -LiteralPath \$log -Value \$line -Encoding UTF8
 }
@@ -172,8 +203,7 @@ function Start-PulseDropApp([string]\$Exe, [string]\$Dir) {
   }
   Write-Log "Launch \$Exe cwd=\$Dir"
   \$d = \$Dir.TrimEnd('\\')
-  \$line = '/c start "" /D "' + \$d + '" "' + \$Exe + '"'
-  Start-Process -FilePath 'cmd.exe' -ArgumentList \$line -WindowStyle Hidden
+  Start-Process -FilePath \$Exe -WorkingDirectory \$d
 }
 try {
   Write-Log "Waiting for process exit PID=\$TargetPid"

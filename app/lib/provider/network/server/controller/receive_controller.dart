@@ -99,6 +99,18 @@ class ReceiveController {
     required String fingerprint,
     required String showToken,
   }) {
+    HttpRequestHandler guardHttps(HttpRequestHandler handler) {
+      if (!https) {
+        return handler;
+      }
+      return (HttpRequest request) async {
+        if (!request.isSecureOrigin) {
+          return await request.respondJson(HttpStatus.upgradeRequired, message: 'HTTPS is required.');
+        }
+        return await handler(request);
+      };
+    }
+
     router.get(ApiRoute.info.v1, (HttpRequest request) async {
       return await _infoHandler(request: request, alias: alias, fingerprint: fingerprint);
     });
@@ -108,45 +120,75 @@ class ReceiveController {
     });
 
     // An upgraded version of /info
-    router.post(ApiRoute.register.v1, (HttpRequest request) async {
-      return await _registerHandler(request: request, alias: alias, port: port, https: https, fingerprint: fingerprint);
-    });
+    router.postJson(
+      ApiRoute.register.v1,
+      guardHttps((HttpRequest request) async {
+        return await _registerHandler(request: request, alias: alias, port: port, https: https, fingerprint: fingerprint);
+      }),
+    );
 
-    router.post(ApiRoute.register.v2, (HttpRequest request) async {
-      return await _registerHandler(request: request, alias: alias, port: port, https: https, fingerprint: fingerprint);
-    });
+    router.postJson(
+      ApiRoute.register.v2,
+      guardHttps((HttpRequest request) async {
+        return await _registerHandler(request: request, alias: alias, port: port, https: https, fingerprint: fingerprint);
+      }),
+    );
 
-    router.post(ApiRoute.prepareUpload.v1, (HttpRequest request) async {
-      return await _prepareUploadHandler(request: request, port: port, https: https, v2: false);
-    });
+    router.postJson(
+      ApiRoute.prepareUpload.v1,
+      guardHttps((HttpRequest request) async {
+        return await _prepareUploadHandler(request: request, port: port, https: https, v2: false);
+      }),
+    );
 
-    router.post(ApiRoute.prepareUpload.v2, (HttpRequest request) async {
-      return await _prepareUploadHandler(request: request, port: port, https: https, v2: true);
-    });
+    router.postJson(
+      ApiRoute.prepareUpload.v2,
+      guardHttps((HttpRequest request) async {
+        return await _prepareUploadHandler(request: request, port: port, https: https, v2: true);
+      }),
+    );
 
-    router.post(ApiRoute.upload.v1, (HttpRequest request) async {
-      return await _uploadHandler(request: request, v2: false);
-    });
+    router.post(
+      ApiRoute.upload.v1,
+      guardHttps((HttpRequest request) async {
+        return await _uploadHandler(request: request, v2: false);
+      }),
+    );
 
-    router.post(ApiRoute.upload.v2, (HttpRequest request) async {
-      return await _uploadHandler(request: request, v2: true);
-    });
+    router.post(
+      ApiRoute.upload.v2,
+      guardHttps((HttpRequest request) async {
+        return await _uploadHandler(request: request, v2: true);
+      }),
+    );
 
-    router.post(ApiRoute.cancel.v1, (HttpRequest request) async {
-      return await _cancelHandler(request: request, v2: false);
-    });
+    router.post(
+      ApiRoute.cancel.v1,
+      guardHttps((HttpRequest request) async {
+        return await _cancelHandler(request: request, v2: false);
+      }),
+    );
 
-    router.post(ApiRoute.cancel.v2, (HttpRequest request) async {
-      return await _cancelHandler(request: request, v2: true);
-    });
+    router.post(
+      ApiRoute.cancel.v2,
+      guardHttps((HttpRequest request) async {
+        return await _cancelHandler(request: request, v2: true);
+      }),
+    );
 
-    router.post(ApiRoute.show.v1, (HttpRequest request) async {
-      return await _showHandler(request: request, showToken: showToken);
-    });
+    router.postJson(
+      ApiRoute.show.v1,
+      guardHttps((HttpRequest request) async {
+        return await _showHandler(request: request, showToken: showToken);
+      }),
+    );
 
-    router.post(ApiRoute.show.v2, (HttpRequest request) async {
-      return await _showHandler(request: request, showToken: showToken);
-    });
+    router.postJson(
+      ApiRoute.show.v2,
+      guardHttps((HttpRequest request) async {
+        return await _showHandler(request: request, showToken: showToken);
+      }),
+    );
 
     router.get(ApiRoute.avatar.v1, (HttpRequest request) async {
       return await _avatarHandler(request);

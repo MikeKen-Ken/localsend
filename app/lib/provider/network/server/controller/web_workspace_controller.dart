@@ -25,6 +25,7 @@ import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/util/chunked_upload_store.dart';
 import 'package:localsend_app/util/file_path_helper.dart';
 import 'package:localsend_app/util/http_range_helper.dart';
+import 'package:localsend_app/util/ip_helper.dart';
 import 'package:localsend_app/util/native/directories.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/short_code_guard.dart';
@@ -193,9 +194,14 @@ class WebWorkspaceController {
   ) async {
     final loader = _loadAsset ?? rootBundle.loadString;
     final body = await loader(assetPath);
+    final parsedType = ContentType.parse(contentType);
+    if (parsedType.mimeType == 'text/html') {
+      await respondHtmlWithSecurityHeaders(request, statusCode, body, noStore: true);
+      return;
+    }
     request.response
       ..statusCode = statusCode
-      ..headers.contentType = ContentType.parse(contentType)
+      ..headers.contentType = parsedType
       ..headers.set('cache-control', 'no-store')
       ..write(body);
     await request.response.close();
@@ -287,12 +293,12 @@ class WebWorkspaceController {
     router.get(webWorkspaceDownloadRoute, (req) => _handleDownload(req, headOnly: false));
     router.head(webWorkspaceDownloadRoute, (req) => _handleDownload(req, headOnly: true));
     router.get(webWorkspaceDownloadZipRoute, _handleDownloadZip);
-    router.post(webWorkspaceUploadInitRoute, _handleUploadInit);
+    router.postJson(webWorkspaceUploadInitRoute, _handleUploadInit);
     router.get(webWorkspaceUploadStatusRoute, _handleUploadStatus);
     router.post(webWorkspaceUploadChunkRoute, _handleUploadChunk);
     router.post(webWorkspaceUploadFinishRoute, _handleUploadFinish);
     router.post(webWorkspaceUploadAbortRoute, _handleUploadAbort);
-    router.post(webWorkspaceClipboardRoute, _handleClipboardPost);
+    router.postJson(webWorkspaceClipboardRoute, _handleClipboardPost);
   }
 
   Future<bool> _verifyPinAtomically(HttpRequest request, String? pin) {
@@ -359,7 +365,7 @@ class WebWorkspaceController {
 
     // Always check IP lockout before comparing PIN so matching guesses cannot bypass attempts >= 3.
     if (current.pin != null) {
-      final attempts = current.pinAttempts[request.ip] ?? 0;
+      final attempts = current.pinAttempts[rateLimitKeyForIp(request.ip)] ?? 0;
       if (attempts >= 3) {
         return await request.respondJson(429, message: 'Too many attempts.');
       }
@@ -546,8 +552,11 @@ class WebWorkspaceController {
 
     final fileSize = isInline ? file.bytes!.length : await File(file.path!).length();
     final etag = 'W/"$fileId-$fileSize-${file.lastModified?.millisecondsSinceEpoch ?? 0}"';
-    final ifRange = request.headers.value(HttpHeaders.ifRangeHeader)?.trim();
-    final ifRangeMatches = ifRange == null || ifRange.isEmpty || ifRange == etag || ifRange == etag.substring(2);
+    final ifRangeHeaders = request.headers[HttpHeaders.ifRangeHeader];
+    final ifRange = ifRangeHeaders != null && ifRangeHeaders.length == 1 ? ifRangeHeaders.first.trim() : null;
+    final hasAmbiguousIfRange = ifRangeHeaders != null && ifRangeHeaders.length > 1;
+    final ifRangeMatches = !hasAmbiguousIfRange &&
+        (ifRange == null || ifRange.isEmpty || ifRange == etag || ifRange == etag.substring(2));
     final rangeHeaders = request.headers[HttpHeaders.rangeHeader];
     final singleRange = (ifRangeMatches && rangeHeaders != null && rangeHeaders.length == 1) ? rangeHeaders.first : null;
     final rangeResult = parseHttpRangeHeader(singleRange, fileSize);
@@ -1059,12 +1068,27 @@ class WebWorkspaceController {
       return;
     }
 
+    final ct = inspectRequestMimeType(request);
+    if (ct.invalidOrAmbiguous) {
+      return await request.respondJson(HttpStatus.unsupportedMediaType, message: 'Unsupported Content-Type.');
+    }
+    final mimeType = ct.mimeType;
+    if (request.contentLength > 0 && mimeType != 'application/json') {
+      return await request.respondJson(HttpStatus.unsupportedMediaType, message: 'Content-Type must be application/json.');
+    }
+
     String? expectedSha256 = request.uri.queryParameters['sha256'];
-    if (expectedSha256 == null) {
-      final raw = await request.readStringBoundedOrRespond413(16 * 1024);
+    String? raw;
+    if (request.contentLength != 0) {
+      raw = await request.readStringBoundedOrRespond413(16 * 1024);
       if (raw == null) {
         return;
       }
+      if (raw.isNotEmpty && mimeType != 'application/json') {
+        return await request.respondJson(HttpStatus.unsupportedMediaType, message: 'Content-Type must be application/json.');
+      }
+    }
+    if (expectedSha256 == null && raw != null) {
       try {
         if (raw.trim().isNotEmpty) {
           final decoded = jsonDecode(raw);

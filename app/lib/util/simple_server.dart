@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:collection/collection.dart';
@@ -15,6 +16,110 @@ final Expando<String> _trustedProxySecretByRequest = Expando<String>('trustedPro
 const kProxySecretHeader = 'x-pulsedrop-proxy-secret';
 const kProxyClientIpHeader = 'x-pulsedrop-client-ip';
 const kProxyClientProtoHeader = 'x-pulsedrop-client-proto';
+
+final Random _cspNonceRandom = Random.secure();
+final RegExp _scriptTagRegex = RegExp(r'<script(?=[>\s])', caseSensitive: false);
+
+String _generateCspNonce() {
+  final bytes = Uint8List(16);
+  for (var i = 0; i < bytes.length; i++) {
+    bytes[i] = _cspNonceRandom.nextInt(256);
+  }
+  return base64UrlEncode(bytes).replaceAll('=', '');
+}
+
+/// Splits multi-value / comma-joined HTTP header values into normalized lowercase tokens.
+List<String> parseHeaderTokens(HttpRequest request, String headerName) {
+  final rawValues = request.headers[headerName];
+  if (rawValues == null || rawValues.isEmpty) {
+    return const [];
+  }
+  final tokens = <String>[];
+  for (final raw in rawValues) {
+    for (final part in raw.split(',')) {
+      final token = part.trim().toLowerCase();
+      if (token.isNotEmpty) {
+        tokens.add(token);
+      }
+    }
+  }
+  return tokens;
+}
+
+/// Returns true when `Sec-Fetch-Site` contains `cross-site` or any non-same-origin/site/none token.
+bool isCrossSiteFetchRequest(HttpRequest request) {
+  final tokens = parseHeaderTokens(request, 'sec-fetch-site');
+  if (tokens.isEmpty) {
+    return false;
+  }
+  if (tokens.contains('cross-site')) {
+    return true;
+  }
+  const allowedTokens = {'same-origin', 'same-site', 'none'};
+  return tokens.any((t) => !allowedTokens.contains(t));
+}
+
+/// Safely extracts a single `Content-Type` MIME type without throwing on duplicate or malformed headers.
+({String? mimeType, bool invalidOrAmbiguous}) inspectRequestMimeType(HttpRequest request) {
+  final rawValues = request.headers[HttpHeaders.contentTypeHeader];
+  if (rawValues == null || rawValues.isEmpty) {
+    return (mimeType: null, invalidOrAmbiguous: false);
+  }
+  if (rawValues.length > 1) {
+    return (mimeType: null, invalidOrAmbiguous: true);
+  }
+  try {
+    final parsed = ContentType.parse(rawValues.single);
+    return (mimeType: parsed.mimeType.toLowerCase(), invalidOrAmbiguous: false);
+  } catch (_) {
+    return (mimeType: null, invalidOrAmbiguous: true);
+  }
+}
+
+/// Applies baseline security headers to [response] and, when [isHtml] is true,
+/// emits a strict Content-Security-Policy header.
+void applySecurityHeaders(HttpResponse response, {bool isHtml = false, String? cspNonce}) {
+  response.headers
+    ..set('x-content-type-options', 'nosniff')
+    ..set('referrer-policy', 'no-referrer')
+    ..set('x-frame-options', 'DENY');
+  if (isHtml) {
+    final scriptSrc = cspNonce != null ? "'self' 'nonce-$cspNonce'" : "'self'";
+    response.headers.set(
+      'content-security-policy',
+      "default-src 'self'; script-src $scriptSrc; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+    );
+  }
+}
+
+/// Sends an HTML response with baseline security headers, a per-response CSP
+/// nonce injected into inline `<script>` tags, and strict CSP.
+Future<void> respondHtmlWithSecurityHeaders(
+  HttpRequest request,
+  int statusCode,
+  String htmlBody, {
+  bool noStore = true,
+}) async {
+  String? nonce;
+  var bodyToWrite = htmlBody;
+  if (_scriptTagRegex.hasMatch(htmlBody)) {
+    nonce = _generateCspNonce();
+    bodyToWrite = htmlBody.replaceAllMapped(
+      _scriptTagRegex,
+      (m) => '${m.group(0)} nonce="$nonce"',
+    );
+  }
+
+  applySecurityHeaders(request.response, isHtml: true, cspNonce: nonce);
+  request.response
+    ..statusCode = statusCode
+    ..headers.contentType = ContentType.html;
+  if (noStore) {
+    request.response.headers.set('cache-control', 'no-store');
+  }
+  request.response.write(bodyToWrite);
+  await request.response.close();
+}
 
 /// Binds an [HttpServer] on IPv4+IPv6 dual-stack (`anyIPv6` with `v6Only: false`),
 /// falling back cleanly to IPv4-only if the OS disables IPv6.
@@ -51,6 +156,7 @@ class SimpleServer {
     String? trustedProxySecret,
   }) : _server = server {
     _server.listen((request) async {
+      applySecurityHeaders(request.response);
       if (trustedProxySecret != null && trustedProxySecret.isNotEmpty) {
         _trustedProxySecretByRequest[request] = trustedProxySecret;
       }
@@ -64,8 +170,38 @@ class SimpleServer {
         return;
       }
 
-      final handler = routes._routes[Route(method, request.uri.path)] ??
-          (method == HttpMethod.get ? routes._fallbackGet : null);
+      final routeEntry = routes._routes[Route(method, request.uri.path)];
+
+      if (method == HttpMethod.post) {
+        try {
+          if (isCrossSiteFetchRequest(request)) {
+            await request.respondJson(HttpStatus.forbidden, message: 'Cross-site request blocked.');
+            return;
+          }
+
+          final ct = inspectRequestMimeType(request);
+          if (ct.invalidOrAmbiguous ||
+              ct.mimeType == 'application/x-www-form-urlencoded' ||
+              ct.mimeType == 'multipart/form-data' ||
+              ct.mimeType == 'text/plain') {
+            await request.respondJson(HttpStatus.unsupportedMediaType, message: 'Unsupported Content-Type.');
+            return;
+          }
+
+          if (routeEntry != null && routeEntry.requireJson && ct.mimeType != 'application/json') {
+            await request.respondJson(HttpStatus.unsupportedMediaType, message: 'Content-Type must be application/json.');
+            return;
+          }
+        } catch (e, st) {
+          _serverLogger.warning('Rejected malformed POST headers for ${request.uri.path}', e, st);
+          try {
+            await request.respondJson(HttpStatus.badRequest, message: 'Malformed request headers.');
+          } catch (_) {}
+          return;
+        }
+      }
+
+      final handler = routeEntry?.handler ?? (method == HttpMethod.get ? routes._fallbackGet : null);
 
       if (handler != null) {
         try {
@@ -120,16 +256,23 @@ class Route {
   int get hashCode => method.hashCode ^ path.hashCode;
 }
 
+class _RouteEntry {
+  final HttpRequestHandler handler;
+  final bool requireJson;
+
+  const _RouteEntry(this.handler, {this.requireJson = false});
+}
+
 class SimpleServerRouteBuilder {
-  final Map<Route, HttpRequestHandler> _routes = {};
+  final Map<Route, _RouteEntry> _routes = {};
   HttpRequestHandler? _fallbackGet;
 
-  void addRoute(HttpMethod method, String path, HttpRequestHandler handler) {
+  void addRoute(HttpMethod method, String path, HttpRequestHandler handler, {bool requireJson = false}) {
     _routes[Route(
           method,
           path,
         )] =
-        handler;
+        _RouteEntry(handler, requireJson: requireJson);
   }
 
   void get(String path, HttpRequestHandler handler) {
@@ -142,6 +285,10 @@ class SimpleServerRouteBuilder {
 
   void post(String path, HttpRequestHandler handler) {
     addRoute(HttpMethod.post, path, handler);
+  }
+
+  void postJson(String path, HttpRequestHandler handler) {
+    addRoute(HttpMethod.post, path, handler, requireJson: true);
   }
 
   void fallbackGet(HttpRequestHandler handler) {
@@ -266,10 +413,17 @@ extension RequestExt on HttpRequest {
   /// Usage:
   /// respondAsset(200, 'assets/web/index.html')
   Future<void> respondAsset(int code, String asset, [String type = 'text/html; charset=utf-8']) async {
+    final contentType = ContentType.parse(type);
+    final body = await rootBundle.loadString(asset);
+    if (contentType.mimeType == 'text/html') {
+      await respondHtmlWithSecurityHeaders(this, code, body, noStore: true);
+      return;
+    }
+
     response
       ..statusCode = code
-      ..headers.contentType = ContentType.parse(type)
-      ..write(await rootBundle.loadString(asset));
+      ..headers.contentType = contentType
+      ..write(body);
 
     await response.close();
   }

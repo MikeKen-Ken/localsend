@@ -55,8 +55,8 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
   }
 
   /// Starts a session.
-  /// If [background] is true, then the session closes itself on success and no pages will be open
-  /// If [background] is false, then this method will open pages by itself and waits for user input to close the session.
+  /// If [background] is true, no pages will be opened and completion remains visible in the mini-bar until closed.
+  /// If [background] is false, this method opens pages and waits for user input to close the session.
   Future<void> startSession({
     required Device target,
     required List<CrossFile> files,
@@ -466,25 +466,20 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       _logger.info('Transfer was canceled.');
     } else {
       final hasError = sessionState.files.values.any((file) => file.status == FileStatus.failed);
-      if (!hasError && sessionState.background == true) {
-        // close session because everything is fine and it is in background
-        closeSession(sessionId);
-        _logger.info('Transfer finished and session removed.');
-      } else {
-        // keep session alive when there are errors or currently in foreground
-        state = state.updateSession(
-          sessionId: sessionId,
-          state: (s) => s?.copyWith(
-            status: hasError ? SessionStatus.finishedWithErrors : SessionStatus.finished,
-            endTime: DateTime.now().millisecondsSinceEpoch,
-          ),
-        );
+      // Keep session alive (including background transfers) so completion/error feedback
+      // remains visible in ProgressPage and ActiveTransferMiniBar until dismissed.
+      state = state.updateSession(
+        sessionId: sessionId,
+        state: (s) => s?.copyWith(
+          status: hasError ? SessionStatus.finishedWithErrors : SessionStatus.finished,
+          endTime: DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
 
-        if (hasError) {
-          _logger.info('Transfer finished with errors.');
-        } else {
-          _logger.info('Transfer finished successfully.');
-        }
+      if (hasError) {
+        _logger.info('Transfer finished with errors.');
+      } else {
+        _logger.info('Transfer finished successfully.');
       }
     }
   }

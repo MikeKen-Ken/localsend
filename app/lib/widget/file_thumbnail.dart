@@ -145,8 +145,10 @@ class MemoryThumbnail extends StatelessWidget {
   Widget build(BuildContext context) {
     final Widget? thumbnail;
     if (bytes != null) {
+      final cacheWidth = (size * MediaQuery.devicePixelRatioOf(context)).round().clamp(1, 512);
       thumbnail = Image.memory(
         bytes!,
+        cacheWidth: cacheWidth,
         errorBuilder: (_, __, ___) => Padding(
           padding: const EdgeInsets.all(10),
           child: Icon(fileType.icon, size: 32),

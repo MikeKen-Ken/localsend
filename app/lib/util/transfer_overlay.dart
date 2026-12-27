@@ -25,7 +25,68 @@ bool _receiveOverlayVisible(SessionStatus status) {
 }
 
 bool _sendOverlayVisible(SessionStatus status) {
-  return status == SessionStatus.sending || status == SessionStatus.finishedWithErrors;
+  return status == SessionStatus.sending || status == SessionStatus.finished || status == SessionStatus.finishedWithErrors;
+}
+
+int _overlayStatusPriority(SessionStatus status) {
+  return switch (status) {
+    SessionStatus.sending => 0,
+    SessionStatus.finishedWithErrors => 1,
+    SessionStatus.finished => 2,
+    _ => 3,
+  };
+}
+
+/// Returns all transfer sessions visible in the home mini-bar, sorted by
+/// status priority (`sending` > `finishedWithErrors` > `finished`) with
+/// receive preferred on tie.
+List<TransferOverlayTarget> listTransferOverlayTargets({
+  required String? receiveSessionId,
+  required SessionStatus? receiveStatus,
+  required List<({String sessionId, SessionStatus status})> sendSessions,
+}) {
+  final indexed = <({TransferOverlayTarget target, int order})>[];
+  var order = 0;
+
+  if (receiveSessionId != null && receiveStatus != null && _receiveOverlayVisible(receiveStatus)) {
+    indexed.add((
+      target: TransferOverlayTarget(
+        sessionId: receiveSessionId,
+        kind: TransferOverlayKind.receive,
+        status: receiveStatus,
+      ),
+      order: order++,
+    ));
+  }
+
+  for (final session in sendSessions) {
+    if (_sendOverlayVisible(session.status)) {
+      indexed.add((
+        target: TransferOverlayTarget(
+          sessionId: session.sessionId,
+          kind: TransferOverlayKind.send,
+          status: session.status,
+        ),
+        order: order++,
+      ));
+    }
+  }
+
+  indexed.sort((a, b) {
+    final statusCompare = _overlayStatusPriority(a.target.status).compareTo(_overlayStatusPriority(b.target.status));
+    if (statusCompare != 0) {
+      return statusCompare;
+    }
+    final kindCompare = (a.target.kind == TransferOverlayKind.receive ? 0 : 1).compareTo(
+      b.target.kind == TransferOverlayKind.receive ? 0 : 1,
+    );
+    if (kindCompare != 0) {
+      return kindCompare;
+    }
+    return a.order.compareTo(b.order);
+  });
+
+  return indexed.map((e) => e.target).toList();
 }
 
 /// Picks the transfer shown as a bar on the home page after the user leaves progress.
@@ -34,23 +95,10 @@ TransferOverlayTarget? pickTransferOverlayTarget({
   required SessionStatus? receiveStatus,
   required List<({String sessionId, SessionStatus status})> sendSessions,
 }) {
-  if (receiveSessionId != null && receiveStatus != null && _receiveOverlayVisible(receiveStatus)) {
-    return TransferOverlayTarget(
-      sessionId: receiveSessionId,
-      kind: TransferOverlayKind.receive,
-      status: receiveStatus,
-    );
-  }
-
-  for (final session in sendSessions) {
-    if (_sendOverlayVisible(session.status)) {
-      return TransferOverlayTarget(
-        sessionId: session.sessionId,
-        kind: TransferOverlayKind.send,
-        status: session.status,
-      );
-    }
-  }
-
-  return null;
+  final targets = listTransferOverlayTargets(
+    receiveSessionId: receiveSessionId,
+    receiveStatus: receiveStatus,
+    sendSessions: sendSessions,
+  );
+  return targets.isEmpty ? null : targets.first;
 }

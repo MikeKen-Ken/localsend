@@ -54,6 +54,7 @@ class _ApkPathThumbnailState extends State<ApkPathThumbnail> {
 
   @override
   Widget build(BuildContext context) {
+    final cacheWidth = (widget.size * MediaQuery.devicePixelRatioOf(context)).round().clamp(1, 512);
     return SizedBox(
       width: widget.size,
       height: widget.size,
@@ -67,6 +68,7 @@ class _ApkPathThumbnailState extends State<ApkPathThumbnail> {
                   clipBehavior: Clip.hardEdge,
                   child: Image.memory(
                     _bytes!,
+                    cacheWidth: cacheWidth,
                     errorBuilder: (_, __, ___) => Icon(FileType.apk.icon, size: 32),
                   ),
                 )

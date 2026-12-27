@@ -275,16 +275,25 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
     } catch (_) {}
   }
 
+  String _formatSummaryLine({
+    required int finishedCount,
+    required int totalCount,
+    required int currBytes,
+    required int totalBytes,
+    required int? speedInBytes,
+  }) {
+    final totalText = totalBytes == double.maxFinite.toInt() ? '-' : totalBytes.asReadableFileSize;
+    final base = '$finishedCount / $totalCount · ${currBytes.asReadableFileSize} / $totalText';
+    if (speedInBytes != null) {
+      return '$base · ${speedInBytes.asReadableFileSize}/s';
+    }
+    return base;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final progressNotifier = ref.watch(progressProvider);
-    final currBytes = progressNotifier.getTotalTransferredBytes(
-      sessionId: widget.sessionId,
-      files: _files,
-    );
-
     final receiveSession = ref.watch(serverProvider.select((s) => s?.session));
-    final sendSession = ref.watch(sendProvider)[widget.sessionId];
+    final sendSession = ref.watch(sendProvider.select((s) => s[widget.sessionId]));
 
     final SessionState? commonSessionState = receiveSession ?? sendSession;
 
@@ -295,38 +304,9 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
     }
 
     final status = commonSessionState.status;
-
-    if (status == SessionStatus.sending) {
-      final nowMs = DateTime.now().millisecondsSinceEpoch;
-      if (nowMs - _lastTaskbarUpdate >= 100 || currBytes >= _totalBytes) {
-        _lastTaskbarUpdate = nowMs;
-        // ignore: discarded_futures
-        TaskbarHelper.setProgressBar(currBytes, _totalBytes);
-      }
-    } else if (status != _lastStatus) {
-      _lastStatus = status;
-      // ignore: discarded_futures
-      TaskbarHelper.visualizeStatus(status);
-    }
-
     final title = receiveSession != null ? t.progressPage.titleReceiving : t.progressPage.titleSending;
     final startTime = commonSessionState.startTime;
     final endTime = commonSessionState.endTime;
-    final int? speedInBytes;
-    if (startTime != null && currBytes >= 500 * 1024) {
-      speedInBytes = getFileSpeed(start: startTime, end: endTime ?? DateTime.now().millisecondsSinceEpoch, bytes: currBytes);
-
-      final now = DateTime.now().millisecondsSinceEpoch;
-      if (now - _lastRemainingTimeUpdate >= 1000) {
-        _remainingTime = getRemainingTime(
-          bytesPerSeconds: speedInBytes,
-          remainingBytes: (_totalBytes - currBytes).clamp(0, _totalBytes),
-        );
-        _lastRemainingTimeUpdate = now;
-      }
-    } else {
-      speedInBytes = null;
-    }
 
     final fileStatusMap = receiveSession?.files.map((k, f) => MapEntry(k, f.status)) ?? sendSession!.files.map((k, f) => MapEntry(k, f.status));
     final finishedCount = fileStatusMap.values.where((s) => s == FileStatus.finished).length;
@@ -455,6 +435,11 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                   asset = null;
                 }
 
+                final receiveEntry = receiveSession?.files[file.id];
+                final canTapReceivedRow = receiveEntry != null &&
+                    fileStatus == FileStatus.finished &&
+                    (filePath != null || (savedToGallery && defaultTargetPlatform == TargetPlatform.android));
+
                 return Padding(
                   padding: const EdgeInsets.symmetric(vertical: 5),
                   child: InkWell(
@@ -462,7 +447,7 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                     splashFactory: NoSplash.splashFactory,
                     highlightColor: Colors.transparent,
                     hoverColor: Colors.transparent,
-                    onTap: filePath != null && receiveSession != null ? () async => openFile(context, file.fileType, filePath!) : null,
+                    onTap: canTapReceivedRow ? () async => _openReceivedEntry(receiveEntry) : null,
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
@@ -495,8 +480,10 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                               if (fileStatus == FileStatus.sending)
                                 Padding(
                                   padding: const EdgeInsets.only(top: 5),
-                                  child: CustomProgressBar(
-                                    progress: progressNotifier.getProgress(sessionId: widget.sessionId, fileId: file.id),
+                                  child: Consumer(
+                                    builder: (context, ref) => CustomProgressBar(
+                                      progress: ref.watch(progressProvider).getProgress(sessionId: widget.sessionId, fileId: file.id),
+                                    ),
                                   ),
                                 )
                               else
@@ -574,55 +561,120 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            status.getLabel(
-                              remainingTime: _remainingTime ?? '-',
-                            ),
-                            style: const TextStyle(fontSize: 20),
-                          ),
-                          const SizedBox(height: 5),
-                          TweenAnimationBuilder(
-                            tween: Tween<double>(begin: 0, end: _totalBytes == 0 ? 0 : currBytes / _totalBytes),
-                            duration: const Duration(milliseconds: 200),
-                            curve: Curves.easeOut,
-                            builder: (context, value, child) {
-                              return CustomProgressBar(
-                                progress: value,
-                                borderRadius: 5,
+                          Consumer(
+                            builder: (context, ref) {
+                              final progressNotifier = ref.watch(progressProvider);
+                              final currBytes = progressNotifier.getTotalTransferredBytes(
+                                sessionId: widget.sessionId,
+                                files: _files,
                               );
-                            },
-                          ),
-                          AnimatedCrossFade(
-                            crossFadeState: _advanced ? CrossFadeState.showSecond : CrossFadeState.showFirst,
-                            duration: const Duration(milliseconds: 200),
-                            alignment: Alignment.topLeft,
-                            firstChild: Container(),
-                            secondChild: Padding(
-                              padding: const EdgeInsets.only(top: 10, bottom: 5),
-                              child: Column(
+
+                              if (status == SessionStatus.sending) {
+                                final nowMs = DateTime.now().millisecondsSinceEpoch;
+                                if (nowMs - _lastTaskbarUpdate >= 100 || currBytes >= _totalBytes) {
+                                  _lastTaskbarUpdate = nowMs;
+                                  // ignore: discarded_futures
+                                  TaskbarHelper.setProgressBar(currBytes, _totalBytes);
+                                }
+                              } else if (status != _lastStatus) {
+                                _lastStatus = status;
+                                // ignore: discarded_futures
+                                TaskbarHelper.visualizeStatus(status);
+                              }
+
+                              final int? speedInBytes;
+                              if (startTime != null && currBytes >= 500 * 1024) {
+                                speedInBytes = getFileSpeed(
+                                  start: startTime,
+                                  end: endTime ?? DateTime.now().millisecondsSinceEpoch,
+                                  bytes: currBytes,
+                                );
+
+                                final now = DateTime.now().millisecondsSinceEpoch;
+                                if (now - _lastRemainingTimeUpdate >= 1000) {
+                                  _remainingTime = getRemainingTime(
+                                    bytesPerSeconds: speedInBytes,
+                                    remainingBytes: (_totalBytes - currBytes).clamp(0, _totalBytes),
+                                  );
+                                  _lastRemainingTimeUpdate = now;
+                                }
+                              } else {
+                                speedInBytes = null;
+                              }
+
+                              return Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Text(
-                                    t.progressPage.total.count(
-                                      curr: finishedCount,
-                                      n: _selectedFiles.length,
+                                    status.getLabel(
+                                      remainingTime: _remainingTime ?? '-',
                                     ),
+                                    style: const TextStyle(fontSize: 20),
                                   ),
+                                  const SizedBox(height: 5),
+                                  TweenAnimationBuilder(
+                                    tween: Tween<double>(begin: 0, end: _totalBytes == 0 ? 0 : currBytes / _totalBytes),
+                                    duration: const Duration(milliseconds: 200),
+                                    curve: Curves.easeOut,
+                                    builder: (context, value, child) {
+                                      return CustomProgressBar(
+                                        progress: value,
+                                        borderRadius: 5,
+                                      );
+                                    },
+                                  ),
+                                  const SizedBox(height: 6),
                                   Text(
-                                    t.progressPage.total.size(
-                                      curr: currBytes.asReadableFileSize,
-                                      n: _totalBytes == double.maxFinite.toInt() ? '-' : _totalBytes.asReadableFileSize,
+                                    _formatSummaryLine(
+                                      finishedCount: finishedCount,
+                                      totalCount: _selectedFiles.length,
+                                      currBytes: currBytes,
+                                      totalBytes: _totalBytes,
+                                      speedInBytes: speedInBytes,
+                                    ),
+                                    key: const ValueKey('progress-summary-line'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                                     ),
                                   ),
-                                  if (speedInBytes != null)
-                                    Text(
-                                      t.progressPage.total.speed(
-                                        speed: speedInBytes.asReadableFileSize,
+                                  AnimatedCrossFade(
+                                    crossFadeState: _advanced ? CrossFadeState.showSecond : CrossFadeState.showFirst,
+                                    duration: const Duration(milliseconds: 200),
+                                    alignment: Alignment.topLeft,
+                                    firstChild: Container(),
+                                    secondChild: Padding(
+                                      padding: const EdgeInsets.only(top: 10, bottom: 5),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            t.progressPage.total.count(
+                                              curr: finishedCount,
+                                              n: _selectedFiles.length,
+                                            ),
+                                          ),
+                                          Text(
+                                            t.progressPage.total.size(
+                                              curr: currBytes.asReadableFileSize,
+                                              n: _totalBytes == double.maxFinite.toInt() ? '-' : _totalBytes.asReadableFileSize,
+                                            ),
+                                          ),
+                                          if (speedInBytes != null)
+                                            Text(
+                                              t.progressPage.total.speed(
+                                                speed: speedInBytes.asReadableFileSize,
+                                              ),
+                                            ),
+                                        ],
                                       ),
                                     ),
+                                  ),
                                 ],
-                              ),
-                            ),
+                              );
+                            },
                           ),
                           if (isReceiveFinished) ...[
                             const SizedBox(height: 5),
@@ -657,35 +709,49 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                             ),
                           ],
                           const SizedBox(height: 5),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              TextButton.icon(
-                                style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
-                                onPressed: () {
-                                  setState(() => _advanced = !_advanced);
-                                },
-                                icon: const Icon(Icons.info),
-                                label: Text(_advanced ? t.general.hide : t.general.advanced),
-                              ),
-                              if (status == SessionStatus.finishedWithErrors && hasFailedFiles)
+                          SizedBox(
+                            width: double.infinity,
+                            child: Wrap(
+                              alignment: WrapAlignment.end,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 4,
+                              runSpacing: 4,
+                              children: [
+                                if (keepTransferAliveOnBack(status))
+                                  TextButton.icon(
+                                    key: const ValueKey('progress-minimize-btn'),
+                                    style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
+                                    onPressed: () => _exit(closeSession: false),
+                                    icon: const Icon(Icons.picture_in_picture_alt_outlined),
+                                    label: Text(t.progressPage.minimizeWindow),
+                                  ),
                                 TextButton.icon(
                                   style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
-                                  onPressed: () async {
-                                    await ref.notifier(sendProvider).retryFailedFiles(widget.sessionId);
+                                  onPressed: () {
+                                    setState(() => _advanced = !_advanced);
                                   },
-                                  icon: const Icon(Icons.refresh),
-                                  label: Text(t.general.retry),
+                                  icon: const Icon(Icons.info),
+                                  label: Text(_advanced ? t.general.hide : t.general.advanced),
                                 ),
-                              TextButton.icon(
-                                style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
-                                onPressed: () => _exit(closeSession: true),
-                                icon: Icon(status == SessionStatus.sending ? Icons.close : Icons.check_circle),
-                                label: Text(
-                                  status == SessionStatus.sending ? t.general.cancel : t.general.done,
+                                if (status == SessionStatus.finishedWithErrors && hasFailedFiles)
+                                  TextButton.icon(
+                                    style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
+                                    onPressed: () async {
+                                      await ref.notifier(sendProvider).retryFailedFiles(widget.sessionId);
+                                    },
+                                    icon: const Icon(Icons.refresh),
+                                    label: Text(t.general.retry),
+                                  ),
+                                TextButton.icon(
+                                  style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
+                                  onPressed: () => _exit(closeSession: true),
+                                  icon: Icon(status == SessionStatus.sending ? Icons.close : Icons.check_circle),
+                                  label: Text(
+                                    status == SessionStatus.sending ? t.general.cancel : t.general.done,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ],
                       ),

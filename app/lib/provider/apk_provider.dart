@@ -23,7 +23,6 @@ final apkProvider = ViewProvider<AsyncValue<List<Application>>>((ref) {
           CachedApkProviderParam(
             includeSystemApps: param.includeSystemApps,
             onlyAppsWithLaunchIntent: param.onlyAppsWithLaunchIntent,
-            selectMultipleApps: param.selectMultipleApps,
           ),
         ),
       )

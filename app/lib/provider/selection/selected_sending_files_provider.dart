@@ -5,7 +5,6 @@ import 'dart:typed_data';
 import 'package:common/model/file_type.dart';
 import 'package:localsend_app/model/cross_file.dart';
 import 'package:localsend_app/util/file_path_helper.dart';
-import 'package:localsend_app/util/native/apk_icon.dart';
 import 'package:localsend_app/util/native/cache_helper.dart';
 import 'package:localsend_app/util/native/channel/android_channel.dart' as android_channel;
 import 'package:localsend_app/util/native/content_uri_helper.dart';
@@ -181,7 +180,7 @@ class AddDirectoryAction extends AsyncReduxAction<SelectedSendingFilesNotifier, 
           name: relative,
           fileType: fileType,
           size: entity.lengthSync(),
-          thumbnail: await extractApkIconBytes(entity.path, fileType: fileType),
+          thumbnail: null,
           asset: null,
           path: entity.path,
           bytes: null,

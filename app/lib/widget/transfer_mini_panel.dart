@@ -11,6 +11,9 @@ class TransferMiniPanel extends StatelessWidget {
   final String? peerName;
   final String statusLabel;
   final double progress;
+  final Widget? progressContent;
+  final int extraSessionCount;
+  final VoidCallback? onShowSessions;
   final VoidCallback onRestore;
   final VoidCallback onCancelOrDone;
   final bool sending;
@@ -21,8 +24,11 @@ class TransferMiniPanel extends StatelessWidget {
     required this.title,
     required this.peerDevice,
     required this.peerName,
-    required this.statusLabel,
-    required this.progress,
+    this.statusLabel = '',
+    this.progress = 0.0,
+    this.progressContent,
+    this.extraSessionCount = 0,
+    this.onShowSessions,
     required this.onRestore,
     required this.onCancelOrDone,
     required this.sending,
@@ -67,21 +73,49 @@ class TransferMiniPanel extends StatelessWidget {
                               )
                             : Text(title, style: Theme.of(context).textTheme.titleMedium),
                         const SizedBox(height: 4),
-                        Text(
-                          statusLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        CustomProgressBar(progress: progress, borderRadius: 999, minHeight: 7),
+                        progressContent ??
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Text(
+                                  statusLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: colorScheme.onSurfaceVariant,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                CustomProgressBar(progress: progress, borderRadius: 999, minHeight: 7),
+                              ],
+                            ),
                       ],
                     ),
                   ),
                 ),
+                if (extraSessionCount > 0 && onShowSessions != null) ...[
+                  const SizedBox(width: 4),
+                  TextButton(
+                    key: const Key('mini-bar-multi-switcher'),
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(36, 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      backgroundColor: colorScheme.secondaryContainer,
+                      foregroundColor: colorScheme.onSecondaryContainer,
+                    ),
+                    onPressed: onShowSessions,
+                    child: Text(
+                      '+$extraSessionCount',
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: colorScheme.onSecondaryContainer,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(width: 4),
                 IconButton(
                   tooltip: sending ? t.general.cancel : t.general.done,
