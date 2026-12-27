@@ -160,17 +160,28 @@ class _WebReceivePageState extends State<WebReceivePage> with Refena {
               );
             }
 
-            final serverState = context.watch(serverProvider);
-            final webReceiveState = serverState?.webReceiveState;
-            final localIps = context.watch(localIpProvider).localIps;
-            if (serverState == null || webReceiveState == null) {
+            final serverSnapshot = context.watch(
+              serverProvider.select(
+                (s) => s == null
+                    ? null
+                    : (
+                        port: s.port,
+                        https: s.https,
+                        dualProtocolEnabled: s.dualProtocolEnabled,
+                        webReceiveState: s.webReceiveState,
+                      ),
+              ),
+            );
+            final webReceiveState = serverSnapshot?.webReceiveState;
+            final localIps = context.watch(localIpProvider.select((s) => s.localIps));
+            if (serverSnapshot == null || webReceiveState == null) {
               return const Center(child: CircularProgressIndicator());
             }
 
             final httpReceivePort = ref.notifier(serverProvider).httpReceivePort;
-            final useBrowserHttp = httpReceivePort != null || serverState.dualProtocolEnabled;
-            final effectivePort = httpReceivePort ?? serverState.port;
-            final effectiveHttps = useBrowserHttp ? false : serverState.https;
+            final useBrowserHttp = httpReceivePort != null || serverSnapshot.dualProtocolEnabled;
+            final effectivePort = httpReceivePort ?? serverSnapshot.port;
+            final effectiveHttps = useBrowserHttp ? false : serverSnapshot.https;
 
             return WebReceiveBody(
               webReceiveState: webReceiveState,
@@ -178,7 +189,7 @@ class _WebReceivePageState extends State<WebReceivePage> with Refena {
               selectedIpIndex: _selectedIpIndex,
               effectivePort: effectivePort,
               effectiveHttps: effectiveHttps,
-              serverHttpsWarning: serverState.https && !useBrowserHttp,
+              serverHttpsWarning: serverSnapshot.https && !useBrowserHttp,
               selectedExpiry: _selectedExpiry,
               onSelectIp: (index) => setState(() => _selectedIpIndex = index),
               onResetLink: () {
@@ -573,21 +584,9 @@ class _ConnectionCard extends StatelessWidget {
                       color: colorScheme.outlineVariant.withValues(alpha: 0.5),
                     ),
                   ),
-                  child: RepaintBoundary(
-                    child: SizedBox(
-                      width: 164,
-                      height: 164,
-                      child: PrettyQrView.data(
-                        errorCorrectLevel: QrErrorCorrectLevel.Q,
-                        data: primaryUrl!,
-                        decoration: const PrettyQrDecoration(
-                          shape: PrettyQrSmoothSymbol(
-                            roundFactor: 0,
-                            color: Colors.black,
-                          ),
-                        ),
-                      ),
-                    ),
+                  child: _CachedQrView(
+                    data: primaryUrl!,
+                    size: 164,
                   ),
                 ),
               ),
@@ -1350,7 +1349,27 @@ class _SessionCard extends StatelessWidget {
                         if (file.status == FileStatus.sending || file.status == FileStatus.finished)
                           Padding(
                             padding: const EdgeInsets.only(top: 4),
-                            child: LinearProgressIndicator(value: file.progress),
+                            child: Builder(
+                              builder: (context) {
+                                final isSending = file.status == FileStatus.sending;
+                                final hasRefenaScope =
+                                    isSending && context.findAncestorWidgetOfExactType<RefenaScope>() != null;
+                                if (!hasRefenaScope) {
+                                  return LinearProgressIndicator(value: file.progress);
+                                }
+                                return Consumer(
+                                  builder: (context, ref) {
+                                    final progress = ref.watch(progressProvider).getProgress(
+                                          sessionId: 'web_receive_${session.sessionId}',
+                                          fileId: file.id,
+                                        );
+                                    return LinearProgressIndicator(
+                                      value: progress > 0 ? progress : file.progress,
+                                    );
+                                  },
+                                );
+                              },
+                            ),
                           ),
                         if (file.errorMessage != null)
                           Padding(
@@ -1418,4 +1437,57 @@ class _SessionCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class _CachedQrView extends StatefulWidget {
+  final String data;
+  final double size;
+
+  const _CachedQrView({
+    required this.data,
+    required this.size,
+  });
+
+  @override
+  State<_CachedQrView> createState() => _CachedQrViewState();
+}
+
+class _CachedQrViewState extends State<_CachedQrView> {
+  late Widget _qrWidget;
+
+  @override
+  void initState() {
+    super.initState();
+    _qrWidget = _buildQr();
+  }
+
+  @override
+  void didUpdateWidget(covariant _CachedQrView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.data != widget.data || oldWidget.size != widget.size) {
+      _qrWidget = _buildQr();
+    }
+  }
+
+  Widget _buildQr() {
+    return RepaintBoundary(
+      child: SizedBox(
+        width: widget.size,
+        height: widget.size,
+        child: PrettyQrView.data(
+          errorCorrectLevel: QrErrorCorrectLevel.Q,
+          data: widget.data,
+          decoration: const PrettyQrDecoration(
+            shape: PrettyQrSmoothSymbol(
+              roundFactor: 0,
+              color: Colors.black,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => _qrWidget;
 }

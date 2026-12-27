@@ -66,9 +66,14 @@ class SendController {
   ]) async {
     final loader = _loadAsset ?? rootBundle.loadString;
     final body = await loader(assetPath);
+    final parsedType = ContentType.parse(contentType);
+    if (parsedType.mimeType == 'text/html') {
+      await respondHtmlWithSecurityHeaders(request, statusCode, body, noStore: true);
+      return;
+    }
     request.response
       ..statusCode = statusCode
-      ..headers.contentType = ContentType.parse(contentType)
+      ..headers.contentType = parsedType
       ..headers.set('cache-control', 'no-store')
       ..write(body);
     await request.response.close();
@@ -630,8 +635,11 @@ class SendController {
     // Read file size at download time, since the file could have changed since it was selected (#2359, #2043)
     final fileSize = isInlineContent ? file.bytes!.length : await File(file.path!).length();
     final etag = 'W/"$fileId-$fileSize-${file.file.metadata?.lastModified?.millisecondsSinceEpoch ?? 0}"';
-    final ifRange = request.headers.value(HttpHeaders.ifRangeHeader)?.trim();
-    final ifRangeMatches = ifRange == null || ifRange.isEmpty || ifRange == etag || ifRange == etag.substring(2);
+    final ifRangeHeaders = request.headers[HttpHeaders.ifRangeHeader];
+    final ifRange = ifRangeHeaders != null && ifRangeHeaders.length == 1 ? ifRangeHeaders.first.trim() : null;
+    final hasAmbiguousIfRange = ifRangeHeaders != null && ifRangeHeaders.length > 1;
+    final ifRangeMatches = !hasAmbiguousIfRange &&
+        (ifRange == null || ifRange.isEmpty || ifRange == etag || ifRange == etag.substring(2));
     final rangeHeaders = request.headers[HttpHeaders.rangeHeader];
     final singleRangeHeader = (ifRangeMatches && rangeHeaders != null && rangeHeaders.length == 1) ? rangeHeaders.first : null;
     final rangeResult = parseHttpRangeHeader(singleRangeHeader, fileSize);

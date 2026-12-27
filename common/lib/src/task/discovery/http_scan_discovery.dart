@@ -25,7 +25,8 @@ class HttpScanDiscoveryService {
     if (networkInterface.contains(':')) {
       return const Stream.empty();
     }
-    final ipList = List.generate(256, (i) => '${networkInterface.split('.').take(3).join('.')}.$i').where((ip) => ip != networkInterface).toList();
+    final prefix = networkInterface.split('.').take(3).join('.');
+    final ipList = List.generate(254, (i) => '$prefix.${i + 1}').where((ip) => ip != networkInterface).toList();
     _runners[networkInterface]?.stop();
     _runners[networkInterface] = TaskRunner<Device?>(
       initialTasks: List.generate(

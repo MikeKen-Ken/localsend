@@ -1,9 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:convert/convert.dart';
+import 'package:crypto/crypto.dart';
 import 'package:localsend_app/features/app_update/app_update_constants.dart';
 import 'package:localsend_app/features/app_update/github_release_models.dart';
 import 'package:localsend_app/features/app_update/release_notes_plain_text.dart';
+import 'package:path/path.dart' as p;
 
 class ReleaseHttpResult {
   const ReleaseHttpResult({
@@ -118,6 +121,41 @@ class GithubReleaseClient {
     } finally {
       await sink.close();
     }
+  }
+
+  Future<String> fetchExpectedSha256(GithubReleaseInfo release, GithubReleaseAsset asset) async {
+    Uri? sumsUri;
+    for (final candidate in release.assets) {
+      if (candidate.name.toLowerCase() == AppUpdateConstants.sha256SumsAssetName.toLowerCase() &&
+          candidate.browserDownloadUrl.isNotEmpty) {
+        sumsUri = Uri.tryParse(candidate.browserDownloadUrl);
+        break;
+      }
+    }
+    if (sumsUri == null) {
+      final tag = release.tagName.trim();
+      if (tag.isEmpty) {
+        throw StateError('Missing release tag for ${AppUpdateConstants.sha256SumsAssetName}');
+      }
+      final normalizedTag = tag.startsWith('v') || tag.startsWith('V') ? tag : 'v$tag';
+      sumsUri = Uri.https(
+        'github.com',
+        '/$owner/$repo/releases/download/$normalizedTag/${AppUpdateConstants.sha256SumsAssetName}',
+      );
+    }
+
+    final result = await _get(sumsUri);
+    if (result.statusCode < 200 || result.statusCode >= 300) {
+      throw StateError('Failed to fetch ${AppUpdateConstants.sha256SumsAssetName} (HTTP ${result.statusCode})');
+    }
+
+    final checksums = parseSha256Sums(result.body);
+    final normalizedAssetName = p.posix.basename(asset.name.replaceAll('\\', '/'));
+    final expected = checksums[asset.name] ?? checksums[normalizedAssetName];
+    if (expected == null || expected.isEmpty) {
+      throw StateError('Missing SHA-256 checksum for ${asset.name} in ${AppUpdateConstants.sha256SumsAssetName}');
+    }
+    return expected;
   }
 
   Future<GithubReleaseAsset?> resolvePlatformAsset(
@@ -340,4 +378,36 @@ GithubReleaseAsset? pickAssetForPlatform(
     }
   }
   return null;
+}
+
+Map<String, String> parseSha256Sums(String body) {
+  final result = <String, String>{};
+  final linePattern = RegExp(r'^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$');
+  for (final rawLine in const LineSplitter().convert(body)) {
+    final trimmed = rawLine.trim();
+    if (trimmed.isEmpty || trimmed.startsWith('#')) {
+      continue;
+    }
+    final match = linePattern.firstMatch(trimmed);
+    if (match == null) {
+      continue;
+    }
+    final hash = match.group(1)!.toLowerCase();
+    final rawName = match.group(2)!.trim().replaceAll('\\', '/');
+    final fileName = p.posix.basename(rawName);
+    if (fileName.isNotEmpty) {
+      result[fileName] = hash;
+    }
+  }
+  return result;
+}
+
+Future<String> computeFileSha256(File file) async {
+  final digestSink = AccumulatorSink<Digest>();
+  final hashSink = sha256.startChunkedConversion(digestSink);
+  await for (final chunk in file.openRead()) {
+    hashSink.add(chunk);
+  }
+  hashSink.close();
+  return digestSink.events.single.toString().toLowerCase();
 }

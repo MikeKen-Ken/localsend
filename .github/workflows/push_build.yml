@@ -221,10 +221,15 @@ jobs:
           name: windows-release
           path: windows-release
 
-      - name: Zip Windows build for release
+      - name: Stage release assets and generate SHA256SUMS.txt
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          cd windows-release
-          zip -r ../PulseDrop-${{ needs.version.outputs.version }}-windows-x86-64.zip .
+          set -euo pipefail
+          mkdir -p release-assets
+          cp apk-result/app-release.apk "release-assets/PulseDrop-${VERSION}-android-arm64v8.apk"
+          (cd windows-release && zip -r "../release-assets/PulseDrop-${VERSION}-windows-x86-64.zip" .)
+          (cd release-assets && LC_ALL=C sha256sum * > ../SHA256SUMS.txt)
 
       # Published (not draft) so in-app update can see it via Atom / public API
       - name: Upload to GitHub Release
@@ -233,8 +238,9 @@ jobs:
           tag: v${{ needs.version.outputs.version }}
           draft: "false"
           assets: |
-            apk-result/app-release.apk#PulseDrop-${{ needs.version.outputs.version }}-android-arm64v8.apk
-            PulseDrop-${{ needs.version.outputs.version }}-windows-x86-64.zip#PulseDrop-${{ needs.version.outputs.version }}-windows-x86-64.zip
+            release-assets/PulseDrop-${{ needs.version.outputs.version }}-android-arm64v8.apk#PulseDrop-${{ needs.version.outputs.version }}-android-arm64v8.apk
+            release-assets/PulseDrop-${{ needs.version.outputs.version }}-windows-x86-64.zip#PulseDrop-${{ needs.version.outputs.version }}-windows-x86-64.zip
+            SHA256SUMS.txt#SHA256SUMS.txt
 
   # Keep pubspec in sync so the repo version does not lag GitHub Releases
   sync_pubspec_version:

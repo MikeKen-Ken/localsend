@@ -64,6 +64,9 @@ Future<({int statusCode, HttpHeaders headers, List<int> body, String? location})
   required Uri uri,
   Object? jsonBody,
   List<int>? rawBody,
+  String? rawTextBody,
+  String? contentTypeOverride,
+  Map<String, String> extraHeaders = const {},
   String? rangeHeader,
   bool followRedirects = true,
 }) async {
@@ -71,15 +74,23 @@ Future<({int statusCode, HttpHeaders headers, List<int> body, String? location})
   try {
     final req = await client.openUrl(method, uri);
     req.followRedirects = followRedirects;
+    extraHeaders.forEach(req.headers.set);
     if (rangeHeader != null) {
       req.headers.set(HttpHeaders.rangeHeader, rangeHeader);
     }
     if (jsonBody != null) {
       req.headers.contentType = ContentType.json;
       req.write(jsonEncode(jsonBody));
+    } else if (rawTextBody != null) {
+      if (contentTypeOverride != null) {
+        req.headers.contentType = ContentType.parse(contentTypeOverride);
+      }
+      req.write(rawTextBody);
     } else if (rawBody != null) {
-      req.headers.contentType = ContentType.binary;
+      req.headers.contentType = contentTypeOverride != null ? ContentType.parse(contentTypeOverride) : ContentType.binary;
       req.add(rawBody);
+    } else if (contentTypeOverride != null) {
+      req.headers.contentType = ContentType.parse(contentTypeOverride);
     }
     final res = await req.close();
     final bytes = <int>[];
@@ -118,7 +129,10 @@ class _WorkspaceHarness {
     required this.serverState,
   });
 
-  static Future<_WorkspaceHarness> start({bool https = false}) async {
+  static Future<_WorkspaceHarness> start({
+    bool https = false,
+    String? trustedProxySecret,
+  }) async {
     final tempDir = await Directory.systemTemp.createTemp('web_workspace_test_');
     final mockPersistence = MockPersistenceService();
     when(mockPersistence.isSaveToHistory()).thenReturn(true);
@@ -200,7 +214,11 @@ class _WorkspaceHarness {
     shortCodeController.installRoutes(router: router, alias: 'HostPC', scope: ShortCodeScope.all);
 
     final httpServer = await HttpServer.bind('127.0.0.1', 0);
-    final simpleServer = SimpleServer.start(server: httpServer, routes: router);
+    final simpleServer = SimpleServer.start(
+      server: httpServer,
+      routes: router,
+      trustedProxySecret: trustedProxySecret,
+    );
 
     harness = _WorkspaceHarness._(
       tempDir: tempDir,
@@ -772,6 +790,92 @@ void main() {
       expect(combined, contains('event: session_closed'));
       expect(combined, contains('pin_changed'));
       expect(harness.serverState!.webWorkspaceState!.connectedClients, isEmpty);
+    });
+
+    test('shares PIN lockout bucket across rotating IPv6 /64 interface IDs on /workspace/info and enforces JSON/CSRF on finish & clipboard', () async {
+      const proxySecret = 'ws-ipv6-secret';
+      final harness = await _WorkspaceHarness.start(trustedProxySecret: proxySecret);
+      addTearDown(harness.dispose);
+
+      await harness.workspaceController.initializeWebWorkspace(
+        pin: '2580',
+        destinationDirectoryOverride: harness.tempDir.path,
+      );
+      final token = harness.serverState!.webWorkspaceState!.shareToken;
+
+      // Attempts 1..3 from distinct IPv6 /64 IIDs share the same /64 rate-limit key
+      for (var i = 1; i <= 3; i++) {
+        final res = await _httpRequest(
+          method: 'GET',
+          uri: harness.uri(webWorkspaceInfoRoute, {'token': token, 'pin': '000$i'}),
+          extraHeaders: {
+            kProxySecretHeader: proxySecret,
+            kProxyClientIpHeader: '2409:8a00:1:2::$i',
+            kProxyClientProtoHeader: 'http',
+          },
+        );
+        expect(res.statusCode, i == 3 ? 429 : 401);
+      }
+
+      // Attempt 4 from yet another IID in the same /64 — even with the RIGHT PIN — must be locked out (429)
+      final locked = await _httpRequest(
+        method: 'GET',
+        uri: harness.uri(webWorkspaceInfoRoute, {'token': token, 'pin': '2580'}),
+        extraHeaders: {
+          kProxySecretHeader: proxySecret,
+          kProxyClientIpHeader: '2409:8a00:1:2::4',
+          kProxyClientProtoHeader: 'http',
+        },
+      );
+      expect(locked.statusCode, 429);
+
+      // Clear PIN for CSRF/Content-Type checks on upload/finish & clipboard
+      harness.workspaceController.setPin(null);
+
+      final crossClip = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceClipboardRoute, {'token': token}),
+        jsonBody: {'text': 'hi'},
+        extraHeaders: {'sec-fetch-site': 'cross-site'},
+      );
+      expect(crossClip.statusCode, HttpStatus.forbidden);
+
+      final textClip = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceClipboardRoute, {'token': token}),
+        rawTextBody: '{"text":"hi"}',
+        contentTypeOverride: 'text/plain',
+      );
+      expect(textClip.statusCode, HttpStatus.unsupportedMediaType);
+
+      // upload/finish rejects non-JSON non-empty payload with 415 while still allowing empty-body finish
+      final initRes = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceUploadInitRoute, {'token': token}),
+        jsonBody: {
+          'files': [
+            {'fileName': 'empty.txt', 'size': 0},
+          ],
+        },
+      );
+      expect(initRes.statusCode, 200);
+      final filesMap = (jsonDecode(utf8.decode(initRes.body)) as Map<String, dynamic>)['files'] as Map<String, dynamic>;
+      final fid = filesMap.keys.single;
+      final ftok = filesMap[fid] as String;
+
+      final badFinishCt = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceUploadFinishRoute, {'token': token, 'fileId': fid, 'fileToken': ftok}),
+        rawBody: utf8.encode('not-json'),
+        contentTypeOverride: 'application/octet-stream',
+      );
+      expect(badFinishCt.statusCode, HttpStatus.unsupportedMediaType);
+
+      final emptyFinishOk = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceUploadFinishRoute, {'token': token, 'fileId': fid, 'fileToken': ftok}),
+      );
+      expect(emptyFinishOk.statusCode, HttpStatus.ok);
     });
   });
 }

@@ -237,6 +237,7 @@ class _AppUpdatePageState extends State<AppUpdatePage> {
 Future<void> maybePromptAppUpdate(BuildContext context) async {
   final service = AppUpdateService();
   try {
+    await service.reconcilePendingInstall();
     if (!service.isSupported) {
       return;
     }

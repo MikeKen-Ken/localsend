@@ -26,6 +26,7 @@ class MulticastService {
   final Ref _ref;
   Completer<void> _cancelCompleter = Completer();
   bool _listening = false;
+  List<_SocketResult> _activeListenerSockets = [];
 
   /// Binds the UDP port and listen to UDP multicast packages
   /// It will automatically answer announcement messages
@@ -78,6 +79,8 @@ class MulticastService {
         );
       }
 
+      _activeListenerSockets = sockets;
+
       // Tell everyone in the network that I am online
       sendAnnouncement(); // ignore: unawaited_futures
 
@@ -85,6 +88,7 @@ class MulticastService {
 
       // ignore: unawaited_futures
       _cancelCompleter.future.then((_) {
+        _activeListenerSockets = [];
         // ignore: discarded_futures
         streamController.close();
         for (final socket in sockets) {
@@ -109,17 +113,22 @@ class MulticastService {
   /// Sends an announcement which triggers a response on every LocalSend member of the network.
   Future<void> sendAnnouncement() async {
     final syncState = _ref.read(syncProvider);
-    final sockets = await _getSockets(
-      whitelist: syncState.networkWhitelist,
-      blacklist: syncState.networkBlacklist,
-      excludeVpnInterfaces: syncState.networkExcludeVpnInterfaces,
-      multicastGroup: syncState.multicastGroup,
-    );
+    final reuseListenerSockets = _activeListenerSockets.isNotEmpty;
+    final sockets = reuseListenerSockets
+        ? List<_SocketResult>.of(_activeListenerSockets)
+        : await _getSockets(
+            whitelist: syncState.networkWhitelist,
+            blacklist: syncState.networkBlacklist,
+            excludeVpnInterfaces: syncState.networkExcludeVpnInterfaces,
+            multicastGroup: syncState.multicastGroup,
+          );
     final dto = _getMulticastDto(announcement: true);
     final targetAddress = InternetAddress(syncState.multicastGroup);
     try {
-      for (final wait in [100, 500, 2000]) {
-        await sleepAsync(wait);
+      for (final wait in [0, 300, 1500]) {
+        if (wait > 0) {
+          await sleepAsync(wait);
+        }
 
         _logger.info('Announce via UDP');
         for (final socket in sockets) {
@@ -131,10 +140,12 @@ class MulticastService {
         }
       }
     } finally {
-      for (final socket in sockets) {
-        try {
-          socket.socket.close();
-        } catch (_) {}
+      if (!reuseListenerSockets) {
+        for (final socket in sockets) {
+          try {
+            socket.socket.close();
+          } catch (_) {}
+        }
       }
     }
   }

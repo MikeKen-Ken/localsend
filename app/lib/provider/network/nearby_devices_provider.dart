@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:collection/collection.dart';
 import 'package:common/isolate.dart';
@@ -25,10 +26,16 @@ final nearbyDevicesProvider =
     });
 
 class NearbyDevicesService extends ReduxNotifier<NearbyDevicesState> {
+  static const Duration noAvatarNegativeTtl = Duration(minutes: 5);
+  static const int _maxNegativeCacheEntries = 256;
+
   final IsolateController _isolateController;
   final FavoritesService _favoriteService;
   final DiscoveryLogger _discoveryLogger;
+  final DateTime Function() _now;
   final Set<String> _runningInfoRefreshIps = {};
+  final LinkedHashMap<String, DateTime> _noAvatarNegativeCacheUntil = LinkedHashMap();
+
   /// Survives [ClearFoundDevicesAction] so a refresh does not drop known avatars.
   final Map<String, String> avatarUrlByFingerprint = {};
 
@@ -36,9 +43,55 @@ class NearbyDevicesService extends ReduxNotifier<NearbyDevicesState> {
     required IsolateController isolateController,
     required FavoritesService favoriteService,
     required DiscoveryLogger discoveryLogs,
+    DateTime Function()? now,
   }) : _discoveryLogger = discoveryLogs,
        _isolateController = isolateController,
-       _favoriteService = favoriteService;
+       _favoriteService = favoriteService,
+       _now = now ?? DateTime.now;
+
+  String? _negativeCacheKey(Device device) {
+    final ip = device.ip;
+    if (ip == null || ip.isEmpty || ip == '-' || device.port <= 0) {
+      return null;
+    }
+    final fp = device.fingerprint.trim();
+    return fp.isNotEmpty ? '$fp|$ip:${device.port}' : '$ip:${device.port}';
+  }
+
+  bool _isNegativelyCached(Device device) {
+    final key = _negativeCacheKey(device);
+    if (key == null) {
+      return false;
+    }
+    final expiry = _noAvatarNegativeCacheUntil[key];
+    if (expiry == null) {
+      return false;
+    }
+    if (!_now().isBefore(expiry)) {
+      _noAvatarNegativeCacheUntil.remove(key);
+      return false;
+    }
+    return true;
+  }
+
+  void _recordNegativeCache(Device device) {
+    final key = _negativeCacheKey(device);
+    if (key == null) {
+      return;
+    }
+    _noAvatarNegativeCacheUntil.remove(key);
+    _noAvatarNegativeCacheUntil[key] = _now().add(noAvatarNegativeTtl);
+    while (_noAvatarNegativeCacheUntil.length > _maxNegativeCacheEntries) {
+      _noAvatarNegativeCacheUntil.remove(_noAvatarNegativeCacheUntil.keys.first);
+    }
+  }
+
+  void _clearNegativeCache(Device device) {
+    final key = _negativeCacheKey(device);
+    if (key != null) {
+      _noAvatarNegativeCacheUntil.remove(key);
+    }
+  }
 
   @override
   NearbyDevicesState init() => const NearbyDevicesState(
@@ -114,6 +167,9 @@ class RegisterDeviceAction
         ? mergeDiscoveredDevices(withCachedAvatar, existing)
         : withCachedAvatar;
     rememberDeviceAvatarUrl(merged, notifier.avatarUrlByFingerprint);
+    if (merged.avatarUrl != null) {
+      notifier._clearNegativeCache(merged);
+    }
     unawaited(AvatarService.persistDeviceAvatar(merged));
     return state.copyWith(devices: {...state.devices, device.ip!: merged});
   }
@@ -138,12 +194,14 @@ class RefreshDeviceInfoAction
     }
 
     if (state.devices[ip]?.avatarUrl != null ||
-        notifier._runningInfoRefreshIps.contains(ip)) {
+        notifier._runningInfoRefreshIps.contains(ip) ||
+        notifier._isNegativelyCached(device)) {
       await Future.microtask(() {});
       return state;
     }
 
     notifier._runningInfoRefreshIps.add(ip);
+    var gotAvatar = false;
     try {
       final stream = external(notifier._isolateController).dispatchTakeResult(
         IsolateFavoriteHttpDiscoveryAction(
@@ -153,10 +211,18 @@ class RefreshDeviceInfoAction
       );
 
       await for (final refreshedDevice in stream) {
+        if (refreshedDevice.avatarUrl != null) {
+          gotAvatar = true;
+        }
         notifier._discoveryLogger.addLog(
           '[DISCOVER/TCP] ${refreshedDevice.alias} (${refreshedDevice.ip}, model: ${refreshedDevice.deviceModel})',
         );
         await dispatchAsync(RegisterDeviceAction(refreshedDevice));
+      }
+      if (gotAvatar) {
+        notifier._clearNegativeCache(device);
+      } else {
+        notifier._recordNegativeCache(device);
       }
     } finally {
       notifier._runningInfoRefreshIps.remove(ip);

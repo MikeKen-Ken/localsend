@@ -42,15 +42,60 @@ void main() {
       expect(target?.kind, TransferOverlayKind.send);
     });
 
-    test('hides the bar when nothing is transferring', () {
+    test('retains finished background send sessions so completion feedback stays visible', () {
+      final target = pickTransferOverlayTarget(
+        receiveSessionId: null,
+        receiveStatus: null,
+        sendSessions: [(sessionId: 'done', status: SessionStatus.finished)],
+      );
+      expect(target?.sessionId, 'done');
+      expect(target?.kind, TransferOverlayKind.send);
+      expect(target?.status, SessionStatus.finished);
+    });
+
+    test('prefers active sending send session over finished receive session', () {
+      final target = pickTransferOverlayTarget(
+        receiveSessionId: 'recv-done',
+        receiveStatus: SessionStatus.finished,
+        sendSessions: [(sessionId: 'send-active', status: SessionStatus.sending)],
+      );
+      expect(target?.sessionId, 'send-active');
+      expect(target?.kind, TransferOverlayKind.send);
+    });
+
+    test('hides the bar when no visible sessions exist', () {
       expect(
         pickTransferOverlayTarget(
           receiveSessionId: null,
           receiveStatus: null,
-          sendSessions: [(sessionId: 'done', status: SessionStatus.finished)],
+          sendSessions: [
+            (sessionId: 'canceled', status: SessionStatus.canceledBySender),
+            (sessionId: 'waiting', status: SessionStatus.waiting),
+          ],
         ),
         isNull,
       );
+    });
+  });
+
+  group('listTransferOverlayTargets', () {
+    test('returns >= 2 visible sessions sorted by priority (sending > finishedWithErrors > finished, receive first on tie)', () {
+      final targets = listTransferOverlayTargets(
+        receiveSessionId: 'recv-done',
+        receiveStatus: SessionStatus.finished,
+        sendSessions: [
+          (sessionId: 'send-done', status: SessionStatus.finished),
+          (sessionId: 'send-err', status: SessionStatus.finishedWithErrors),
+          (sessionId: 'send-active', status: SessionStatus.sending),
+        ],
+      );
+
+      expect(targets.map((t) => t.sessionId).toList(), [
+        'send-active',
+        'send-err',
+        'recv-done',
+        'send-done',
+      ]);
     });
   });
 

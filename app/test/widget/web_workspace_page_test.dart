@@ -8,7 +8,10 @@ import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/persistence/color_mode.dart';
 import 'package:localsend_app/model/state/server/web_workspace_state.dart';
 import 'package:localsend_app/pages/web_workspace_page.dart';
+import 'package:localsend_app/provider/progress_provider.dart';
 import 'package:localsend_app/util/short_code_guard.dart';
+import 'package:pretty_qr_code/pretty_qr_code.dart';
+import 'package:refena_flutter/refena_flutter.dart';
 
 WebWorkspaceState _sampleWorkspaceState({
   bool autoCopyClipboard = true,
@@ -262,5 +265,78 @@ void main() {
 
     expect(find.textContaining('Expires in'), findsOneWidget);
     expect(find.text(t.webReceivePage.httpsWarning), findsOneWidget);
+  });
+
+  testWidgets('binds live progressProvider to LinearProgressIndicator and skips PrettyQrView rebuilds on chunk updates', (tester) async {
+    tester.view.physicalSize = const Size(1100, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final progress = ProgressNotifier();
+    addTearDown(progress.dispose);
+
+    final baseState = WebWorkspaceState(
+      shareToken: 'ws-token-live',
+      shortCode: '654321',
+      destinationDirectory: '/tmp/downloads',
+      receivedFiles: {
+        'rf_sending': WebWorkspaceReceivedItem(
+          id: 'rf_sending',
+          fileName: 'large_upload.bin',
+          size: 16 * 1024 * 1024,
+          fileType: FileType.other,
+          status: FileStatus.sending,
+          savedBytes: 0,
+          senderLabel: 'Desktop Chrome',
+          senderIp: '192.168.1.45',
+          timestamp: DateTime(2026, 12, 14, 15, 0),
+        ),
+      },
+      totalBytesUp: 0,
+    );
+
+    Widget wrapWithScope(WebWorkspaceState wsState) {
+      return RefenaScope(
+        overrides: [
+          progressProvider.overrideWithNotifier((_) => progress),
+        ],
+        child: _buildTestApp(state: wsState),
+      );
+    }
+
+    await tester.pumpWidget(wrapWithScope(baseState));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.textContaining(t.webWorkspacePage.tabReceived));
+    await tester.pumpAndSettle();
+
+    var qrRebuilds = 0;
+    final previousCallback = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, builtOnce) {
+      if (element.widget is PrettyQrView) {
+        qrRebuilds++;
+      }
+      previousCallback?.call(element, builtOnce);
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = previousCallback);
+
+    progress.setProgress(
+      sessionId: 'web_workspace',
+      fileId: 'rf_sending',
+      progress: 0.625,
+      fileSize: 16 * 1024 * 1024,
+    );
+    await tester.pump();
+
+    final indicator = tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator));
+    expect(indicator.value, closeTo(0.625, 0.001));
+    expect(find.text('10.0 MB / 16.0 MB'), findsOneWidget);
+
+    // Simulate 8 MB chunk updating totalBytesUp on WebWorkspaceState while shareToken/URL stays constant.
+    await tester.pumpWidget(wrapWithScope(baseState.copyWith(totalBytesUp: 8 * 1024 * 1024)));
+    await tester.pump();
+
+    expect(find.textContaining('8.0 MB'), findsOneWidget);
+    expect(qrRebuilds, 0);
   });
 }

@@ -38,16 +38,6 @@
 - **上线改法**：人工申请/签发自有 Windows 代码签名证书（EV/OV 或受信任自签方案）并接入 CI/本地发布签名流程，更新 `compile_windows_msix_signed.ps1` 移除上游 `windows-tienisto.pfx` 引用及更新产物名称，并确保 MSIX Helper 包在分发前完成签名。
 - **验证方式**：运行 `scripts/verify_exe_signature.ps1` 与 `Add-AppxPackage` 验证安装包与 MSIX Helper 签名有效且可正常注册。
 
-### [REL-004] 清理或重构 `.github/workflows/winget.yml` 并对齐 `compile_apk.yml` 工具链版本
-- **级别**：P1 上线前建议改
-- **执行方**：AI
-- **来源**：AI 主动发现
-- **记录日期**：2026-12-27
-- **原因**：`.github/workflows/winget.yml` 在任何 GitHub Release 发布时自动向 `LocalSend.LocalSend` 推送 WinGet PR，存在误触发上游清单风险；同时 `.github/workflows/compile_apk.yml` 仍固定 `FLUTTER_VERSION: "3.35.6"` 与 `RUST_VERSION: "1.84.1"`，与主力流水线（`3.38.10` / `1.93.1`）及弃用 `actions-rs/toolchain@v1` 不一致。
-- **涉及位置**：`.github/workflows/winget.yml:1-13`、`.github/workflows/compile_apk.yml:12-13,68-73`
-- **上线改法**：移除或禁用 `.github/workflows/winget.yml`（或改为指向自有 WinGet 包标识并手动触发）；将 `compile_apk.yml` 的 Flutter/Rust 版本升级至 `3.38.10` / `1.93.1` 并迁移为 `dtolnay/rust-toolchain@master`。
-- **验证方式**：检查 `.github/workflows/` 确认 release 事件不再向 `LocalSend.LocalSend` 提交 WinGet 更新；手动触发 `compile_apk.yml` 构建通过。
-
 ## 延期暂留（Deferred）
 
 <!-- 仅记录用户明确批准本轮上线暂不处理的条目，需注明理由与复查时点 -->
@@ -56,3 +46,4 @@
 
 | ID | 事项 | 处理日期 | 执行方 | 处理摘要与验证结果 |
 | :--- | :--- | :--- | :--- | :--- |
+| REL-004 | 清理 `.github/workflows/winget.yml` 并对齐 `compile_apk.yml` 工具链版本 | 2026-12-27 | AI | 已删除 `.github/workflows/winget.yml`，消除 GitHub Release 事件误向上游 `LocalSend.LocalSend` 提交 WinGet PR 的风险；已将 `.github/workflows/compile_apk.yml` 的 `FLUTTER_VERSION` / `RUST_VERSION` 对齐至 `"3.38.10"` / `"1.93.1"`，并将 `actions-rs/toolchain@v1` 替换为 `dtolnay/rust-toolchain@master`（`toolchain: ${{ env.RUST_VERSION }}`）。通过检查 `.github/workflows/` 目录与 `git diff` 核验变更准确、`REL-001`~`REL-003` 保持 `Open`。 |

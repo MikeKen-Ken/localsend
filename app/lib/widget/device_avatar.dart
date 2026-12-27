@@ -209,11 +209,13 @@ class _PeerAvatarImageState extends State<_PeerAvatarImage> {
   @override
   Widget build(BuildContext context) {
     if (_bytes != null) {
+      final cacheWidth = (widget.size * MediaQuery.devicePixelRatioOf(context)).round().clamp(1, 512);
       return ClipOval(
         child: Image.memory(
           _bytes!,
           width: widget.size,
           height: widget.size,
+          cacheWidth: cacheWidth,
           fit: BoxFit.cover,
           gaplessPlayback: true,
           errorBuilder: (_, __, ___) => widget.fallback,
@@ -274,11 +276,13 @@ class _LocalAvatarImageState extends State<_LocalAvatarImage> {
 
   @override
   Widget build(BuildContext context) {
+    final cacheWidth = (widget.size * MediaQuery.devicePixelRatioOf(context)).round().clamp(1, 512);
     return ClipOval(
       child: Image.memory(
         _displayedBytes,
         width: widget.size,
         height: widget.size,
+        cacheWidth: cacheWidth,
         fit: BoxFit.cover,
         gaplessPlayback: true,
         errorBuilder: (_, __, ___) => widget.fallback,

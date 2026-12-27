@@ -16,6 +16,7 @@ import 'package:localsend_app/model/state/server/web_workspace_state.dart';
 import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/network/server/controller/web_workspace_controller.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
+import 'package:localsend_app/provider/progress_provider.dart';
 import 'package:localsend_app/util/determine_image_type.dart';
 import 'package:localsend_app/util/file_path_helper.dart';
 import 'package:localsend_app/util/file_size_helper.dart';
@@ -330,17 +331,28 @@ class _WebWorkspacePageState extends State<WebWorkspacePage> with Refena {
                   );
                 }
 
-                final serverState = context.watch(serverProvider);
-                final ws = serverState?.webWorkspaceState;
-                final localIps = context.watch(localIpProvider).localIps;
-                if (serverState == null || ws == null) {
+                final serverSnapshot = context.watch(
+                  serverProvider.select(
+                    (s) => s == null
+                        ? null
+                        : (
+                            port: s.port,
+                            https: s.https,
+                            dualProtocolEnabled: s.dualProtocolEnabled,
+                            webWorkspaceState: s.webWorkspaceState,
+                          ),
+                  ),
+                );
+                final ws = serverSnapshot?.webWorkspaceState;
+                final localIps = context.watch(localIpProvider.select((s) => s.localIps));
+                if (serverSnapshot == null || ws == null) {
                   return const Center(child: CircularProgressIndicator());
                 }
 
                 final httpWorkspacePort = ref.notifier(serverProvider).httpWorkspacePort;
-                final useBrowserHttp = httpWorkspacePort != null || serverState.dualProtocolEnabled;
-                final effectivePort = httpWorkspacePort ?? serverState.port;
-                final effectiveHttps = useBrowserHttp ? false : serverState.https;
+                final useBrowserHttp = httpWorkspacePort != null || serverSnapshot.dualProtocolEnabled;
+                final effectivePort = httpWorkspacePort ?? serverSnapshot.port;
+                final effectiveHttps = useBrowserHttp ? false : serverSnapshot.https;
 
                 return DropTarget(
                   onDragDone: (event) async {
@@ -352,7 +364,7 @@ class _WebWorkspacePageState extends State<WebWorkspacePage> with Refena {
                     selectedIpIndex: _selectedIpIndex,
                     effectivePort: effectivePort,
                     effectiveHttps: effectiveHttps,
-                    serverHttpsWarning: serverState.https && !useBrowserHttp,
+                    serverHttpsWarning: serverSnapshot.https && !useBrowserHttp,
                     onExpired: () {
                       if (mounted) {
                         setState(() {});
@@ -672,18 +684,9 @@ class _ConnectionPanel extends StatelessWidget {
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(color: colorScheme.outlineVariant),
                     ),
-                    child: RepaintBoundary(
-                      child: SizedBox(
-                        width: 156,
-                        height: 156,
-                        child: PrettyQrView.data(
-                          errorCorrectLevel: QrErrorCorrectLevel.Q,
-                          data: primaryUrl!,
-                          decoration: const PrettyQrDecoration(
-                            shape: PrettyQrSmoothSymbol(roundFactor: 0, color: Colors.black),
-                          ),
-                        ),
-                      ),
+                    child: _CachedQrView(
+                      data: primaryUrl!,
+                      size: 156,
                     ),
                   ),
                 ),
@@ -1057,7 +1060,39 @@ class _ReceivedTab extends StatelessWidget {
                               ),
                               if (item.status == FileStatus.sending) ...[
                                 const SizedBox(height: 6),
-                                LinearProgressIndicator(value: item.progress),
+                                Builder(
+                                  builder: (context) {
+                                    final hasRefenaScope = context.findAncestorWidgetOfExactType<RefenaScope>() != null;
+                                    if (!hasRefenaScope) {
+                                      return LinearProgressIndicator(value: item.progress);
+                                    }
+                                    return Consumer(
+                                      builder: (context, ref) {
+                                        final liveProgress = ref.watch(progressProvider).getProgress(
+                                              sessionId: 'web_workspace',
+                                              fileId: item.id,
+                                            );
+                                        final effectiveProgress = liveProgress > 0 ? liveProgress : item.progress;
+                                        final displayedBytes = (item.size > 0 && effectiveProgress > 0)
+                                            ? (effectiveProgress * item.size).round()
+                                            : item.savedBytes;
+                                        return Column(
+                                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                                          children: [
+                                            LinearProgressIndicator(value: effectiveProgress),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              '${displayedBytes.asReadableFileSize} / ${item.size.asReadableFileSize}',
+                                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                                  ),
+                                            ),
+                                          ],
+                                        );
+                                      },
+                                    );
+                                  },
+                                ),
                               ],
                               if (item.sha256 != null && item.sha256!.isNotEmpty) ...[
                                 const SizedBox(height: 6),
@@ -1366,4 +1401,54 @@ class _WorkspaceExpiryChipState extends State<_WorkspaceExpiryChip> {
       visualDensity: VisualDensity.compact,
     );
   }
+}
+
+class _CachedQrView extends StatefulWidget {
+  final String data;
+  final double size;
+
+  const _CachedQrView({
+    required this.data,
+    required this.size,
+  });
+
+  @override
+  State<_CachedQrView> createState() => _CachedQrViewState();
+}
+
+class _CachedQrViewState extends State<_CachedQrView> {
+  late Widget _qrWidget;
+
+  @override
+  void initState() {
+    super.initState();
+    _qrWidget = _buildQr();
+  }
+
+  @override
+  void didUpdateWidget(covariant _CachedQrView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.data != widget.data || oldWidget.size != widget.size) {
+      _qrWidget = _buildQr();
+    }
+  }
+
+  Widget _buildQr() {
+    return RepaintBoundary(
+      child: SizedBox(
+        width: widget.size,
+        height: widget.size,
+        child: PrettyQrView.data(
+          errorCorrectLevel: QrErrorCorrectLevel.Q,
+          data: widget.data,
+          decoration: const PrettyQrDecoration(
+            shape: PrettyQrSmoothSymbol(roundFactor: 0, color: Colors.black),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => _qrWidget;
 }

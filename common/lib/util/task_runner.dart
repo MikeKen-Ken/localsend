@@ -10,6 +10,7 @@ class TaskRunner<T> {
   final int concurrency;
   int _runnerCount = 0;
   bool _stopped = false;
+  bool _finishedCalled = false;
 
   /// If [true], then the stream will be closed as soon as every task has been finished.
   /// By default, it is [false] when [initialTasks] is provided with a non-empty list.
@@ -28,19 +29,39 @@ class TaskRunner<T> {
   }
 
   void addAll(Iterable<FutureFunction<T>> iterable) {
+    if (_stopped || _streamController.isClosed) {
+      return;
+    }
     _queue.addAll(iterable);
     _fireRunners();
   }
 
   void stop() {
     _stopped = true;
+    _queue.clear();
+    _finishOnce();
   }
 
   Stream<T> get stream => _streamController.stream;
 
+  void _finishOnce() {
+    if (_finishedCalled) {
+      return;
+    }
+    _finishedCalled = true;
+    if (!_streamController.isClosed) {
+      // ignore: discarded_futures
+      _streamController.close();
+    }
+    onFinish?.call();
+  }
+
   /// Starts multiple runners until [concurrency].
   void _fireRunners() {
-    while (_queue.isNotEmpty && _runnerCount < concurrency && !_streamController.isClosed) {
+    if (_stopped || _streamController.isClosed) {
+      return;
+    }
+    while (!_stopped && _queue.isNotEmpty && _runnerCount < concurrency && !_streamController.isClosed) {
       _runnerCount++;
 
       unawaited(
@@ -48,9 +69,7 @@ class TaskRunner<T> {
           onFinish: () {
             _runnerCount--;
             if (_stopped || (_runnerCount == 0 && !_stayAlive)) {
-              // ignore: discarded_futures
-              _streamController.close();
-              onFinish?.call();
+              _finishOnce();
             }
           },
         ),
@@ -60,9 +79,13 @@ class TaskRunner<T> {
 
   /// Processes the queue one by one.
   Future<void> _runner({required void Function() onFinish}) async {
-    while (_queue.isNotEmpty) {
+    while (!_stopped && !_streamController.isClosed && _queue.isNotEmpty) {
       final task = _queue.removeFirst();
-      _streamController.add(await task());
+      final result = await task();
+      if (_stopped || _streamController.isClosed) {
+        break;
+      }
+      _streamController.add(result);
     }
     onFinish();
   }

@@ -61,15 +61,24 @@ Future<(int statusCode, String body)> _httpRequest({
   required Uri uri,
   Object? jsonBody,
   List<int>? binaryBody,
+  String? rawTextBody,
+  String? contentTypeOverride,
+  Map<String, String> extraHeaders = const {},
 }) async {
   final client = HttpClient();
   try {
     final req = await client.openUrl(method, uri);
+    extraHeaders.forEach(req.headers.set);
     if (jsonBody != null) {
       req.headers.contentType = ContentType.json;
       req.write(jsonEncode(jsonBody));
+    } else if (rawTextBody != null) {
+      if (contentTypeOverride != null) {
+        req.headers.contentType = ContentType.parse(contentTypeOverride);
+      }
+      req.write(rawTextBody);
     } else if (binaryBody != null) {
-      req.headers.contentType = ContentType.binary;
+      req.headers.contentType = contentTypeOverride != null ? ContentType.parse(contentTypeOverride) : ContentType.binary;
       req.headers.contentLength = binaryBody.length;
       req.add(binaryBody);
     }
@@ -689,6 +698,68 @@ void main() {
         tempDir.listSync().whereType<File>().any((f) => f.path.endsWith('.pulsedrop.part')),
         isFalse,
       );
+    });
+
+    test('enforces CSRF & Content-Type on prepare-upload and upload-finish while allowing empty-body finish', () async {
+      await controller.initializeWebReceive(
+        autoAccept: true,
+        destinationDirectoryOverride: tempDir.path,
+      );
+      final token = serverState!.webReceiveState!.shareToken;
+
+      final crossPrep = await _httpRequest(
+        method: 'POST',
+        uri: apiUri(webReceivePrepareUploadRoute, {'token': token}),
+        jsonBody: {'message': 'hi'},
+        extraHeaders: {'sec-fetch-site': 'cross-site'},
+      );
+      expect(crossPrep.$1, HttpStatus.forbidden);
+
+      final textPrep = await _httpRequest(
+        method: 'POST',
+        uri: apiUri(webReceivePrepareUploadRoute, {'token': token}),
+        rawTextBody: '{"message":"hi"}',
+        contentTypeOverride: 'text/plain',
+      );
+      expect(textPrep.$1, HttpStatus.unsupportedMediaType);
+
+      final prepRes = await _httpRequest(
+        method: 'POST',
+        uri: apiUri(webReceivePrepareUploadRoute, {'token': token}),
+        jsonBody: {
+          'files': [
+            {'id': 'f_empty', 'fileName': 'empty.txt', 'size': 0},
+          ],
+        },
+      );
+      expect(prepRes.$1, 200);
+      final prepJson = jsonDecode(prepRes.$2) as Map<String, dynamic>;
+      final sessionId = prepJson['sessionId'] as String;
+      final fileToken = (prepJson['files'] as Map<String, dynamic>)['f_empty'] as String;
+
+      final badFinishCt = await _httpRequest(
+        method: 'POST',
+        uri: apiUri(webReceiveUploadFinishRoute, {
+          'token': token,
+          'sessionId': sessionId,
+          'fileId': 'f_empty',
+          'fileToken': fileToken,
+        }),
+        binaryBody: utf8.encode('bad'),
+        contentTypeOverride: 'application/octet-stream',
+      );
+      expect(badFinishCt.$1, HttpStatus.unsupportedMediaType);
+
+      final emptyFinishOk = await _httpRequest(
+        method: 'POST',
+        uri: apiUri(webReceiveUploadFinishRoute, {
+          'token': token,
+          'sessionId': sessionId,
+          'fileId': 'f_empty',
+          'fileToken': fileToken,
+        }),
+      );
+      expect(emptyFinishOk.$1, 200);
     });
   });
 }

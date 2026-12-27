@@ -74,9 +74,14 @@ class ShortCodeController {
   ]) async {
     final loader = _loadAsset ?? rootBundle.loadString;
     final body = await loader(assetPath);
+    final parsedType = ContentType.parse(contentType);
+    if (parsedType.mimeType == 'text/html') {
+      await respondHtmlWithSecurityHeaders(request, statusCode, body, noStore: true);
+      return;
+    }
     request.response
       ..statusCode = statusCode
-      ..headers.contentType = ContentType.parse(contentType)
+      ..headers.contentType = parsedType
       ..headers.set('cache-control', 'no-store')
       ..write(body);
     await request.response.close();
@@ -151,7 +156,7 @@ class ShortCodeController {
       await _handleInfo(request, alias, scope);
     });
 
-    router.post(shortCodeResolveRoute, (HttpRequest request) async {
+    router.postJson(shortCodeResolveRoute, (HttpRequest request) async {
       await _handleResolvePost(request, alias, scope);
     });
 
@@ -267,9 +272,7 @@ class ShortCodeController {
   }
 
   Future<void> _handleResolvePost(HttpRequest request, String alias, ShortCodeScope scope) async {
-    final secFetchSite = request.headers.value('sec-fetch-site')?.toLowerCase();
-    final contentType = request.headers.contentType?.mimeType.toLowerCase();
-    if (secFetchSite == 'cross-site' || (secFetchSite != null && contentType != 'application/json')) {
+    if (isCrossSiteFetchRequest(request)) {
       await request.respondJson(HttpStatus.forbidden, message: 'Cross-site request blocked.');
       return;
     }
@@ -400,15 +403,8 @@ class ShortCodeController {
   }
 
   Future<void> _handleShortPathGet(HttpRequest request, String rawCode, ShortCodeScope scope) async {
-    final secFetchDest = request.headers.value('sec-fetch-dest')?.toLowerCase();
-    if (secFetchDest != null && secFetchDest != 'document' && secFetchDest != 'navigate' && secFetchDest != 'empty') {
-      request.response
-        ..statusCode = HttpStatus.forbidden
-        ..write('Forbidden');
-      await request.response.close();
-      return;
-    }
-    if (secFetchDest == 'empty') {
+    final fetchDestTokens = parseHeaderTokens(request, 'sec-fetch-dest');
+    if (fetchDestTokens.any((t) => t != 'document' && t != 'navigate')) {
       request.response
         ..statusCode = HttpStatus.forbidden
         ..write('Forbidden');

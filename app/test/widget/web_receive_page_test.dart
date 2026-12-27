@@ -14,7 +14,10 @@ import 'package:localsend_app/model/state/server/web_receive_file.dart';
 import 'package:localsend_app/model/state/server/web_receive_session.dart';
 import 'package:localsend_app/model/state/server/web_receive_state.dart';
 import 'package:localsend_app/pages/web_receive_page.dart';
+import 'package:localsend_app/provider/progress_provider.dart';
 import 'package:localsend_app/util/short_code_guard.dart';
+import 'package:pretty_qr_code/pretty_qr_code.dart';
+import 'package:refena_flutter/refena_flutter.dart';
 
 WebReceiveState _buildSampleState({
   bool includeWaiting = true,
@@ -330,6 +333,98 @@ void main() {
     } finally {
       await tester.binding.setSurfaceSize(null);
       await state.sessions['s1']?.responseHandler?.close();
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('binds live progressProvider to LinearProgressIndicator and skips PrettyQrView rebuilds on chunk updates', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    await tester.binding.setSurfaceSize(const Size(1100, 780));
+    final progress = ProgressNotifier();
+    final previousCallback = debugOnRebuildDirtyWidget;
+
+    try {
+      final activeSession = WebReceiveSession(
+        sessionId: 's_active',
+        ip: '192.168.1.45',
+        deviceInfo: 'Desktop Chrome',
+        files: {
+          'f_up': const WebReceiveFile(
+            id: 'f_up',
+            fileName: 'backup.iso',
+            size: 16 * 1024 * 1024,
+            fileType: FileType.other,
+            status: FileStatus.sending,
+            savedBytes: 0,
+          ),
+        },
+        status: SessionStatus.sending,
+        responseHandler: null,
+        createdAt: DateTime(2026, 12, 11, 12, 55),
+        createdDirectories: {},
+        destinationDirectory: '/tmp',
+      );
+
+      final baseState = WebReceiveState(
+        shareToken: 'recv-token-live',
+        shortCode: '482917',
+        sessions: {'s_active': activeSession},
+        autoAccept: true,
+        pin: null,
+        pinAttempts: const {},
+        maxUses: null,
+        useCount: 1,
+        expiresAt: DateTime.now().add(const Duration(minutes: 10)),
+      );
+
+      Widget wrapWithScope(WebReceiveState recvState) {
+        return RefenaScope(
+          overrides: [
+            progressProvider.overrideWithNotifier((_) => progress),
+          ],
+          child: _buildTestApp(state: recvState),
+        );
+      }
+
+      await tester.pumpWidget(wrapWithScope(baseState));
+      await tester.pump();
+
+      var qrRebuilds = 0;
+      debugOnRebuildDirtyWidget = (element, builtOnce) {
+        if (element.widget is PrettyQrView) {
+          qrRebuilds++;
+        }
+        previousCallback?.call(element, builtOnce);
+      };
+
+      progress.setProgress(
+        sessionId: 'web_receive_s_active',
+        fileId: 'f_up',
+        progress: 0.75,
+        fileSize: 16 * 1024 * 1024,
+      );
+      await tester.pump();
+
+      final indicator = tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator));
+      expect(indicator.value, closeTo(0.75, 0.001));
+      expect(find.text('12.0 MB / 16.0 MB'), findsOneWidget);
+
+      // Simulate sessions map update (e.g., new file status/savedBytes) while shareToken/URL stays constant.
+      final updatedSession = activeSession.copyWith(
+        files: {
+          'f_up': activeSession.files['f_up']!.copyWith(savedBytes: 8 * 1024 * 1024),
+        },
+      );
+      await tester.pumpWidget(
+        wrapWithScope(baseState.copyWith(sessions: {'s_active': updatedSession})),
+      );
+      await tester.pump();
+
+      expect(qrRebuilds, 0);
+    } finally {
+      debugOnRebuildDirtyWidget = previousCallback;
+      progress.dispose();
+      await tester.binding.setSurfaceSize(null);
       debugDefaultTargetPlatformOverride = null;
     }
   });

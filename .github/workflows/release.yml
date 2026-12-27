@@ -586,3 +586,44 @@ jobs:
         with:
           tag: v${{ needs.build.outputs.version }}
           assets: windows-zip-x86-64-result/PulseDrop.zip#PulseDrop-${{ needs.build.outputs.version }}-windows-x86-64.zip
+
+  upload_checksums:
+    needs: [build, upload_android, upload_linux_tar_x64, upload_linux_tar_arm64, upload_linux_deb_x64, upload_linux_deb_arm64, upload_linux_appimage, upload_windows]
+    if: >-
+      always() &&
+      needs.build.result == 'success' &&
+      (
+        needs.upload_android.result == 'success' ||
+        needs.upload_linux_tar_x64.result == 'success' ||
+        needs.upload_linux_tar_arm64.result == 'success' ||
+        needs.upload_linux_deb_x64.result == 'success' ||
+        needs.upload_linux_deb_arm64.result == 'success' ||
+        needs.upload_linux_appimage.result == 'success' ||
+        needs.upload_windows.result == 'success'
+      )
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Generate SHA256SUMS.txt for release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          rm -rf checksum_work SHA256SUMS.txt
+          mkdir -p checksum_work
+          gh release download "v$VERSION" --dir checksum_work --clobber
+          rm -f checksum_work/SHA256SUMS.txt
+          if [ -z "$(ls -A checksum_work)" ]; then
+            echo "No release assets found for v$VERSION" >&2
+            exit 1
+          fi
+          (cd checksum_work && LC_ALL=C sha256sum * > ../SHA256SUMS.txt)
+
+      - name: Upload SHA256SUMS.txt to release
+        uses: ./.github/actions/publish-release-asset
+        with:
+          tag: v${{ needs.build.outputs.version }}
+          assets: |
+            SHA256SUMS.txt#SHA256SUMS.txt

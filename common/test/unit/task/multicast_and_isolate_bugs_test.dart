@@ -45,7 +45,7 @@ void main() {
       }, returnsNormally);
     });
 
-    test('sendAnnouncement keeps sockets open across all 3 waves (100ms, 500ms, 2000ms)', () async {
+    test('sendAnnouncement fires wave 0 immediately (0ms) and completes all 3 waves [0, 300, 1500]', () async {
       const testGroup = '224.0.0.167';
       final groupAddr = InternetAddress(testGroup);
       final receiver = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
@@ -58,11 +58,16 @@ void main() {
       }
 
       final receivedPayloads = <String>[];
+      final firstWaveArrived = Completer<int>();
+      final sw = Stopwatch()..start();
       receiver.listen((event) {
         if (event == RawSocketEvent.read) {
           Datagram? dg;
           while ((dg = receiver.receive()) != null) {
             receivedPayloads.add(utf8.decode(dg!.data));
+            if (!firstWaveArrived.isCompleted) {
+              firstWaveArrived.complete(sw.elapsedMilliseconds);
+            }
           }
         }
       });
@@ -108,8 +113,8 @@ void main() {
         await service.sendAnnouncement();
         await Future<void>.delayed(const Duration(milliseconds: 80));
 
-        // Must be an exact multiple of 3 (>= 3, i.e. 3 waves * active interfaces);
-        // before the fix, socket.close() inside wave 1 caused only 1 wave per interface!
+        final firstWaveMs = await firstWaveArrived.future.timeout(const Duration(milliseconds: 500));
+        expect(firstWaveMs, lessThan(80), reason: 'Wave 0 must fire immediately at 0ms');
         expect(
           receivedPayloads.length,
           greaterThanOrEqualTo(3),
@@ -119,6 +124,99 @@ void main() {
         expect(receivedPayloads.first, contains('AnnouncerNode'));
       } finally {
         receiver.close();
+      }
+    });
+
+    test('sendAnnouncement reuses active listener sockets without closing them', () async {
+      const testGroup = '224.0.0.167';
+      final probe = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+      final freePort = probe.port;
+      probe.close();
+
+      final container = RefenaContainer(
+        overrides: [
+          syncProvider.overrideWithNotifier(
+            (ref) => SyncService(
+              initial: SyncState(
+                init: () async {},
+                rootIsolateToken: Object(),
+                httpClientFactory: (_, __) => _NoopHttpClient(),
+                securityContext: const StoredSecurityContext(
+                  privateKey: '',
+                  publicKey: '',
+                  certificate: '',
+                  certificateHash: 'listener-fp',
+                ),
+                deviceInfo: DeviceInfoResult(
+                  deviceType: DeviceType.desktop,
+                  deviceModel: 'ListenerHost',
+                  androidSdkInt: null,
+                ),
+                alias: 'ListenerNode',
+                avatarUrl: null,
+                port: freePort,
+                networkWhitelist: null,
+                networkBlacklist: null,
+                networkExcludeVpnInterfaces: false,
+                protocol: ProtocolType.https,
+                multicastGroup: testGroup,
+                discoveryTimeout: 500,
+                serverRunning: false,
+                download: false,
+              ),
+            ),
+          ),
+        ],
+      );
+
+      final service = container.read(multicastDiscoveryProvider);
+      final discoveredPeers = <Device>[];
+      final peerArrived = Completer<void>();
+      final sub = service.startListener().listen((device) {
+        discoveredPeers.add(device);
+        if (device.fingerprint == 'peer-fp-after-announce' && !peerArrived.isCompleted) {
+          peerArrived.complete();
+        }
+      });
+
+      try {
+        // Wait briefly for listener sockets to bind and initial announcement to complete.
+        await Future<void>.delayed(const Duration(milliseconds: 2100));
+
+        // Explicit announcement while listener is active must reuse sockets without closing them.
+        await service.sendAnnouncement();
+
+        // Send a peer announcement AFTER sendAnnouncement() returns; listener must still be open to receive it.
+        final sender = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+        try {
+          sender.multicastLoopback = true;
+          final payload = utf8.encode(
+            jsonEncode(
+              MulticastDto(
+                alias: 'AfterAnnouncePeer',
+                version: '2.1',
+                deviceModel: 'PeerModel',
+                deviceType: DeviceType.desktop,
+                avatarUrl: null,
+                fingerprint: 'peer-fp-after-announce',
+                port: freePort,
+                protocol: ProtocolType.https,
+                download: false,
+                announcement: false,
+                announce: false,
+              ).toJson(),
+            ),
+          );
+          sender.send(payload, InternetAddress(testGroup), freePort);
+          await peerArrived.future.timeout(const Duration(seconds: 2));
+        } finally {
+          sender.close();
+        }
+
+        expect(discoveredPeers.any((d) => d.fingerprint == 'peer-fp-after-announce'), isTrue);
+      } finally {
+        service.restartListener();
+        await sub.cancel();
       }
     });
   });

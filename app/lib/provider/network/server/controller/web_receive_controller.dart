@@ -120,9 +120,14 @@ class WebReceiveController {
   ) async {
     final loader = _loadAsset ?? rootBundle.loadString;
     final body = await loader(assetPath);
+    final parsedType = ContentType.parse(contentType);
+    if (parsedType.mimeType == 'text/html') {
+      await respondHtmlWithSecurityHeaders(request, statusCode, body, noStore: true);
+      return;
+    }
     request.response
       ..statusCode = statusCode
-      ..headers.contentType = ContentType.parse(contentType)
+      ..headers.contentType = parsedType
       ..headers.set('cache-control', 'no-store')
       ..write(body);
     await request.response.close();
@@ -247,7 +252,7 @@ class WebReceiveController {
       );
     });
 
-    router.post(webReceivePrepareUploadRoute, (HttpRequest request) async {
+    router.postJson(webReceivePrepareUploadRoute, (HttpRequest request) async {
       await _handlePrepareUpload(request);
     });
 
@@ -931,12 +936,27 @@ class WebReceiveController {
       return;
     }
 
+    final ct = inspectRequestMimeType(request);
+    if (ct.invalidOrAmbiguous) {
+      return await request.respondJson(HttpStatus.unsupportedMediaType, message: 'Unsupported Content-Type.');
+    }
+    final mimeType = ct.mimeType;
+    if (request.contentLength > 0 && mimeType != 'application/json') {
+      return await request.respondJson(HttpStatus.unsupportedMediaType, message: 'Content-Type must be application/json.');
+    }
+
     String? expectedSha256 = request.uri.queryParameters['sha256'];
-    if (expectedSha256 == null) {
-      final bodyStr = await request.readStringBoundedOrRespond413(16 * 1024);
+    String? bodyStr;
+    if (request.contentLength != 0) {
+      bodyStr = await request.readStringBoundedOrRespond413(16 * 1024);
       if (bodyStr == null) {
         return;
       }
+      if (bodyStr.isNotEmpty && mimeType != 'application/json') {
+        return await request.respondJson(HttpStatus.unsupportedMediaType, message: 'Content-Type must be application/json.');
+      }
+    }
+    if (expectedSha256 == null && bodyStr != null) {
       try {
         if (bodyStr.trim().isNotEmpty) {
           final decoded = jsonDecode(bodyStr);
