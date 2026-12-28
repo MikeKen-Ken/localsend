@@ -223,6 +223,59 @@ void main() {
       }
     });
 
+    test('Wave 3 keys exist with non-empty values in en and zh-CN', () {
+      for (final locale in [AppLocale.en, AppLocale.zhCn]) {
+        final t = locale.translations;
+        final values = <String>[
+          t.general.pause,
+          t.general.resume,
+          t.progressPage.paused,
+          t.progressPage.instantSkipped,
+          t.progressPage.emptyDirectoriesCount(n: 2),
+          t.settingsTab.general.showInContextMenu,
+          t.settingsTab.receive.conflictStrategy,
+          t.settingsTab.receive.conflictOptions.rename,
+          t.settingsTab.receive.conflictOptions.overwrite,
+          t.settingsTab.receive.conflictOptions.skipIfSha256Match,
+          t.settingsTab.send.ignoreRulesTitle,
+          t.settingsTab.send.ignoreRulesHint,
+          t.settingsTab.send.ignoreRulesReset,
+          t.tray.quickSaveLabel(mode: t.receiveTab.quickSave.off),
+          t.tray.webWorkspaceOpen,
+          t.tray.webWorkspaceStart,
+          t.tray.sendClipboardTo,
+          t.tray.noFavorites,
+          t.tray.openReceiveFolder,
+          t.webWorkspacePage.expiryLabel,
+          t.webWorkspacePage.expiry30m,
+          t.webWorkspacePage.expiry2h,
+          t.webWorkspacePage.expiryManual,
+          t.webWorkspacePage.permissionLabel,
+          t.webWorkspacePage.permBidirectional,
+          t.webWorkspacePage.permReadOnly,
+          t.webWorkspacePage.permUploadOnly,
+          t.webWorkspacePage.connectedClientsTitle(n: 1),
+          t.webWorkspacePage.kickClient,
+          t.webWorkspacePage.kickedToast,
+          t.webWorkspacePage.webUi.pickFolder,
+          t.webWorkspacePage.webUi.pause,
+          t.webWorkspacePage.webUi.resume,
+          t.webWorkspacePage.webUi.paused,
+          t.webWorkspacePage.webUi.preview,
+          t.webWorkspacePage.webUi.downloadFolderZip,
+          t.webWorkspacePage.webUi.previewUnsupported,
+          t.webWorkspacePage.webUi.previewTooLarge,
+          t.webWorkspacePage.webUi.kicked,
+          t.webWorkspacePage.webUi.permReadOnlyHint,
+          t.webWorkspacePage.webUi.permUploadOnlyHint,
+        ];
+
+        for (final value in values) {
+          expect(value.trim(), isNotEmpty, reason: 'Empty Wave 3 value in ${locale.name}');
+        }
+      }
+    });
+
     test('en.json and zh-CN.json have zero Wave 2 key mismatch', () {
       final en = _readJsonMap('en.json');
       final zh = _readJsonMap('zh-CN.json');
@@ -310,6 +363,47 @@ void main() {
         'apkPickerPage.selectMultiple',
         'apkPickerPage.addSelected',
         'apkPickerPage.searchHint',
+        'general.pause',
+        'general.resume',
+        'progressPage.paused',
+        'progressPage.instantSkipped',
+        'progressPage.emptyDirectoriesCount',
+        'settingsTab.general.showInContextMenu',
+        'settingsTab.receive.conflictStrategy',
+        'settingsTab.receive.conflictOptions.rename',
+        'settingsTab.receive.conflictOptions.overwrite',
+        'settingsTab.receive.conflictOptions.skipIfSha256Match',
+        'settingsTab.send.ignoreRulesTitle',
+        'settingsTab.send.ignoreRulesHint',
+        'settingsTab.send.ignoreRulesReset',
+        'tray.quickSaveLabel',
+        'tray.webWorkspaceOpen',
+        'tray.webWorkspaceStart',
+        'tray.sendClipboardTo',
+        'tray.noFavorites',
+        'tray.openReceiveFolder',
+        'webWorkspacePage.expiryLabel',
+        'webWorkspacePage.expiry30m',
+        'webWorkspacePage.expiry2h',
+        'webWorkspacePage.expiryManual',
+        'webWorkspacePage.permissionLabel',
+        'webWorkspacePage.permBidirectional',
+        'webWorkspacePage.permReadOnly',
+        'webWorkspacePage.permUploadOnly',
+        'webWorkspacePage.connectedClientsTitle',
+        'webWorkspacePage.kickClient',
+        'webWorkspacePage.kickedToast',
+        'webWorkspacePage.webUi.pickFolder',
+        'webWorkspacePage.webUi.pause',
+        'webWorkspacePage.webUi.resume',
+        'webWorkspacePage.webUi.paused',
+        'webWorkspacePage.webUi.preview',
+        'webWorkspacePage.webUi.downloadFolderZip',
+        'webWorkspacePage.webUi.previewUnsupported',
+        'webWorkspacePage.webUi.previewTooLarge',
+        'webWorkspacePage.webUi.kicked',
+        'webWorkspacePage.webUi.permReadOnlyHint',
+        'webWorkspacePage.webUi.permUploadOnlyHint',
       ];
 
       for (final dotPath in singleKeys) {

@@ -15,6 +15,7 @@ class SettingsStateMapper extends ClassMapperBase<SettingsState> {
     if (_instance == null) {
       MapperContainer.globals.use(_instance = SettingsStateMapper._());
       DeviceTypeMapper.ensureInitialized();
+      FileConflictStrategyMapper.ensureInitialized();
     }
     return _instance!;
   }
@@ -166,6 +167,23 @@ class SettingsStateMapper extends ClassMapperBase<SettingsState> {
     opt: true,
     def: false,
   );
+  static FileConflictStrategy _$conflictStrategy(SettingsState v) =>
+      v.conflictStrategy;
+  static const Field<SettingsState, FileConflictStrategy> _f$conflictStrategy =
+      Field(
+        'conflictStrategy',
+        _$conflictStrategy,
+        opt: true,
+        def: FileConflictStrategy.rename,
+      );
+  static List<String> _$sendIgnorePatterns(SettingsState v) =>
+      v.sendIgnorePatterns;
+  static const Field<SettingsState, List<String>> _f$sendIgnorePatterns = Field(
+    'sendIgnorePatterns',
+    _$sendIgnorePatterns,
+    opt: true,
+    def: kDefaultIgnorePatterns,
+  );
 
   @override
   final MappableFields<SettingsState> fields = const {
@@ -198,6 +216,8 @@ class SettingsStateMapper extends ClassMapperBase<SettingsState> {
     #discoveryTimeout: _f$discoveryTimeout,
     #advancedSettings: _f$advancedSettings,
     #enableWebrtc: _f$enableWebrtc,
+    #conflictStrategy: _f$conflictStrategy,
+    #sendIgnorePatterns: _f$sendIgnorePatterns,
   };
 
   static SettingsState _instantiate(DecodingData data) {
@@ -231,6 +251,8 @@ class SettingsStateMapper extends ClassMapperBase<SettingsState> {
       discoveryTimeout: data.dec(_f$discoveryTimeout),
       advancedSettings: data.dec(_f$advancedSettings),
       enableWebrtc: data.dec(_f$enableWebrtc),
+      conflictStrategy: data.dec(_f$conflictStrategy),
+      sendIgnorePatterns: data.dec(_f$sendIgnorePatterns),
     );
   }
 
@@ -300,6 +322,8 @@ abstract class SettingsStateCopyWith<$R, $In extends SettingsState, $Out>
   get networkWhitelist;
   ListCopyWith<$R, String, ObjectCopyWith<$R, String, String>>?
   get networkBlacklist;
+  ListCopyWith<$R, String, ObjectCopyWith<$R, String, String>>
+  get sendIgnorePatterns;
   $R call({
     String? showToken,
     String? alias,
@@ -330,6 +354,8 @@ abstract class SettingsStateCopyWith<$R, $In extends SettingsState, $Out>
     int? discoveryTimeout,
     bool? advancedSettings,
     bool? enableWebrtc,
+    FileConflictStrategy? conflictStrategy,
+    List<String>? sendIgnorePatterns,
   });
   SettingsStateCopyWith<$R2, $In, $Out2> $chain<$R2, $Out2>(Then<$Out2, $R2> t);
 }
@@ -361,6 +387,13 @@ class _SettingsStateCopyWithImpl<$R, $Out>
         )
       : null;
   @override
+  ListCopyWith<$R, String, ObjectCopyWith<$R, String, String>>
+  get sendIgnorePatterns => ListCopyWith(
+    $value.sendIgnorePatterns,
+    (v, t) => ObjectCopyWith(v, $identity, t),
+    (v) => call(sendIgnorePatterns: v),
+  );
+  @override
   $R call({
     String? showToken,
     String? alias,
@@ -391,6 +424,8 @@ class _SettingsStateCopyWithImpl<$R, $Out>
     int? discoveryTimeout,
     bool? advancedSettings,
     bool? enableWebrtc,
+    FileConflictStrategy? conflictStrategy,
+    List<String>? sendIgnorePatterns,
   }) => $apply(
     FieldCopyWithData({
       if (showToken != null) #showToken: showToken,
@@ -427,6 +462,8 @@ class _SettingsStateCopyWithImpl<$R, $Out>
       if (discoveryTimeout != null) #discoveryTimeout: discoveryTimeout,
       if (advancedSettings != null) #advancedSettings: advancedSettings,
       if (enableWebrtc != null) #enableWebrtc: enableWebrtc,
+      if (conflictStrategy != null) #conflictStrategy: conflictStrategy,
+      if (sendIgnorePatterns != null) #sendIgnorePatterns: sendIgnorePatterns,
     }),
   );
   @override
@@ -475,6 +512,11 @@ class _SettingsStateCopyWithImpl<$R, $Out>
     discoveryTimeout: data.get(#discoveryTimeout, or: $value.discoveryTimeout),
     advancedSettings: data.get(#advancedSettings, or: $value.advancedSettings),
     enableWebrtc: data.get(#enableWebrtc, or: $value.enableWebrtc),
+    conflictStrategy: data.get(#conflictStrategy, or: $value.conflictStrategy),
+    sendIgnorePatterns: data.get(
+      #sendIgnorePatterns,
+      or: $value.sendIgnorePatterns,
+    ),
   );
 
   @override

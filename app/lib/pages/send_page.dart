@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:common/model/device.dart';
 import 'package:common/model/session_status.dart';
@@ -11,6 +12,7 @@ import 'package:localsend_app/provider/favorites_provider.dart';
 import 'package:localsend_app/provider/network/send_provider.dart';
 import 'package:localsend_app/util/favorites.dart';
 import 'package:localsend_app/util/native/taskbar_helper.dart';
+import 'package:localsend_app/util/ui/animations_status.dart';
 import 'package:localsend_app/widget/animations/initial_fade_transition.dart';
 import 'package:localsend_app/widget/animations/initial_slide_transition.dart';
 import 'package:localsend_app/widget/custom_basic_appbar.dart';
@@ -115,10 +117,10 @@ class _SendPageState extends State<SendPage> with Refena {
                             ),
                           ),
                           const SizedBox(height: 20),
-                          const InitialFadeTransition(
-                            duration: Duration(milliseconds: 300),
-                            delay: Duration(milliseconds: 400),
-                            child: Icon(Icons.arrow_downward),
+                          InitialFadeTransition(
+                            duration: const Duration(milliseconds: 300),
+                            delay: const Duration(milliseconds: 400),
+                            child: _ChevronPulseStream(active: waiting),
                           ),
                           const SizedBox(height: 20),
                           Hero(
@@ -224,6 +226,88 @@ class _SendPageState extends State<SendPage> with Refena {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ChevronPulseStream extends StatefulWidget {
+  final bool active;
+
+  const _ChevronPulseStream({required this.active});
+
+  @override
+  State<_ChevronPulseStream> createState() => _ChevronPulseStreamState();
+}
+
+class _ChevronPulseStreamState extends State<_ChevronPulseStream> with SingleTickerProviderStateMixin {
+  AnimationController? _controller;
+  bool _animating = false;
+
+  void _syncAnimation(bool animate) {
+    if (animate == _animating) {
+      return;
+    }
+    _animating = animate;
+    if (animate) {
+      _controller ??= AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 1400),
+      );
+      unawaited(_controller!.repeat());
+    } else {
+      _controller?.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final animationsEnabled = widget.active && tryWatchAnimationEnabled(context, fallback: false);
+    _syncAnimation(animationsEnabled);
+
+    if (!animationsEnabled || _controller == null) {
+      return Icon(
+        Icons.keyboard_arrow_down_rounded,
+        key: const ValueKey('send-chevron-static'),
+        size: 28,
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+      );
+    }
+
+    final colors = context.pulseTokens.brandGradientColors;
+    return AnimatedBuilder(
+      key: const ValueKey('send-chevron-pulse-stream'),
+      animation: _controller!,
+      builder: (context, _) {
+        final v = _controller!.value;
+        return SizedBox(
+          height: 46,
+          width: 32,
+          child: Stack(
+            alignment: Alignment.topCenter,
+            children: List.generate(3, (index) {
+              final phase = (v - index * 0.22) % 1.0;
+              final wave = (0.5 - 0.5 * math.cos(phase * 2 * math.pi)).clamp(0.0, 1.0);
+              final opacity = 0.22 + wave * 0.78;
+              final dy = wave * 2.5;
+              final chevronColor = colors[index % colors.length].withValues(alpha: opacity);
+              return Positioned(
+                top: index * 11.0 + dy,
+                child: Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 24,
+                  color: chevronColor,
+                ),
+              );
+            }),
+          ),
+        );
+      },
     );
   }
 }

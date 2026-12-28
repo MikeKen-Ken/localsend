@@ -1,6 +1,7 @@
 import 'package:common/constants.dart';
 import 'package:common/model/device.dart';
 import 'package:common/model/dto/multicast_dto.dart';
+import 'package:common/model/dto/pulsedrop_capabilities.dart';
 import 'package:dart_mappable/dart_mappable.dart';
 
 part 'info_register_dto.mapper.dart';
@@ -8,7 +9,7 @@ part 'info_register_dto.mapper.dart';
 /// Used only for /prepare-upload to be compatible with v1.
 /// The [fingerprint] does not exist in v1, so it is nullable here.
 /// TODO: replace with [RegisterDto] when v1 compatibility is removed
-@MappableClass()
+@MappableClass(ignoreNull: true)
 class InfoRegisterDto with InfoRegisterDtoMappable {
   final String alias;
   final String? version; // v2, format: major.minor
@@ -19,6 +20,8 @@ class InfoRegisterDto with InfoRegisterDtoMappable {
   final int? port; // v2
   final ProtocolType? protocol; // v2
   final bool? download; // v2
+  @MappableField(key: 'pulsedrop')
+  final PulseDropCapabilities? capabilities;
 
   const InfoRegisterDto({
     required this.alias,
@@ -30,6 +33,7 @@ class InfoRegisterDto with InfoRegisterDtoMappable {
     required this.port,
     required this.protocol,
     required this.download,
+    this.capabilities,
   });
 
   static const fromJson = InfoRegisterDtoMapper.fromJson;
@@ -50,6 +54,7 @@ extension InfoRegisterDtoExt on InfoRegisterDto {
       deviceType: deviceType ?? DeviceType.desktop,
       download: download ?? false,
       discoveryMethods: method == null ? const {} : {method},
+      capabilities: capabilities,
     );
   }
 }

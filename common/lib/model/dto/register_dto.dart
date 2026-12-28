@@ -1,11 +1,12 @@
 import 'package:common/constants.dart';
 import 'package:common/model/device.dart';
 import 'package:common/model/dto/multicast_dto.dart';
+import 'package:common/model/dto/pulsedrop_capabilities.dart';
 import 'package:dart_mappable/dart_mappable.dart';
 
 part 'register_dto.mapper.dart';
 
-@MappableClass()
+@MappableClass(ignoreNull: true)
 class RegisterDto with RegisterDtoMappable {
   final String alias;
   final String? version; // v2, format: major.minor
@@ -16,6 +17,8 @@ class RegisterDto with RegisterDtoMappable {
   final int? port; // v2
   final ProtocolType? protocol; // v2
   final bool? download; // v2
+  @MappableField(key: 'pulsedrop')
+  final PulseDropCapabilities? capabilities;
 
   const RegisterDto({
     required this.alias,
@@ -27,6 +30,7 @@ class RegisterDto with RegisterDtoMappable {
     required this.port,
     required this.protocol,
     required this.download,
+    this.capabilities,
   });
 
   static const fromJson = RegisterDtoMapper.fromJson;
@@ -47,6 +51,7 @@ extension RegisterDtoExt on RegisterDto {
       deviceType: deviceType ?? DeviceType.desktop,
       download: download ?? false,
       discoveryMethods: {method},
+      capabilities: capabilities,
     );
   }
 }

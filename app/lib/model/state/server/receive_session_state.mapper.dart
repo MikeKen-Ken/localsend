@@ -16,6 +16,7 @@ class ReceiveSessionStateMapper extends ClassMapperBase<ReceiveSessionState> {
       MapperContainer.globals.use(_instance = ReceiveSessionStateMapper._());
       DeviceMapper.ensureInitialized();
       ReceivingFileMapper.ensureInitialized();
+      FileConflictStrategyMapper.ensureInitialized();
     }
     return _instance!;
   }
@@ -82,6 +83,19 @@ class ReceiveSessionStateMapper extends ClassMapperBase<ReceiveSessionState> {
     StreamController<Map<String, String>?>
   >
   _f$responseHandler = Field('responseHandler', _$responseHandler);
+  static FileConflictStrategy _$conflictStrategy(ReceiveSessionState v) =>
+      v.conflictStrategy;
+  static const Field<ReceiveSessionState, FileConflictStrategy>
+  _f$conflictStrategy = Field(
+    'conflictStrategy',
+    _$conflictStrategy,
+    opt: true,
+    def: FileConflictStrategy.rename,
+  );
+  static List<String> _$emptyDirectories(ReceiveSessionState v) =>
+      v.emptyDirectories;
+  static const Field<ReceiveSessionState, List<String>> _f$emptyDirectories =
+      Field('emptyDirectories', _$emptyDirectories, opt: true, def: const []);
   static String? _$message(ReceiveSessionState v) => v.message;
   static const Field<ReceiveSessionState, String> _f$message = Field(
     'message',
@@ -110,6 +124,8 @@ class ReceiveSessionStateMapper extends ClassMapperBase<ReceiveSessionState> {
     #saveToGallery: _f$saveToGallery,
     #createdDirectories: _f$createdDirectories,
     #responseHandler: _f$responseHandler,
+    #conflictStrategy: _f$conflictStrategy,
+    #emptyDirectories: _f$emptyDirectories,
     #message: _f$message,
     #containsDirectories: _f$containsDirectories,
   };
@@ -128,6 +144,8 @@ class ReceiveSessionStateMapper extends ClassMapperBase<ReceiveSessionState> {
       saveToGallery: data.dec(_f$saveToGallery),
       createdDirectories: data.dec(_f$createdDirectories),
       responseHandler: data.dec(_f$responseHandler),
+      conflictStrategy: data.dec(_f$conflictStrategy),
+      emptyDirectories: data.dec(_f$emptyDirectories),
     );
   }
 
@@ -209,6 +227,8 @@ abstract class ReceiveSessionStateCopyWith<
     ReceivingFileCopyWith<$R, ReceivingFile, ReceivingFile>
   >
   get files;
+  ListCopyWith<$R, String, ObjectCopyWith<$R, String, String>>
+  get emptyDirectories;
   $R call({
     String? sessionId,
     SessionStatus? status,
@@ -222,6 +242,8 @@ abstract class ReceiveSessionStateCopyWith<
     bool? saveToGallery,
     Set<String>? createdDirectories,
     StreamController<Map<String, String>?>? responseHandler,
+    FileConflictStrategy? conflictStrategy,
+    List<String>? emptyDirectories,
   });
   ReceiveSessionStateCopyWith<$R2, $In, $Out2> $chain<$R2, $Out2>(
     Then<$Out2, $R2> t,
@@ -252,6 +274,13 @@ class _ReceiveSessionStateCopyWithImpl<$R, $Out>
     (v) => call(files: v),
   );
   @override
+  ListCopyWith<$R, String, ObjectCopyWith<$R, String, String>>
+  get emptyDirectories => ListCopyWith(
+    $value.emptyDirectories,
+    (v, t) => ObjectCopyWith(v, $identity, t),
+    (v) => call(emptyDirectories: v),
+  );
+  @override
   $R call({
     String? sessionId,
     SessionStatus? status,
@@ -265,6 +294,8 @@ class _ReceiveSessionStateCopyWithImpl<$R, $Out>
     bool? saveToGallery,
     Set<String>? createdDirectories,
     Object? responseHandler = $none,
+    FileConflictStrategy? conflictStrategy,
+    List<String>? emptyDirectories,
   }) => $apply(
     FieldCopyWithData({
       if (sessionId != null) #sessionId: sessionId,
@@ -280,6 +311,8 @@ class _ReceiveSessionStateCopyWithImpl<$R, $Out>
       if (saveToGallery != null) #saveToGallery: saveToGallery,
       if (createdDirectories != null) #createdDirectories: createdDirectories,
       if (responseHandler != $none) #responseHandler: responseHandler,
+      if (conflictStrategy != null) #conflictStrategy: conflictStrategy,
+      if (emptyDirectories != null) #emptyDirectories: emptyDirectories,
     }),
   );
   @override
@@ -302,6 +335,8 @@ class _ReceiveSessionStateCopyWithImpl<$R, $Out>
       or: $value.createdDirectories,
     ),
     responseHandler: data.get(#responseHandler, or: $value.responseHandler),
+    conflictStrategy: data.get(#conflictStrategy, or: $value.conflictStrategy),
+    emptyDirectories: data.get(#emptyDirectories, or: $value.emptyDirectories),
   );
 
   @override

@@ -1,9 +1,11 @@
 import 'package:common/model/device.dart';
 import 'package:common/model/dto/file_dto.dart';
+import 'package:common/model/dto/info_dto.dart';
 import 'package:common/model/dto/info_register_dto.dart';
 import 'package:common/model/dto/multicast_dto.dart';
 import 'package:common/model/dto/prepare_upload_request_dto.dart';
 import 'package:common/model/dto/prepare_upload_response_dto.dart';
+import 'package:common/model/dto/pulsedrop_capabilities.dart';
 import 'package:common/model/file_type.dart';
 import 'package:dart_mappable/dart_mappable.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -238,5 +240,93 @@ void main() {
     expect(parsed.files.length, 2);
     expect(parsed.files['some id'], 'some url');
     expect(parsed.files['some id 2'], 'some url 2');
+    expect(parsed.pulsedrop, isNull);
+  });
+
+  group('PulseDrop backward-compatible capability & prepare DTOs', () {
+    test('InfoDto omits pulsedrop when null and parses it when present', () {
+      const vanilla = InfoDto(
+        alias: 'VanillaPeer',
+        version: '2.1',
+        deviceModel: 'Pixel',
+        avatarUrl: null,
+        deviceType: DeviceType.mobile,
+        fingerprint: 'fp1',
+        download: false,
+      );
+      final vanillaJson = vanilla.toJson();
+      expect(vanillaJson.containsKey('pulsedrop'), isFalse);
+      final parsedVanilla = InfoDto.fromJson(vanillaJson);
+      expect(parsedVanilla.capabilities, isNull);
+      expect(parsedVanilla.toDevice('10.0.0.2', 53317, true, const MulticastDiscovery()).capabilities, isNull);
+
+      const pulse = InfoDto(
+        alias: 'PulsePeer',
+        version: '2.1',
+        deviceModel: 'Desktop',
+        avatarUrl: null,
+        deviceType: DeviceType.desktop,
+        fingerprint: 'fp2',
+        download: true,
+        capabilities: PulseDropCapabilities(
+          protocol: 1,
+          chunkedUpload: true,
+          chunkSize: 8 * 1024 * 1024,
+          sha256Skip: true,
+          emptyDirs: true,
+        ),
+      );
+      final pulseJson = pulse.toJson();
+      expect(pulseJson['pulsedrop'], isA<Map<String, dynamic>>());
+      final parsedPulse = InfoDto.fromJson(pulseJson);
+      expect(parsedPulse.capabilities?.chunkedUpload, isTrue);
+      expect(parsedPulse.capabilities?.sha256Skip, isTrue);
+      expect(parsedPulse.capabilities?.emptyDirs, isTrue);
+      expect(parsedPulse.toDevice('10.0.0.3', 53317, true, const MulticastDiscovery()).capabilities?.protocol, 1);
+    });
+
+    test('PrepareUploadRequestDto and PrepareUploadResponseDto omit null pulsedrop and round-trip when set', () {
+      const info = InfoRegisterDto(
+        alias: 'Sender',
+        version: '2.1',
+        deviceModel: 'PC',
+        avatarUrl: null,
+        deviceType: DeviceType.desktop,
+        fingerprint: 'fp-s',
+        port: 53317,
+        protocol: ProtocolType.https,
+        download: false,
+      );
+      const vanillaReq = PrepareUploadRequestDto(info: info, files: {});
+      expect(vanillaReq.toJson().containsKey('pulsedrop'), isFalse);
+
+      const pulseReq = PrepareUploadRequestDto(
+        info: info,
+        files: {},
+        pulsedrop: PulseDropPrepareRequest(
+          chunkedUpload: true,
+          conflictCheck: true,
+          emptyDirectories: ['Folder/EmptySub'],
+        ),
+      );
+      final parsedReq = PrepareUploadRequestDto.fromJson(pulseReq.toJson());
+      expect(parsedReq.pulsedrop?.chunkedUpload, isTrue);
+      expect(parsedReq.pulsedrop?.conflictCheck, isTrue);
+      expect(parsedReq.pulsedrop?.emptyDirectories, ['Folder/EmptySub']);
+
+      const pulseResp = PrepareUploadResponseDto(
+        sessionId: 'sess-1',
+        files: {'f1': 'tok-1'},
+        pulsedrop: PulseDropPrepareResponse(
+          chunkedUpload: true,
+          chunkSize: 8 * 1024 * 1024,
+          skippedFileIds: ['f2'],
+          conflictStrategy: 'skipIfSha256Match',
+        ),
+      );
+      final parsedResp = PrepareUploadResponseDto.fromJson(pulseResp.toJson());
+      expect(parsedResp.pulsedrop?.skippedFileIds, ['f2']);
+      expect(parsedResp.pulsedrop?.conflictStrategy, 'skipIfSha256Match');
+    });
   });
 }

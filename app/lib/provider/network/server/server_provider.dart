@@ -5,10 +5,12 @@ import 'package:collection/collection.dart';
 import 'package:common/constants.dart';
 import 'package:common/isolate.dart';
 import 'package:common/model/dto/multicast_dto.dart';
+import 'package:common/model/file_conflict_strategy.dart';
 import 'package:localsend_app/features/avatar/avatar_provider.dart';
 import 'package:localsend_app/features/avatar/avatar_service.dart';
 import 'package:localsend_app/model/cross_file.dart';
 import 'package:localsend_app/model/state/server/server_state.dart';
+import 'package:localsend_app/model/state/server/web_workspace_state.dart';
 import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/network/server/controller/receive_controller.dart';
 import 'package:localsend_app/provider/network/server/controller/send_controller.dart';
@@ -306,6 +308,11 @@ class ServerService extends Notifier<ServerState?> {
     _receiveController.setSessionSaveToGallery(saveToGallery);
   }
 
+  /// Updates the file conflict strategy for the current receive session.
+  void setSessionConflictStrategy(FileConflictStrategy strategy) {
+    _receiveController.setSessionConflictStrategy(strategy);
+  }
+
   /// In addition to [closeSession], this method also cancels incoming requests.
   void cancelSession() {
     _receiveController.cancelSession();
@@ -518,6 +525,18 @@ class ServerService extends Notifier<ServerState?> {
 
   void declineWebWorkspaceUpload(String fileId) {
     _webWorkspaceController.declineUpload(fileId);
+  }
+
+  void setWebWorkspacePermission(WebWorkspacePermission permission) {
+    _webWorkspaceController.setPermission(permission);
+  }
+
+  void setWebWorkspaceExpiry(Duration? expiry) {
+    _webWorkspaceController.setExpiry(expiry);
+  }
+
+  Future<void> kickWebWorkspaceClient(String clientId) async {
+    await _webWorkspaceController.kickClient(clientId);
   }
 }
 

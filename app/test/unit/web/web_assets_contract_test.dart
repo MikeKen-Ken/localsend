@@ -90,6 +90,12 @@ void main() {
       expect(workspaceHtml, contains('id="mobile-tabs"'));
       expect(workspaceHtml, contains('id="tab-dot-shared"'));
       expect(workspaceHtml, contains('id="tab-dot-clipboard"'));
+      expect(workspaceHtml, contains('id="pick-folder-btn"'));
+      expect(workspaceHtml, contains('id="folder-input"'));
+      expect(workspaceHtml, contains('webkitdirectory'));
+      expect(workspaceHtml, contains('id="pause-upload-btn"'));
+      expect(workspaceHtml, contains('id="resume-upload-btn"'));
+      expect(workspaceHtml, contains('id="preview-modal"'));
 
       final indexHtml = File('${webDir.path}/index.html').readAsStringSync();
       expect(indexHtml, contains('id="pin-card"'));
@@ -533,13 +539,16 @@ function createDomEnv(options = {}) {
     'tab-upload-btn': 'button', 'tab-shared-btn': 'button', 'tab-clipboard-btn': 'button',
     'tab-upload-label': 'span', 'tab-shared-label': 'span', 'tab-clipboard-label': 'span',
     'tab-dot-shared': 'span', 'tab-dot-clipboard': 'span',
-    'upload-title': 'h2', 'sender-name-input': 'input', 'dropzone': 'div', 'drop-hint': 'div',
-    'paste-hint': 'div', 'pick-media-btn': 'button', 'pick-files-btn': 'button',
-    'media-input': 'input', 'file-input': 'input', 'upload-controls': 'div', 'upload-summary': 'span',
+    'upload-title': 'h2', 'sender-name-input': 'input', 'upload-perm-hint': 'div', 'dropzone': 'div', 'drop-hint': 'div',
+    'paste-hint': 'div', 'pick-media-btn': 'button', 'pick-files-btn': 'button', 'pick-folder-btn': 'button',
+    'media-input': 'input', 'file-input': 'input', 'folder-input': 'input', 'upload-controls': 'div', 'upload-summary': 'span',
+    'pause-upload-btn': 'button', 'resume-upload-btn': 'button',
     'cancel-upload-btn': 'button', 'retry-failed-btn': 'button', 'clear-queue-btn': 'button',
-    'start-upload-btn': 'button', 'upload-list': 'div', 'shared-title': 'h2', 'download-zip-btn': 'a',
+    'start-upload-btn': 'button', 'upload-list': 'div', 'shared-title': 'h2', 'shared-perm-hint': 'div', 'download-zip-btn': 'a',
     'shared-list': 'div', 'clip-title': 'h2', 'clip-auto-badge': 'span', 'clip-input': 'textarea',
-    'clip-send-btn': 'button', 'clip-list': 'div'
+    'clip-send-btn': 'button', 'clip-list': 'div',
+    'preview-modal': 'div', 'preview-backdrop': 'div', 'preview-title': 'h3', 'preview-download-btn': 'a',
+    'preview-close-btn': 'button', 'preview-body': 'div'
   };
   const env = createDomEnv({ search: '?token=ws1', runTimeoutsImmediately: true, elements });
   let infoStatus = 200;
@@ -657,6 +666,217 @@ function createDomEnv(options = {}) {
   es3.onerror();
   assert.strictEqual(es3.closed, true);
   assert(env.el('workspace-panels').classList.contains('is-hidden'));
+})();
+
+// 2b. Test workspace-app.js Wave 3 features: folder tree, preview modal (with 0-byte Range guard & no PDF iframe),
+//     webkitdirectory path validation, 3-way concurrent chunk upload + pause/resume, policy_updated, & kicked
+(function testWorkspaceAppWave3() {
+  const elements = {
+    'brand-title': 'div', 'lang-btn': 'button', 'theme-btn': 'button', 'status-banner': 'div',
+    'host-card': 'div', 'avatar-wrap': 'div', 'host-name': 'div', 'sse-badge': 'span',
+    'reconnect-btn': 'button', 'expiry-badge': 'span', 'pin-card': 'div', 'pin-title': 'h3',
+    'pin-input': 'input', 'pin-submit-btn': 'button', 'workspace-panels': 'div', 'mobile-tabs': 'div',
+    'tab-upload-btn': 'button', 'tab-shared-btn': 'button', 'tab-clipboard-btn': 'button',
+    'tab-upload-label': 'span', 'tab-shared-label': 'span', 'tab-clipboard-label': 'span',
+    'tab-dot-shared': 'span', 'tab-dot-clipboard': 'span',
+    'upload-title': 'h2', 'sender-name-input': 'input', 'upload-perm-hint': 'div', 'dropzone': 'div', 'drop-hint': 'div',
+    'paste-hint': 'div', 'pick-media-btn': 'button', 'pick-files-btn': 'button', 'pick-folder-btn': 'button',
+    'media-input': 'input', 'file-input': 'input', 'folder-input': 'input', 'upload-controls': 'div', 'upload-summary': 'span',
+    'pause-upload-btn': 'button', 'resume-upload-btn': 'button',
+    'cancel-upload-btn': 'button', 'retry-failed-btn': 'button', 'clear-queue-btn': 'button',
+    'start-upload-btn': 'button', 'upload-list': 'div', 'shared-title': 'h2', 'shared-perm-hint': 'div', 'download-zip-btn': 'a',
+    'shared-list': 'div', 'clip-title': 'h2', 'clip-auto-badge': 'span', 'clip-input': 'textarea',
+    'clip-send-btn': 'button', 'clip-list': 'div',
+    'preview-modal': 'div', 'preview-backdrop': 'div', 'preview-title': 'h3', 'preview-download-btn': 'a',
+    'preview-close-btn': 'button', 'preview-body': 'div'
+  };
+  const env = createDomEnv({ search: '?token=ws3', elements });
+  const previewXhrs = [];
+  const chunkXhrs = [];
+  let statusCallCount = 0;
+
+  env.ctx.XMLHttpRequest = class extends env.ctx.XMLHttpRequest {
+    send(body) {
+      super.send(body);
+      if (this.url.includes('/info')) {
+        this.respond(200, {
+          hostAlias: 'PC',
+          locked: false,
+          permission: 'bidirectional',
+          sharedFiles: [
+            { id: 'f_img', fileName: 'photos/pic.png', size: 100, downloadCount: 0 },
+            { id: 'f_zero', fileName: 'photos/empty.txt', size: 0, downloadCount: 0 },
+            { id: 'f_bigtxt', fileName: 'photos/big.log', size: 700000, downloadCount: 0 },
+            { id: 'f_pdf', fileName: 'manual.pdf', size: 5000, downloadCount: 0 }
+          ],
+          clipboardEntries: []
+        });
+      } else if (this.url.includes('/preview')) {
+        previewXhrs.push(this);
+        this.respond(this.headers.Range ? 206 : 200, '<script>alert(1)</script>');
+      } else if (this.url.includes('/upload/init')) {
+        const parsed = JSON.parse(body);
+        const tokens = {};
+        parsed.files.forEach((f, idx) => { tokens['id_' + idx] = 'tok_' + idx; });
+        this.respond(200, { files: tokens, chunkSize: 100 });
+      } else if (this.url.includes('/upload/status')) {
+        statusCallCount++;
+        // First time: 0 ranges; on resume: chunk 0 already uploaded
+        this.respond(200, {
+          receivedBytes: statusCallCount > 1 ? 100 : 0,
+          receivedRanges: statusCallCount > 1 ? [[0, 100]] : [],
+          maxConcurrentChunks: 3
+        });
+      } else if (this.url.includes('/upload/chunk')) {
+        chunkXhrs.push(this);
+      } else if (this.url.includes('/upload/finish')) {
+        this.respond(200, { status: 'ok' });
+      }
+    }
+  };
+
+  vm.runInNewContext(fs.readFileSync(path.join(WEB_DIR, 'workspace-app.js'), 'utf8'), env.ctx);
+
+  // 1. Folder tree renders collapsible folder + ?folder=photos ZIP href
+  const sharedList = env.el('shared-list');
+  const folderGroup = sharedList.childNodes[0];
+  assert.strictEqual(folderGroup.getAttribute('data-folder-path'), 'photos');
+  const folderHead = folderGroup.childNodes[0];
+  const folderToggle = folderHead.childNodes[0];
+  const folderZip = folderHead.childNodes[1];
+  assert(folderZip.href.includes('/download-zip'));
+  assert(folderZip.href.includes('folder=photos'));
+  const folderChildren = folderGroup.childNodes[1];
+  assert(!folderChildren.classList.contains('is-hidden'));
+  folderToggle.click();
+  assert(folderChildren.classList.contains('is-hidden'), 'folder must collapse on toggle');
+  folderToggle.click();
+  assert(!folderChildren.classList.contains('is-hidden'), 'folder must expand on toggle');
+
+  // 2. Preview modal: 0-byte text file does NOT send Range header; large text sends Range 0-524287; PDF never uses iframe
+  const zeroRow = folderChildren.childNodes[1];
+  const zeroPreviewBtn = zeroRow.childNodes[0].childNodes[1].childNodes[0];
+  zeroPreviewBtn.click();
+  assert(!env.el('preview-modal').classList.contains('is-hidden'));
+  assert.strictEqual(previewXhrs[0].headers.Range, undefined, '0-byte preview must not send Range');
+  const preEl = env.el('preview-body').childNodes[0];
+  assert.strictEqual(preEl.tagName, 'PRE');
+  assert.strictEqual(preEl.textContent, '<script>alert(1)</script>');
+
+  const bigTxtRow = folderChildren.childNodes[2];
+  bigTxtRow.childNodes[0].childNodes[1].childNodes[0].click();
+  assert.strictEqual(previewXhrs[1].headers.Range, 'bytes=0-524287');
+
+  const pdfRow = sharedList.childNodes[1];
+  pdfRow.childNodes[0].childNodes[1].childNodes[0].click();
+  const pdfChild = env.el('preview-body').childNodes[0];
+  assert.strictEqual(pdfChild.tagName, 'A');
+  assert.strictEqual(pdfChild.target, '_blank');
+  assert.strictEqual(pdfChild.rel, 'noopener noreferrer');
+  env.el('preview-close-btn').click();
+  assert(env.el('preview-modal').classList.contains('is-hidden'));
+
+  // 3. webkitdirectory client-side validation rejects unsafe relative paths (including nested colons / NTFS ADS)
+  env.el('folder-input').files = [
+    { name: 'evil.txt', webkitRelativePath: '../evil.txt', size: 10, slice: () => new Uint8Array(10) },
+    { name: 'win.txt', webkitRelativePath: 'a\\\\b.txt', size: 10, slice: () => new Uint8Array(10) },
+    { name: 'colon.txt', webkitRelativePath: 'dir/a:b', size: 10, slice: () => new Uint8Array(10) },
+    { name: 'ads.txt', webkitRelativePath: 'dir/foo.txt:\$DATA', size: 10, slice: () => new Uint8Array(10) },
+    { name: 'good.bin', webkitRelativePath: 'album/good.bin', size: 350, slice: (a, b) => new Uint8Array(b - a) }
+  ];
+  env.el('folder-input').dispatchEvent({ type: 'change' });
+  assert.strictEqual(env.el('upload-list').childNodes.length, 1, 'unsafe paths must be skipped');
+
+  // 4. 3-way concurrent chunk upload + Pause/Resume
+  env.el('start-upload-btn').click();
+  assert.strictEqual(statusCallCount, 1, 'large file must probe /upload/status first');
+  assert.strictEqual(chunkXhrs.length, 3, 'must dispatch 3 concurrent chunk XHRs');
+
+  // Pause mid-upload (aborts XHRs without calling /upload/abort)
+  env.el('pause-upload-btn').click();
+  assert(chunkXhrs.every(x => x.aborted === true));
+  assert(!env.requests.some(r => r.url.includes('/upload/abort')), 'pause must NOT call /upload/abort');
+  assert(!env.el('resume-upload-btn').classList.contains('is-hidden'));
+
+  // Resume -> queries /upload/status again (which reports [0, 100] done) and dispatches only remaining 3 chunks (100, 200, 300)
+  chunkXhrs.length = 0;
+  env.el('resume-upload-btn').click();
+  assert.strictEqual(statusCallCount, 2);
+  assert.strictEqual(chunkXhrs.length, 3);
+  assert(chunkXhrs.every(x => !x.url.includes('offset=0')), 'must skip already-received [0,100) chunk');
+  chunkXhrs.forEach(x => x.respond(200, { receivedBytes: 350 }));
+
+  // 5. policy_updated & session_closed { reason: 'kicked' }
+  const es = env.createdEventSources[0];
+  es.emit('policy_updated', { permission: 'readOnly', expiresAtMs: null, serverNowMs: 1700000000000 });
+  assert.strictEqual(env.el('clip-send-btn').disabled, true);
+  assert(!env.el('upload-perm-hint').classList.contains('is-hidden'));
+
+  es.emit('policy_updated', { permission: 'uploadOnly', sharedFiles: [], expiresAtMs: 1700000500000, serverNowMs: 1700000000000 });
+  assert(!env.el('shared-perm-hint').classList.contains('is-hidden'));
+  assert(env.el('download-zip-btn').classList.contains('is-hidden'));
+
+  es.emit('session_closed', { reason: 'kicked' });
+  assert.strictEqual(es.closed, true);
+  assert(env.el('workspace-panels').classList.contains('is-hidden'));
+  assert(env.el('status-banner').textContent.includes('Disconnected by host'));
+})();
+
+// 2c. Regression: pausing a <= 8 MiB file in workspace-app.js must NOT trigger /upload/status auto-resume
+(function testWorkspacePauseSmallFileRegression() {
+  const elements = {
+    'brand-title': 'div', 'lang-btn': 'button', 'theme-btn': 'button', 'status-banner': 'div',
+    'host-card': 'div', 'avatar-wrap': 'div', 'host-name': 'div', 'sse-badge': 'span',
+    'reconnect-btn': 'button', 'expiry-badge': 'span', 'pin-card': 'div', 'pin-title': 'h3',
+    'pin-input': 'input', 'pin-submit-btn': 'button', 'workspace-panels': 'div', 'mobile-tabs': 'div',
+    'tab-upload-btn': 'button', 'tab-shared-btn': 'button', 'tab-clipboard-btn': 'button',
+    'tab-upload-label': 'span', 'tab-shared-label': 'span', 'tab-clipboard-label': 'span',
+    'tab-dot-shared': 'span', 'tab-dot-clipboard': 'span',
+    'upload-title': 'h2', 'sender-name-input': 'input', 'upload-perm-hint': 'div', 'dropzone': 'div', 'drop-hint': 'div',
+    'paste-hint': 'div', 'pick-media-btn': 'button', 'pick-files-btn': 'button', 'pick-folder-btn': 'button',
+    'media-input': 'input', 'file-input': 'input', 'folder-input': 'input', 'upload-controls': 'div', 'upload-summary': 'span',
+    'pause-upload-btn': 'button', 'resume-upload-btn': 'button',
+    'cancel-upload-btn': 'button', 'retry-failed-btn': 'button', 'clear-queue-btn': 'button',
+    'start-upload-btn': 'button', 'upload-list': 'div', 'shared-title': 'h2', 'shared-perm-hint': 'div', 'download-zip-btn': 'a',
+    'shared-list': 'div', 'clip-title': 'h2', 'clip-auto-badge': 'span', 'clip-input': 'textarea',
+    'clip-send-btn': 'button', 'clip-list': 'div',
+    'preview-modal': 'div', 'preview-backdrop': 'div', 'preview-title': 'h3', 'preview-download-btn': 'a',
+    'preview-close-btn': 'button', 'preview-body': 'div'
+  };
+  const env = createDomEnv({ search: '?token=ws_pause', runTimeoutsImmediately: false, elements });
+  const timeouts = [];
+  env.ctx.setTimeout = (fn) => { timeouts.push(fn); return timeouts.length; };
+  const statusUrls = [];
+  env.ctx.XMLHttpRequest = class extends env.ctx.XMLHttpRequest {
+    abort() {
+      this.aborted = true;
+      this.status = 0;
+      this.readyState = 4;
+      if (this.onreadystatechange) this.onreadystatechange();
+    }
+    send(body) {
+      super.send(body);
+      if (this.url.includes('/info')) {
+        this.respond(200, { hostAlias: 'PC', locked: false, permission: 'bidirectional', sharedFiles: [], clipboardEntries: [] });
+      } else if (this.url.includes('/upload/init')) {
+        this.respond(200, { files: { id_small: 'tok_small' }, chunkSize: 8 * 1024 * 1024 });
+      } else if (this.url.includes('/upload/status')) {
+        statusUrls.push(this.url);
+        this.respond(200, { receivedBytes: 0, receivedRanges: [] });
+      }
+    }
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(WEB_DIR, 'workspace-app.js'), 'utf8'), env.ctx);
+  env.ctx.document.dispatchEvent({
+    type: 'paste',
+    clipboardData: { files: [{ name: 'small.bin', size: 1024, slice: (a, b) => new Uint8Array(b - a) }] }
+  });
+  env.el('start-upload-btn').click();
+  env.el('pause-upload-btn').click();
+  while (timeouts.length > 0) {
+    timeouts.shift()();
+  }
+  assert.strictEqual(statusUrls.length, 0, 'paused <= 8 MiB upload must NOT probe /upload/status or auto-resume');
 })();
 
 // 3. Test code.html: workspace mode subtitle & 6-digit auto-submit guard

@@ -1,3 +1,4 @@
+import 'package:common/model/dto/pulsedrop_capabilities.dart';
 import 'package:dart_mappable/dart_mappable.dart';
 
 part 'device.mapper.dart';
@@ -46,7 +47,7 @@ enum TransmissionMethod {
 
 /// Internal device model.
 /// It gets not serialized.
-@MappableClass()
+@MappableClass(ignoreNull: true)
 class Device with DeviceMappable {
   /// A unique ID provided by the signaling server.
   final String? signalingId;
@@ -65,6 +66,8 @@ class Device with DeviceMappable {
   final DeviceType deviceType;
   final bool download;
   final Set<DiscoveryMethod> discoveryMethods;
+  @MappableField(key: 'pulsedrop')
+  final PulseDropCapabilities? capabilities;
 
   Set<TransmissionMethod> get transmissionMethods {
     bool http = false;
@@ -102,6 +105,7 @@ class Device with DeviceMappable {
     required this.deviceType,
     required this.download,
     required this.discoveryMethods,
+    this.capabilities,
   });
 
   static const empty = Device(

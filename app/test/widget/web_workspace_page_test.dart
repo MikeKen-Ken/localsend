@@ -82,6 +82,9 @@ Widget _buildTestApp({
   ValueChanged<int>? onSelectIp,
   ValueChanged<bool>? onToggleAutoCopyClipboard,
   ValueChanged<String>? onSendClipboardText,
+  ValueChanged<Duration?>? onChangeExpiry,
+  ValueChanged<WebWorkspacePermission>? onChangePermission,
+  Future<void> Function(String clientId)? onKickClient,
   double textScale = 1.0,
 }) {
   return TranslationProvider(
@@ -105,6 +108,9 @@ Widget _buildTestApp({
           onResetLink: () {},
           onStopWorkspace: () {},
           onTogglePin: (_) async {},
+          onChangeExpiry: onChangeExpiry,
+          onChangePermission: onChangePermission,
+          onKickClient: onKickClient,
           onToggleAutoAcceptUploads: (_) {},
           onToggleAutoCopyClipboard: onToggleAutoCopyClipboard ?? (_) {},
           onAddFiles: () {},
@@ -343,5 +349,58 @@ void main() {
 
     expect(find.textContaining('8.0 MB'), findsOneWidget);
     expect(qrRebuilds, 0);
+  });
+
+  testWidgets('renders expiry presets, permission presets, and connected client kick action', (tester) async {
+    tester.view.physicalSize = const Size(1100, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    Duration? selectedExpiry;
+    var expiryChanged = false;
+    WebWorkspacePermission? selectedPermission;
+    String? kickedId;
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        state: _sampleWorkspaceState(),
+        onChangeExpiry: (d) {
+          expiryChanged = true;
+          selectedExpiry = d;
+        },
+        onChangePermission: (p) => selectedPermission = p,
+        onKickClient: (id) async {
+          kickedId = id;
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.byKey(const ValueKey('workspace-expiry-30m')));
+    await tester.tap(find.byKey(const ValueKey('workspace-expiry-30m')));
+    await tester.pumpAndSettle();
+    expect(expiryChanged, isTrue);
+    expect(selectedExpiry, const Duration(minutes: 30));
+
+    await tester.ensureVisible(find.byKey(const ValueKey('workspace-expiry-manual')));
+    await tester.tap(find.byKey(const ValueKey('workspace-expiry-manual')));
+    await tester.pumpAndSettle();
+    expect(selectedExpiry, isNull);
+
+    await tester.ensureVisible(find.byKey(const ValueKey('workspace-perm-readOnly')));
+    await tester.tap(find.byKey(const ValueKey('workspace-perm-readOnly')));
+    await tester.pumpAndSettle();
+    expect(selectedPermission, WebWorkspacePermission.readOnly);
+
+    await tester.ensureVisible(find.byKey(const ValueKey('workspace-perm-uploadOnly')));
+    await tester.tap(find.byKey(const ValueKey('workspace-perm-uploadOnly')));
+    await tester.pumpAndSettle();
+    expect(selectedPermission, WebWorkspacePermission.uploadOnly);
+
+    expect(find.text('Safari (iOS)'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('workspace-kick-cli1')));
+    await tester.tap(find.byKey(const ValueKey('workspace-kick-cli1')));
+    await tester.pumpAndSettle();
+    expect(kickedId, 'cli1');
   });
 }

@@ -3,7 +3,9 @@ import 'package:common/model/session_status.dart';
 /// Back from the progress page should keep an in-flight transfer instead of
 /// minimizing the app or cancelling the session.
 bool keepTransferAliveOnBack(SessionStatus? status) {
-  return status == SessionStatus.sending || status == SessionStatus.finishedWithErrors;
+  return status == SessionStatus.sending ||
+      status == SessionStatus.paused ||
+      status == SessionStatus.finishedWithErrors;
 }
 
 enum TransferOverlayKind { send, receive }
@@ -21,19 +23,26 @@ class TransferOverlayTarget {
 }
 
 bool _receiveOverlayVisible(SessionStatus status) {
-  return status == SessionStatus.sending || status == SessionStatus.finished || status == SessionStatus.finishedWithErrors;
+  return status == SessionStatus.sending ||
+      status == SessionStatus.paused ||
+      status == SessionStatus.finished ||
+      status == SessionStatus.finishedWithErrors;
 }
 
 bool _sendOverlayVisible(SessionStatus status) {
-  return status == SessionStatus.sending || status == SessionStatus.finished || status == SessionStatus.finishedWithErrors;
+  return status == SessionStatus.sending ||
+      status == SessionStatus.paused ||
+      status == SessionStatus.finished ||
+      status == SessionStatus.finishedWithErrors;
 }
 
 int _overlayStatusPriority(SessionStatus status) {
   return switch (status) {
     SessionStatus.sending => 0,
-    SessionStatus.finishedWithErrors => 1,
-    SessionStatus.finished => 2,
-    _ => 3,
+    SessionStatus.paused => 1,
+    SessionStatus.finishedWithErrors => 2,
+    SessionStatus.finished => 3,
+    _ => 4,
   };
 }
 

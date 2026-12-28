@@ -5,13 +5,83 @@ import 'package:flutter/foundation.dart';
 import 'package:localsend_app/util/native/cmd_helper.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
+import 'package:win32_registry/win32_registry.dart';
 
 final _logger = Logger('ContextMenuHelper');
 
 const _windowsFileName = 'PulseDrop';
 const _windowsLegacyFileName = 'LocalSend';
+const _hkcuMenuLabel = 'Send with PulseDrop';
+
+const hkcuFileShellKey = r'Software\Classes\*\shell\PulseDrop';
+const hkcuDirectoryShellKey = r'Software\Classes\Directory\shell\PulseDrop';
+const List<String> hkcuShellKeys = [
+  hkcuFileShellKey,
+  hkcuDirectoryShellKey,
+];
+
+typedef WriteRegistryEntryFn = Future<bool> Function(String shellKeyPath, String executablePath);
+typedef ReadRegistryCommandFn = Future<String?> Function(String shellKeyPath);
+typedef DeleteRegistryTreeFn = Future<void> Function(String shellKeyPath);
 
 String _escapePsSingleQuoted(String value) => value.replaceAll("'", "''");
+
+/// Validates and normalizes [executablePath] for safe Windows Registry and shortcut usage.
+///
+/// Rejects empty strings, control characters (`\x00`, `\r`, `\n`), and embedded double quotes
+/// to prevent command-line argument injection when interpolated into `"<exe>" "%1"`.
+@visibleForTesting
+String? sanitizeWindowsExecutablePath(String executablePath) {
+  final trimmed = executablePath.trim();
+  if (trimmed.isEmpty) {
+    return null;
+  }
+  for (var i = 0; i < trimmed.length; i++) {
+    final code = trimmed.codeUnitAt(i);
+    if (code == 0 || code == 10 || code == 13 || code == 34) {
+      return null;
+    }
+  }
+  final normalized = p.windows.normalize(trimmed.replaceAll('/', '\\'));
+  if (normalized.isEmpty) {
+    return null;
+  }
+  return normalized;
+}
+
+/// Builds the HKCU `...\command` default value (`"<normalizedExe>" "%1"`).
+@visibleForTesting
+String? buildRegistryCommandValue(String executablePath) {
+  final normalized = sanitizeWindowsExecutablePath(executablePath);
+  if (normalized == null) {
+    return null;
+  }
+  return '"$normalized" "%1"';
+}
+
+/// Extracts the target executable path from a HKCU `...\command` default value.
+@visibleForTesting
+String? extractExecutableFromRegistryCommand(String? rawCommand) {
+  if (rawCommand == null) {
+    return null;
+  }
+  final trimmed = rawCommand.trim();
+  if (trimmed.isEmpty) {
+    return null;
+  }
+  final String candidate;
+  if (trimmed.startsWith('"')) {
+    final endQuote = trimmed.indexOf('"', 1);
+    if (endQuote <= 1) {
+      return null;
+    }
+    candidate = trimmed.substring(1, endQuote).trim();
+  } else {
+    final whitespaceMatch = RegExp(r'\s').firstMatch(trimmed);
+    candidate = whitespaceMatch == null ? trimmed : trimmed.substring(0, whitespaceMatch.start).trim();
+  }
+  return sanitizeWindowsExecutablePath(candidate);
+}
 
 @visibleForTesting
 String? resolveSendToShortcutPath(
@@ -53,6 +123,90 @@ bool _sendToTargetMatchesExecutable(String? targetPath, String executablePath) {
   final normalizedTarget = p.windows.normalize(target.replaceAll('/', '\\'));
   final normalizedExe = p.windows.normalize(exe.replaceAll('/', '\\'));
   return normalizedTarget.toLowerCase() == normalizedExe.toLowerCase();
+}
+
+Future<bool> _writeRegistryEntry(String shellKeyPath, String executablePath) async {
+  final normalized = sanitizeWindowsExecutablePath(executablePath);
+  if (normalized == null) {
+    return false;
+  }
+  final root = Registry.currentUser;
+  RegistryKey? shellKey;
+  RegistryKey? commandKey;
+  try {
+    shellKey = root.createKey(shellKeyPath);
+    shellKey.createValue(const RegistryValue('', RegistryValueType.string, _hkcuMenuLabel));
+    shellKey.createValue(RegistryValue('Icon', RegistryValueType.string, '"$normalized",0'));
+    shellKey.createValue(const RegistryValue('MultiSelectModel', RegistryValueType.string, 'Player'));
+    commandKey = shellKey.createKey('command');
+    commandKey.createValue(RegistryValue('', RegistryValueType.string, '"$normalized" "%1"'));
+    return true;
+  } catch (e) {
+    _logger.warning('Failed to write HKCU context menu registry key $shellKeyPath', e);
+    return false;
+  } finally {
+    commandKey?.close();
+    shellKey?.close();
+    root.close();
+  }
+}
+
+/// Returns `null` when [shellKeyPath] does not exist, `''` when [shellKeyPath] exists
+/// without a readable `command` default value, or the raw command string otherwise.
+Future<String?> _readRegistryCommand(String shellKeyPath) async {
+  RegistryKey? shellKey;
+  RegistryKey? commandKey;
+  try {
+    try {
+      shellKey = Registry.openPath(
+        RegistryHive.currentUser,
+        path: shellKeyPath,
+        desiredAccessRights: AccessRights.readOnly,
+      );
+    } catch (_) {
+      return null;
+    }
+
+    try {
+      commandKey = Registry.openPath(
+        RegistryHive.currentUser,
+        path: '$shellKeyPath\\command',
+        desiredAccessRights: AccessRights.readOnly,
+      );
+    } catch (_) {
+      return '';
+    }
+
+    return commandKey.getValueAsString('') ?? '';
+  } catch (e) {
+    _logger.warning('Failed to read HKCU context menu registry key $shellKeyPath', e);
+    return null;
+  } finally {
+    commandKey?.close();
+    shellKey?.close();
+  }
+}
+
+Future<void> _deleteRegistryTree(String shellKeyPath) async {
+  final lastSep = shellKeyPath.lastIndexOf('\\');
+  if (lastSep <= 0 || lastSep >= shellKeyPath.length - 1) {
+    return;
+  }
+  final parentPath = shellKeyPath.substring(0, lastSep);
+  final leafName = shellKeyPath.substring(lastSep + 1);
+  RegistryKey? parentKey;
+  try {
+    parentKey = Registry.openPath(
+      RegistryHive.currentUser,
+      path: parentPath,
+      desiredAccessRights: AccessRights.allAccess,
+    );
+    parentKey.deleteKey(leafName, recursive: true);
+  } catch (e) {
+    _logger.fine('Could not delete HKCU context menu key $shellKeyPath: $e');
+  } finally {
+    parentKey?.close();
+  }
 }
 
 Future<String?> _readShortcutTargetPath(String shortcutPath) async {
@@ -120,8 +274,15 @@ Future<bool> enableContextMenuWithDeps({
   Future<String?> Function(String shortcutPath)? readShortcutTarget,
   Future<bool> Function(String path)? fileExists,
   Future<void> Function(String path)? deleteFile,
+  WriteRegistryEntryFn? writeRegistryEntry,
 }) async {
   if (platform != TargetPlatform.windows) {
+    return false;
+  }
+
+  final normalizedExe = sanitizeWindowsExecutablePath(executablePath);
+  if (normalizedExe == null) {
+    _logger.warning('Invalid executablePath rejected for context menu registration');
     return false;
   }
 
@@ -137,18 +298,29 @@ Future<bool> enableContextMenuWithDeps({
     final existsFn = fileExists ?? ((path) => File(path).exists());
     final deleteFn = deleteFile ?? ((path) => File(path).delete());
 
-    final created = await writeFn(pulsePath, executablePath);
+    final created = await writeFn(pulsePath, normalizedExe);
 
     final legacyPath = _resolveSendToShortcutPath(_windowsLegacyFileName, environment: environment);
     if (legacyPath != null && await existsFn(legacyPath)) {
       final legacyTarget = await readFn(legacyPath);
-      if (sendToTargetPointsIntoSameDir(legacyTarget, executablePath)) {
+      if (sendToTargetPointsIntoSameDir(legacyTarget, normalizedExe)) {
         try {
           await deleteFn(legacyPath);
         } catch (_) {}
       }
     }
-    return created;
+
+    var registryOk = true;
+    if (writeRegistryEntry != null) {
+      for (final shellKey in hkcuShellKeys) {
+        final ok = await writeRegistryEntry(shellKey, normalizedExe);
+        if (!ok) {
+          registryOk = false;
+        }
+      }
+    }
+
+    return created && registryOk;
   } catch (e) {
     _logger.severe('Failed to enable context menu: $e');
     return false;
@@ -159,6 +331,7 @@ Future<bool> enableContextMenu() {
   return enableContextMenuWithDeps(
     platform: defaultTargetPlatform,
     executablePath: Platform.resolvedExecutable,
+    writeRegistryEntry: _writeRegistryEntry,
   );
 }
 
@@ -170,9 +343,17 @@ Future<bool> disableContextMenuWithDeps({
   Future<String?> Function(String shortcutPath)? readShortcutTarget,
   Future<bool> Function(String path)? fileExists,
   Future<void> Function(String path)? deleteFile,
+  ReadRegistryCommandFn? readRegistryCommand,
+  DeleteRegistryTreeFn? deleteRegistryTree,
 }) async {
   try {
     if (platform != TargetPlatform.windows) {
+      return false;
+    }
+
+    final normalizedExe = sanitizeWindowsExecutablePath(executablePath);
+    if (normalizedExe == null) {
+      _logger.warning('Invalid executablePath rejected for context menu removal');
       return false;
     }
 
@@ -184,7 +365,7 @@ Future<bool> disableContextMenuWithDeps({
     if (pulsePath != null && await existsFn(pulsePath)) {
       final pulseTarget = await readFn(pulsePath);
       final isBrokenOrEmpty = pulseTarget == null || pulseTarget.trim().isEmpty;
-      if (isBrokenOrEmpty || sendToTargetPointsIntoSameDir(pulseTarget, executablePath)) {
+      if (isBrokenOrEmpty || sendToTargetPointsIntoSameDir(pulseTarget, normalizedExe)) {
         await deleteFn(pulsePath);
       }
     }
@@ -192,8 +373,22 @@ Future<bool> disableContextMenuWithDeps({
     final legacyPath = _resolveSendToShortcutPath(_windowsLegacyFileName, environment: environment);
     if (legacyPath != null && await existsFn(legacyPath)) {
       final legacyTarget = await readFn(legacyPath);
-      if (legacyTarget != null && sendToTargetPointsIntoSameDir(legacyTarget, executablePath)) {
+      if (legacyTarget != null && sendToTargetPointsIntoSameDir(legacyTarget, normalizedExe)) {
         await deleteFn(legacyPath);
+      }
+    }
+
+    if (readRegistryCommand != null && deleteRegistryTree != null) {
+      for (final shellKey in hkcuShellKeys) {
+        final rawCmd = await readRegistryCommand(shellKey);
+        if (rawCmd == null) {
+          continue;
+        }
+        final cmdExe = extractExecutableFromRegistryCommand(rawCmd);
+        final isBrokenOrEmpty = cmdExe == null || cmdExe.isEmpty;
+        if (isBrokenOrEmpty || sendToTargetPointsIntoSameDir(cmdExe, normalizedExe)) {
+          await deleteRegistryTree(shellKey);
+        }
       }
     }
 
@@ -208,29 +403,50 @@ Future<bool> disableContextMenu() {
   return disableContextMenuWithDeps(
     platform: defaultTargetPlatform,
     executablePath: Platform.resolvedExecutable,
+    readRegistryCommand: _readRegistryCommand,
+    deleteRegistryTree: _deleteRegistryTree,
   );
 }
 
 @visibleForTesting
 Future<bool> isContextMenuEnabledWithDeps({
   required TargetPlatform platform,
+  String? executablePath,
   Map<String, String>? environment,
   Future<bool> Function(String path)? fileExists,
+  ReadRegistryCommandFn? readRegistryCommand,
 }) async {
   if (platform != TargetPlatform.windows) {
     return false;
   }
+
   final pulsePath = _resolveSendToShortcutPath(_windowsFileName, environment: environment);
-  if (pulsePath == null) {
-    return false;
+  if (pulsePath != null) {
+    final existsFn = fileExists ?? ((path) => File(path).exists());
+    if (await existsFn(pulsePath)) {
+      return true;
+    }
   }
-  final existsFn = fileExists ?? ((path) => File(path).exists());
-  return await existsFn(pulsePath);
+
+  final normalizedExe = executablePath == null ? null : sanitizeWindowsExecutablePath(executablePath);
+  if (normalizedExe != null && readRegistryCommand != null) {
+    final rawCmd = await readRegistryCommand(hkcuFileShellKey);
+    if (rawCmd != null) {
+      final cmdExe = extractExecutableFromRegistryCommand(rawCmd);
+      if (sendToTargetPointsIntoSameDir(cmdExe, normalizedExe)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
 }
 
 Future<bool> isContextMenuEnabled() {
   return isContextMenuEnabledWithDeps(
     platform: defaultTargetPlatform,
+    executablePath: Platform.resolvedExecutable,
+    readRegistryCommand: _readRegistryCommand,
   );
 }
 
@@ -243,10 +459,17 @@ Future<void> migrateContextMenuShortcutWithDeps({
   Future<bool> Function(String shortcutPath, String targetPath)? writeShortcut,
   Future<bool> Function(String path)? fileExists,
   Future<void> Function(String path)? deleteFile,
+  ReadRegistryCommandFn? readRegistryCommand,
+  WriteRegistryEntryFn? writeRegistryEntry,
 }) async {
   if (platform != TargetPlatform.windows) {
     return;
   }
+  final normalizedExe = sanitizeWindowsExecutablePath(executablePath);
+  if (normalizedExe == null) {
+    return;
+  }
+
   final pulsePath = _resolveSendToShortcutPath(_windowsFileName, environment: environment);
   final legacyPath = _resolveSendToShortcutPath(_windowsLegacyFileName, environment: environment);
   if (pulsePath == null) {
@@ -259,16 +482,19 @@ Future<void> migrateContextMenuShortcutWithDeps({
     final existsFn = fileExists ?? ((path) => File(path).exists());
     final deleteFn = deleteFile ?? ((path) => File(path).delete());
 
+    var hasCurrentSendTo = false;
     if (await existsFn(pulsePath)) {
       final target = await readFn(pulsePath);
-      if (sendToTargetPointsIntoSameDir(target, executablePath) &&
-          !_sendToTargetMatchesExecutable(target, executablePath)) {
-        await writeFn(pulsePath, executablePath);
+      if (sendToTargetPointsIntoSameDir(target, normalizedExe)) {
+        hasCurrentSendTo = true;
+        if (!_sendToTargetMatchesExecutable(target, normalizedExe)) {
+          await writeFn(pulsePath, normalizedExe);
+        }
       }
     } else if (legacyPath != null && await existsFn(legacyPath)) {
       final target = await readFn(legacyPath);
-      if (sendToTargetPointsIntoSameDir(target, executablePath)) {
-        await writeFn(pulsePath, executablePath);
+      if (sendToTargetPointsIntoSameDir(target, normalizedExe)) {
+        hasCurrentSendTo = await writeFn(pulsePath, normalizedExe);
         try {
           await deleteFn(legacyPath);
         } catch (e) {
@@ -276,8 +502,23 @@ Future<void> migrateContextMenuShortcutWithDeps({
         }
       }
     }
+
+    if (readRegistryCommand != null && writeRegistryEntry != null) {
+      for (final shellKey in hkcuShellKeys) {
+        final rawCmd = await readRegistryCommand(shellKey);
+        if (rawCmd != null) {
+          final cmdExe = extractExecutableFromRegistryCommand(rawCmd);
+          if (sendToTargetPointsIntoSameDir(cmdExe, normalizedExe) &&
+              !_sendToTargetMatchesExecutable(cmdExe, normalizedExe)) {
+            await writeRegistryEntry(shellKey, normalizedExe);
+          }
+        } else if (hasCurrentSendTo) {
+          await writeRegistryEntry(shellKey, normalizedExe);
+        }
+      }
+    }
   } catch (e) {
-    _logger.warning('Failed to migrate SendTo context menu shortcut: $e');
+    _logger.warning('Failed to migrate context menu integration: $e');
   }
 }
 
@@ -285,5 +526,7 @@ Future<void> migrateContextMenuShortcutIfNeeded() {
   return migrateContextMenuShortcutWithDeps(
     platform: defaultTargetPlatform,
     executablePath: Platform.resolvedExecutable,
+    readRegistryCommand: _readRegistryCommand,
+    writeRegistryEntry: _writeRegistryEntry,
   );
 }

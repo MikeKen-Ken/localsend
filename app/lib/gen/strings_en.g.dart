@@ -158,6 +158,9 @@ class TranslationsGeneralEn {
   /// en: 'Open'
   String get open => 'Open';
 
+  /// en: 'Pause'
+  String get pause => 'Pause';
+
   /// en: 'Queue'
   String get queue => 'Queue';
 
@@ -172,6 +175,9 @@ class TranslationsGeneralEn {
 
   /// en: 'Undo changes'
   String get reset => 'Undo changes';
+
+  /// en: 'Resume'
+  String get resume => 'Resume';
 
   /// en: 'Retry'
   String get retry => 'Retry';
@@ -503,11 +509,8 @@ class TranslationsReceivePageEn {
   // Translations
 
   /// en: '(one) {wants to send you a file} (other) {wants to send you {n} files}'
-  String subTitle({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('en'))(
-    n,
-    one: 'wants to send you a file',
-    other: 'wants to send you ${n} files',
-  );
+  String subTitle({required num n}) =>
+      (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('en'))(n, one: 'wants to send you a file', other: 'wants to send you ${n} files');
 
   /// en: 'sent you a message:'
   String get subTitleMessage => 'sent you a message:';
@@ -589,6 +592,15 @@ class TranslationsProgressPageEn {
 
   /// en: 'Saved in Photos'
   String get savedToGallery => 'Saved in Photos';
+
+  /// en: 'Paused'
+  String get paused => 'Paused';
+
+  /// en: 'Instant match (SHA-256)'
+  String get instantSkipped => 'Instant match (SHA-256)';
+
+  /// en: '+{n} empty folders'
+  String emptyDirectoriesCount({required Object n}) => '+${n} empty folders';
 
   late final TranslationsProgressPageTotalEn total = TranslationsProgressPageTotalEn.internal(_root);
 
@@ -784,6 +796,39 @@ class TranslationsWebWorkspacePageEn {
 
   /// en: 'Reconnect'
   String get reconnect => 'Reconnect';
+
+  /// en: 'Session expiry'
+  String get expiryLabel => 'Session expiry';
+
+  /// en: '30 min'
+  String get expiry30m => '30 min';
+
+  /// en: '2 hours'
+  String get expiry2h => '2 hours';
+
+  /// en: 'Until closed'
+  String get expiryManual => 'Until closed';
+
+  /// en: 'Client permissions'
+  String get permissionLabel => 'Client permissions';
+
+  /// en: 'Bidirectional'
+  String get permBidirectional => 'Bidirectional';
+
+  /// en: 'Download only'
+  String get permReadOnly => 'Download only';
+
+  /// en: 'Upload only'
+  String get permUploadOnly => 'Upload only';
+
+  /// en: 'Connected devices ({n})'
+  String connectedClientsTitle({required Object n}) => 'Connected devices (${n})';
+
+  /// en: 'Disconnect'
+  String get kickClient => 'Disconnect';
+
+  /// en: 'Device disconnected'
+  String get kickedToast => 'Device disconnected';
 
   late final TranslationsWebWorkspacePageWebUiEn webUi = TranslationsWebWorkspacePageWebUiEn.internal(_root);
 }
@@ -1255,6 +1300,24 @@ class TranslationsTrayEn {
 
   /// en: 'Exit'
   String get closeWindows => 'Exit';
+
+  /// en: 'Quick Save: {mode}'
+  String quickSaveLabel({required Object mode}) => 'Quick Save: ${mode}';
+
+  /// en: 'Open Web Workspace'
+  String get webWorkspaceOpen => 'Open Web Workspace';
+
+  /// en: 'Start Web Workspace'
+  String get webWorkspaceStart => 'Start Web Workspace';
+
+  /// en: 'Send clipboard to'
+  String get sendClipboardTo => 'Send clipboard to';
+
+  /// en: 'No favorite devices'
+  String get noFavorites => 'No favorite devices';
+
+  /// en: 'Open receive folder'
+  String get openReceiveFolder => 'Open receive folder';
 }
 
 // Path: web
@@ -1598,6 +1661,11 @@ class TranslationsSettingsTabReceiveEn {
 
   /// en: 'Reset to default'
   String get resetDestination => 'Reset to default';
+
+  /// en: 'File conflict handling'
+  String get conflictStrategy => 'File conflict handling';
+
+  late final TranslationsSettingsTabReceiveConflictOptionsEn conflictOptions = TranslationsSettingsTabReceiveConflictOptionsEn.internal(_root);
 }
 
 // Path: settingsTab.send
@@ -1613,6 +1681,15 @@ class TranslationsSettingsTabSendEn {
 
   /// en: 'Automatically accept requests in "Share via link" mode'
   String get shareViaLinkAutoAccept => 'Automatically accept requests in "Share via link" mode';
+
+  /// en: 'Folder ignore rules'
+  String get ignoreRulesTitle => 'Folder ignore rules';
+
+  /// en: 'Comma-separated patterns (e.g. .DS_Store, Thumbs.db, node_modules)'
+  String get ignoreRulesHint => 'Comma-separated patterns (e.g. .DS_Store, Thumbs.db, node_modules)';
+
+  /// en: 'Reset defaults'
+  String get ignoreRulesReset => 'Reset defaults';
 }
 
 // Path: settingsTab.network
@@ -2063,6 +2140,39 @@ class TranslationsWebWorkspacePageWebUiEn {
 
   /// en: 'Paste screenshot or files (Ctrl+V)'
   String get pasteHint => 'Paste screenshot or files (Ctrl+V)';
+
+  /// en: 'Folder'
+  String get pickFolder => 'Folder';
+
+  /// en: 'Pause'
+  String get pause => 'Pause';
+
+  /// en: 'Resume'
+  String get resume => 'Resume';
+
+  /// en: 'Paused'
+  String get paused => 'Paused';
+
+  /// en: 'Preview'
+  String get preview => 'Preview';
+
+  /// en: 'Download folder (ZIP)'
+  String get downloadFolderZip => 'Download folder (ZIP)';
+
+  /// en: 'Preview unavailable in browser; please download.'
+  String get previewUnsupported => 'Preview unavailable in browser; please download.';
+
+  /// en: 'File too large for inline text preview.'
+  String get previewTooLarge => 'File too large for inline text preview.';
+
+  /// en: 'Disconnected by host.'
+  String get kicked => 'Disconnected by host.';
+
+  /// en: 'Read-only mode: uploads and clipboard push are disabled.'
+  String get permReadOnlyHint => 'Read-only mode: uploads and clipboard push are disabled.';
+
+  /// en: 'Upload-only mode: shared downloads are hidden.'
+  String get permUploadOnlyHint => 'Upload-only mode: shared downloads are hidden.';
 }
 
 // Path: webReceivePage.webUpload
@@ -2857,6 +2967,24 @@ class TranslationsSettingsTabGeneralLanguageOptionsEn {
 
   /// en: 'System'
   String get system => 'System';
+}
+
+// Path: settingsTab.receive.conflictOptions
+class TranslationsSettingsTabReceiveConflictOptionsEn {
+  TranslationsSettingsTabReceiveConflictOptionsEn.internal(this._root);
+
+  final Translations _root; // ignore: unused_field
+
+  // Translations
+
+  /// en: 'Auto rename'
+  String get rename => 'Auto rename';
+
+  /// en: 'Overwrite existing'
+  String get overwrite => 'Overwrite existing';
+
+  /// en: 'Skip if SHA-256 matches (Instant)'
+  String get skipIfSha256Match => 'Skip if SHA-256 matches (Instant)';
 }
 
 // Path: settingsTab.network.avatar

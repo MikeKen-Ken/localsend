@@ -8,6 +8,12 @@ import 'package:localsend_app/util/short_code_guard.dart';
 
 const _unset = Object();
 
+enum WebWorkspacePermission {
+  bidirectional,
+  readOnly,
+  uploadOnly,
+}
+
 class WebWorkspaceSharedItem {
   final String id;
   final String fileName;
@@ -217,6 +223,8 @@ class WebWorkspaceState {
   final String? pin;
   final Map<String, int> pinAttempts;
   final DateTime? expiresAt;
+  final Duration? expiryDuration;
+  final WebWorkspacePermission permission;
   final bool autoCopyClipboard;
   final bool autoAcceptUploads;
   final String destinationDirectory;
@@ -224,6 +232,8 @@ class WebWorkspaceState {
   final Map<String, WebWorkspaceReceivedItem> receivedFiles;
   final List<WebWorkspaceClipboardEntry> clipboardEntries;
   final Map<String, WebWorkspaceClient> connectedClients;
+  final Set<String> kickedIps;
+  final Set<String> kickedClientIds;
   final int totalBytesUp;
   final int totalBytesDown;
 
@@ -234,6 +244,8 @@ class WebWorkspaceState {
     this.pin,
     this.pinAttempts = const {},
     this.expiresAt,
+    this.expiryDuration,
+    this.permission = WebWorkspacePermission.bidirectional,
     this.autoCopyClipboard = true,
     this.autoAcceptUploads = true,
     required this.destinationDirectory,
@@ -241,6 +253,8 @@ class WebWorkspaceState {
     this.receivedFiles = const {},
     this.clipboardEntries = const [],
     this.connectedClients = const {},
+    this.kickedIps = const {},
+    this.kickedClientIds = const {},
     this.totalBytesUp = 0,
     this.totalBytesDown = 0,
   });
@@ -258,6 +272,8 @@ class WebWorkspaceState {
     Object? pin = _unset,
     Map<String, int>? pinAttempts,
     Object? expiresAt = _unset,
+    Object? expiryDuration = _unset,
+    WebWorkspacePermission? permission,
     bool? autoCopyClipboard,
     bool? autoAcceptUploads,
     String? destinationDirectory,
@@ -265,6 +281,8 @@ class WebWorkspaceState {
     Map<String, WebWorkspaceReceivedItem>? receivedFiles,
     List<WebWorkspaceClipboardEntry>? clipboardEntries,
     Map<String, WebWorkspaceClient>? connectedClients,
+    Set<String>? kickedIps,
+    Set<String>? kickedClientIds,
     int? totalBytesUp,
     int? totalBytesDown,
   }) {
@@ -275,6 +293,8 @@ class WebWorkspaceState {
       pin: identical(pin, _unset) ? this.pin : pin as String?,
       pinAttempts: pinAttempts ?? this.pinAttempts,
       expiresAt: identical(expiresAt, _unset) ? this.expiresAt : expiresAt as DateTime?,
+      expiryDuration: identical(expiryDuration, _unset) ? this.expiryDuration : expiryDuration as Duration?,
+      permission: permission ?? this.permission,
       autoCopyClipboard: autoCopyClipboard ?? this.autoCopyClipboard,
       autoAcceptUploads: autoAcceptUploads ?? this.autoAcceptUploads,
       destinationDirectory: destinationDirectory ?? this.destinationDirectory,
@@ -282,6 +302,8 @@ class WebWorkspaceState {
       receivedFiles: receivedFiles ?? this.receivedFiles,
       clipboardEntries: clipboardEntries ?? this.clipboardEntries,
       connectedClients: connectedClients ?? this.connectedClients,
+      kickedIps: kickedIps ?? this.kickedIps,
+      kickedClientIds: kickedClientIds ?? this.kickedClientIds,
       totalBytesUp: totalBytesUp ?? this.totalBytesUp,
       totalBytesDown: totalBytesDown ?? this.totalBytesDown,
     );

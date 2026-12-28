@@ -7,7 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/util/streaming_zip_writer.dart';
 
 Future<Uint8List> _collectBytes(Stream<Uint8List> stream) async {
-  final builder = BytesBuilder(copy: false);
+  // Use copy: true because streamZipArchive yields double-buffered Uint8List slices.
+  final builder = BytesBuilder(copy: true);
   await for (final chunk in stream) {
     builder.add(chunk);
   }
@@ -101,6 +102,36 @@ void main() {
       final byName = {for (final f in archive.files) f.name: f};
       expect(byName['a.bin']!.content, payloadA);
       expect(byName['sub/b.bin']!.content, payloadB);
+    });
+
+    test('maintains byte-for-byte integrity across >3 MiB disk files with double-buffered readInto', () async {
+      final tempDir = await Directory.systemTemp.createTemp('streaming_zip_multi_mib_');
+      addTearDown(() async {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      const fileSize = 3 * 1024 * 1024 + 123457; // > 3 chunks of 1 MiB (exercises bufA/bufB wrap-around)
+      final payload = Uint8List.fromList(
+        List<int>.generate(fileSize, (i) => ((i >> 10) ^ (i * 31 + 7)) & 0xFF),
+      );
+      final diskFile = File('${tempDir.path}${Platform.pathSeparator}multi_mib.bin');
+      await diskFile.writeAsBytes(payload, flush: true);
+
+      final zipBytes = await _collectBytes(
+        streamZipArchive([
+          StreamingZipEntry.file(
+            archivePath: 'nested/multi_mib.bin',
+            filePath: diskFile.path,
+            size: fileSize,
+          ),
+        ]),
+      );
+
+      final archive = ZipDecoder().decodeBytes(zipBytes);
+      final entry = archive.files.singleWhere((f) => f.name == 'nested/multi_mib.bin');
+      expect(entry.content, payload);
     });
   });
 }

@@ -1,3 +1,4 @@
+import 'package:common/model/file_conflict_strategy.dart';
 import 'package:flutter/material.dart';
 import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
@@ -98,6 +99,31 @@ class ReceiveOptionsPage extends StatelessWidget {
                 ),
               ],
             ),
+          const SizedBox(height: 20),
+          Text(t.settingsTab.receive.conflictStrategy, style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: CustomDropdownButton<FileConflictStrategy>(
+              value: receiveSession.conflictStrategy,
+              expanded: false,
+              items: FileConflictStrategy.values.map((strategy) {
+                final label = switch (strategy) {
+                  FileConflictStrategy.rename => t.settingsTab.receive.conflictOptions.rename,
+                  FileConflictStrategy.overwrite => t.settingsTab.receive.conflictOptions.overwrite,
+                  FileConflictStrategy.skipIfSha256Match => t.settingsTab.receive.conflictOptions.skipIfSha256Match,
+                };
+                return DropdownMenuItem(
+                  value: strategy,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: Text(label),
+                  ),
+                );
+              }).toList(),
+              onChanged: (strategy) => ref.notifier(serverProvider).setSessionConflictStrategy(strategy),
+            ),
+          ),
           const SizedBox(height: 20),
           Row(
             children: [

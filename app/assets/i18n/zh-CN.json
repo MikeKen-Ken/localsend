@@ -26,11 +26,13 @@
     "on": "开",
     "online": "在线",
     "open": "打开",
+    "pause": "暂停",
     "queue": "队列",
     "quickSave": "自动保存",
     "quickSaveFromFavorites": "自动保存来自“收藏夹(白名单)”设备的文件",
     "renamed": "重命名成功",
     "reset": "重置",
+    "resume": "继续",
     "retry": "重试",
     "restart": "重启",
     "settings": "设置",
@@ -124,7 +126,7 @@
       "minimizeToTray": "关闭时最小化到系统托盘",
       "launchAtStartup": "登录系统后自动启动程序",
       "launchMinimized": "启动时最小化到任务栏",
-      "showInContextMenu": "在“发送到...”文件菜单中显示 PulseDrop",
+      "showInContextMenu": "在右键菜单中显示 PulseDrop",
       "animations": "动画效果"
     },
     "receive": {
@@ -137,11 +139,20 @@
       "downloads": "(下载)",
       "saveToGallery": "保存到相册",
       "saveToHistory": "保存到历史记录",
-      "resetDestination": "恢复默认目录"
+      "resetDestination": "恢复默认目录",
+      "conflictStrategy": "同名文件冲突策略",
+      "conflictOptions": {
+        "rename": "自动重命名",
+        "overwrite": "覆盖已有文件",
+        "skipIfSha256Match": "SHA-256 一致则秒传跳过"
+      }
     },
     "send": {
       "title": "发送",
-      "shareViaLinkAutoAccept": "通过链接分享：自动同意接收请求"
+      "shareViaLinkAutoAccept": "通过链接分享：自动同意接收请求",
+      "ignoreRulesTitle": "文件夹忽略规则",
+      "ignoreRulesHint": "逗号分隔的忽略规则（如 .DS_Store, Thumbs.db, node_modules）",
+      "ignoreRulesReset": "恢复默认"
     },
     "network": {
       "title": "网络",
@@ -294,6 +305,9 @@
     "titleSending": "正在发送文件",
     "titleReceiving": "正在接收文件",
     "savedToGallery": "已保存到相册",
+    "paused": "已暂停",
+    "instantSkipped": "秒传跳过（SHA-256 一致）",
+    "emptyDirectoriesCount": "含 {n} 个空文件夹",
     "total": {
       "title": {
         "sending": "总进度 ({time})",
@@ -382,6 +396,17 @@
     "pastedToClipboard": "已推送剪贴板文本到手机",
     "retryFailed": "仅重试失败项",
     "reconnect": "重新连接",
+    "expiryLabel": "会话有效期",
+    "expiry30m": "30 分钟",
+    "expiry2h": "2 小时",
+    "expiryManual": "手动关闭",
+    "permissionLabel": "访问权限",
+    "permBidirectional": "双向协作",
+    "permReadOnly": "仅下载只读",
+    "permUploadOnly": "仅上传",
+    "connectedClientsTitle": "已连接设备 ({n})",
+    "kickClient": "踢出",
+    "kickedToast": "已断开该设备",
     "webUi": {
       "brand": "PulseDrop 双向空间",
       "connecting": "正在连接…",
@@ -433,7 +458,18 @@
       "tabUpload": "发送",
       "tabShared": "文件",
       "tabClipboard": "剪贴板",
-      "pasteHint": "支持直接 Ctrl+V 粘贴截图或文件"
+      "pasteHint": "支持直接 Ctrl+V 粘贴截图或文件",
+      "pickFolder": "选择文件夹",
+      "pause": "暂停",
+      "resume": "继续",
+      "paused": "已暂停",
+      "preview": "预览",
+      "downloadFolderZip": "打包下载此文件夹",
+      "previewUnsupported": "暂不支持在线预览该格式，请下载查看。",
+      "previewTooLarge": "文本文件过大，请下载查看。",
+      "kicked": "已被宿主机断开连接。",
+      "permReadOnlyHint": "当前为仅下载只读模式，已禁用上传与推送。",
+      "permUploadOnlyHint": "当前为仅上传模式，不展示共享下载文件。"
     }
   },
   "webReceivePage": {
@@ -843,7 +879,13 @@
     "@info": "Apple Guidelines are very strict about the \"close\" wording.",
     "open": "@:general.open",
     "close": "退出 PulseDrop",
-    "closeWindows": "退出"
+    "closeWindows": "退出",
+    "quickSaveLabel": "自动保存：{mode}",
+    "webWorkspaceOpen": "打开网页双向空间",
+    "webWorkspaceStart": "开启网页双向空间",
+    "sendClipboardTo": "发送剪贴板到",
+    "noFavorites": "暂无收藏设备",
+    "openReceiveFolder": "打开接收目录"
   },
   "web": {
     "waiting": "@:sendPage.waiting",

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:collection/collection.dart';
 import 'package:common/isolate.dart';
 import 'package:common/model/device_info_result.dart';
 import 'package:common/util/sleep.dart';
@@ -14,6 +15,7 @@ import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/util/native/autostart_helper.dart';
 import 'package:localsend_app/util/native/context_menu_helper.dart';
+import 'package:localsend_app/util/send_ignore.dart';
 import 'package:localsend_app/util/ui/dynamic_colors.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
 import 'package:refena_flutter/refena_flutter.dart';
@@ -48,6 +50,8 @@ class SettingsTabController extends ReduxNotifier<SettingsTabVm> {
   bool _disposed = false;
   String? _lastObservedAlias;
   int _pendingAliasWrites = 0;
+  List<String> _lastObservedIgnorePatterns = const [];
+  int _pendingIgnoreWrites = 0;
 
   SettingsTabController({
     required SettingsService settingsService,
@@ -66,6 +70,7 @@ class SettingsTabController extends ReduxNotifier<SettingsTabVm> {
   @override
   SettingsTabVm init() {
     _lastObservedAlias = _settingsService.state.alias;
+    _lastObservedIgnorePatterns = List<String>.unmodifiable(_settingsService.state.sendIgnorePatterns);
     return SettingsTabVm(
       advanced: _settingsService.state.advancedSettings,
       aliasController: TextEditingController(text: _settingsService.state.alias),
@@ -74,6 +79,7 @@ class SettingsTabController extends ReduxNotifier<SettingsTabVm> {
       portController: TextEditingController(text: _settingsService.state.port.toString()),
       timeoutController: TextEditingController(text: _settingsService.state.discoveryTimeout.toString()),
       multicastController: TextEditingController(text: _settingsService.state.multicastGroup),
+      ignoreRulesController: TextEditingController(text: _settingsService.state.sendIgnorePatterns.join(', ')),
       settings: _settingsService.state,
       serverState: _serverService.state,
       deviceInfo: _initialDeviceInfo,
@@ -232,6 +238,29 @@ class SettingsTabController extends ReduxNotifier<SettingsTabVm> {
     }
   }
 
+  Future<void> onIgnoreRulesChanged(String raw) async {
+    _pendingIgnoreWrites++;
+    try {
+      await _settingsService.setSendIgnorePatterns(SendIgnore.parsePatterns(raw));
+    } finally {
+      _pendingIgnoreWrites--;
+    }
+  }
+
+  Future<void> resetIgnoreRulesToDefaults() async {
+    final joined = kDefaultIgnorePatterns.join(', ');
+    state.ignoreRulesController.value = TextEditingValue(
+      text: joined,
+      selection: TextSelection.collapsed(offset: joined.length),
+    );
+    _pendingIgnoreWrites++;
+    try {
+      await _settingsService.setSendIgnorePatterns(kDefaultIgnorePatterns);
+    } finally {
+      _pendingIgnoreWrites--;
+    }
+  }
+
   @override
   get initialAction => _SettingsTabInitAction();
 
@@ -246,6 +275,7 @@ class SettingsTabController extends ReduxNotifier<SettingsTabVm> {
     state.portController.dispose();
     state.timeoutController.dispose();
     state.multicastController.dispose();
+    state.ignoreRulesController.dispose();
     super.dispose();
   }
 }
@@ -278,6 +308,17 @@ class _SettingsTabWatchAction extends WatchAction<SettingsTabController, Setting
       );
     }
     notifier._lastObservedAlias = nextSettings.alias;
+    const listEq = ListEquality<String>();
+    if (notifier._pendingIgnoreWrites == 0 &&
+        !listEq.equals(nextSettings.sendIgnorePatterns, notifier._lastObservedIgnorePatterns) &&
+        !listEq.equals(SendIgnore.parsePatterns(state.ignoreRulesController.text), nextSettings.sendIgnorePatterns)) {
+      final joined = nextSettings.sendIgnorePatterns.join(', ');
+      state.ignoreRulesController.value = TextEditingValue(
+        text: joined,
+        selection: TextSelection.collapsed(offset: joined.length),
+      );
+    }
+    notifier._lastObservedIgnorePatterns = List<String>.unmodifiable(nextSettings.sendIgnorePatterns);
     return state.copyWith(
       settings: nextSettings,
       serverState: ref.watch(serverProvider),

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:common/model/device.dart';
+import 'package:common/model/file_conflict_strategy.dart';
 import 'package:common/model/file_type.dart';
 import 'package:common/model/session_status.dart';
 import 'package:dart_mappable/dart_mappable.dart';
@@ -44,6 +45,8 @@ class ReceiveSessionState with ReceiveSessionStateMappable implements SessionSta
   final Set<String> createdDirectories;
 
   final StreamController<Map<String, String>?>? responseHandler;
+  final FileConflictStrategy conflictStrategy;
+  final List<String> emptyDirectories;
 
   const ReceiveSessionState({
     required this.sessionId,
@@ -58,11 +61,16 @@ class ReceiveSessionState with ReceiveSessionStateMappable implements SessionSta
     required this.saveToGallery,
     required this.createdDirectories,
     required this.responseHandler,
+    this.conflictStrategy = FileConflictStrategy.rename,
+    this.emptyDirectories = const [],
   });
 
   /// Returns the message of this request if this is a "message request".
   /// Message requests must contain a single text file with preview included.
   String? get message {
+    if (files.isEmpty) {
+      return null;
+    }
     final firstFile = files.values.first.file;
     return files.length == 1 && firstFile.fileType == FileType.text ? firstFile.preview : null;
   }

@@ -29,6 +29,8 @@ class SendSessionState with SendSessionStateMappable implements SessionState {
   final int totalBytes;
   final int finishedCount;
   final int failedCount;
+  final bool supportsChunkedResume;
+  final List<String> emptyDirectories;
 
   const SendSessionState({
     required this.sessionId,
@@ -44,6 +46,8 @@ class SendSessionState with SendSessionStateMappable implements SessionState {
     this.totalBytes = 0,
     this.finishedCount = 0,
     this.failedCount = 0,
+    this.supportsChunkedResume = false,
+    this.emptyDirectories = const [],
   });
 
   /// Custom toString() to avoid printing the bytes.
@@ -51,7 +55,7 @@ class SendSessionState with SendSessionStateMappable implements SessionState {
   /// SendingFile.
   @override
   String toString() {
-    return 'SendSessionState(sessionId: $sessionId, remoteSessionId: $remoteSessionId, background: $background, status: $status, target: $target, files: $files, startTime: $startTime, endTime: $endTime, sendingTasks: $sendingTasks, errorMessage: $errorMessage, totalBytes: $totalBytes, finishedCount: $finishedCount, failedCount: $failedCount)';
+    return 'SendSessionState(sessionId: $sessionId, remoteSessionId: $remoteSessionId, background: $background, status: $status, target: $target, files: $files, startTime: $startTime, endTime: $endTime, sendingTasks: $sendingTasks, errorMessage: $errorMessage, totalBytes: $totalBytes, finishedCount: $finishedCount, failedCount: $failedCount, supportsChunkedResume: $supportsChunkedResume, emptyDirectories: $emptyDirectories)';
   }
 }
 

@@ -4,6 +4,7 @@ import 'dart:collection';
 import 'package:collection/collection.dart';
 import 'package:common/isolate.dart';
 import 'package:common/model/device.dart';
+import 'package:common/model/dto/pulsedrop_capabilities.dart';
 import 'package:localsend_app/features/avatar/avatar_service.dart';
 import 'package:localsend_app/model/persistence/favorite_device.dart';
 import 'package:localsend_app/model/state/nearby_devices_state.dart';
@@ -163,9 +164,12 @@ class RegisterDeviceAction
     }
     final existing = state.devices[device.ip!];
     final withCachedAvatar = applyLastKnownAvatar(device, notifier.avatarUrlByFingerprint);
-    final merged = existing != null
+    final mergedRaw = existing != null
         ? mergeDiscoveredDevices(withCachedAvatar, existing)
         : withCachedAvatar;
+    final merged = mergedRaw.copyWith(
+      capabilities: mergedRaw.capabilities ?? existing?.capabilities,
+    );
     rememberDeviceAvatarUrl(merged, notifier.avatarUrlByFingerprint);
     if (merged.avatarUrl != null) {
       notifier._clearNegativeCache(merged);
@@ -390,5 +394,42 @@ class _SetRunningFavoriteScanAction
   @override
   NearbyDevicesState reduce() {
     return state.copyWith(runningFavoriteScan: running);
+  }
+}
+
+/// Caches probed [PulseDropCapabilities] onto discovered devices so subsequent transfers skip re-probing.
+class UpdateDeviceCapabilitiesAction
+    extends ReduxAction<NearbyDevicesService, NearbyDevicesState> {
+  final String ip;
+  final String? fingerprint;
+  final PulseDropCapabilities? capabilities;
+
+  UpdateDeviceCapabilitiesAction({
+    required this.ip,
+    this.fingerprint,
+    required this.capabilities,
+  });
+
+  @override
+  bool get trackOrigin => false;
+
+  @override
+  NearbyDevicesState reduce() {
+    final existing = state.devices[ip];
+    if (existing == null || existing.capabilities == capabilities) {
+      return state;
+    }
+    if (fingerprint != null &&
+        fingerprint!.isNotEmpty &&
+        existing.fingerprint.isNotEmpty &&
+        existing.fingerprint != fingerprint) {
+      return state;
+    }
+    return state.copyWith(
+      devices: {
+        ...state.devices,
+        ip: existing.copyWith(capabilities: capabilities),
+      },
+    );
   }
 }

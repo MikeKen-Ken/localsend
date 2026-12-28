@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:common/model/file_type.dart';
 import 'package:localsend_app/model/cross_file.dart';
+import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/util/file_path_helper.dart';
 import 'package:localsend_app/util/native/cache_helper.dart';
 import 'package:localsend_app/util/native/channel/android_channel.dart' as android_channel;
@@ -23,12 +24,75 @@ const _uuid = Uuid();
 /// Manages files selected for sending.
 /// Will stay alive even after a session has been completed to send the same files to another device.
 final selectedSendingFilesProvider = ReduxProvider<SelectedSendingFilesNotifier, List<CrossFile>>((ref) {
-  return SelectedSendingFilesNotifier();
+  return SelectedSendingFilesNotifier(ref);
 });
 
+/// Companion provider tracking empty subdirectory relative paths captured during folder scans.
+final selectedEmptyDirectoriesProvider = NotifierProvider<SelectedEmptyDirectoriesNotifier, List<String>>((ref) {
+  return SelectedEmptyDirectoriesNotifier();
+});
+
+class SelectedEmptyDirectoriesNotifier extends Notifier<List<String>> {
+  @override
+  List<String> init() => const [];
+
+  void addDirectories(Iterable<String> dirs) {
+    final next = <String>{...state};
+    for (final dir in dirs) {
+      final normalized = dir.replaceAll('\\', '/').trim();
+      if (normalized.isNotEmpty) {
+        next.add(normalized);
+      }
+    }
+    state = List<String>.unmodifiable(next);
+  }
+
+  void clear() {
+    if (state.isNotEmpty) {
+      state = const [];
+    }
+  }
+}
+
 class SelectedSendingFilesNotifier extends ReduxNotifier<List<CrossFile>> {
+  final Ref? _ref;
+
+  SelectedSendingFilesNotifier([this._ref]);
+
   @override
   List<CrossFile> init() => [];
+
+  List<String> readIgnorePatternsSafely() {
+    final ref = _ref;
+    if (ref == null) {
+      return kDefaultIgnorePatterns;
+    }
+    try {
+      return ref.read(settingsProvider).sendIgnorePatterns;
+    } catch (_) {
+      return kDefaultIgnorePatterns;
+    }
+  }
+
+  void addEmptyDirectories(Iterable<String> dirs) {
+    final ref = _ref;
+    if (ref == null) {
+      return;
+    }
+    try {
+      ref.notifier(selectedEmptyDirectoriesProvider).addDirectories(dirs);
+    } catch (_) {}
+  }
+
+  void clearEmptyDirectories() {
+    final ref = _ref;
+    if (ref == null) {
+      return;
+    }
+    try {
+      ref.notifier(selectedEmptyDirectoriesProvider).clear();
+    } catch (_) {}
+  }
 }
 
 /// Adds a message.
@@ -134,20 +198,62 @@ class _ScannedDirectoryFile {
   });
 }
 
-Future<List<_ScannedDirectoryFile>> _scanDirectoryIsolate(String directoryPath) async {
+class _ScannedDirectoryResult {
+  final List<_ScannedDirectoryFile> files;
+  final List<String> emptyDirectories;
+
+  const _ScannedDirectoryResult({
+    required this.files,
+    required this.emptyDirectories,
+  });
+}
+
+Future<_ScannedDirectoryResult> _scanDirectoryIsolate(
+  String directoryPath, {
+  List<String> defaultIgnorePatterns = kDefaultIgnorePatterns,
+}) async {
   final results = <_ScannedDirectoryFile>[];
   final directoryName = p.basename(directoryPath);
-  final sendIgnore = SendIgnore();
+  final sendIgnore = SendIgnore(initialPatterns: defaultIgnorePatterns);
+
+  final entities = <FileSystemEntity>[];
   await for (final entity in Directory(directoryPath).list(recursive: true, followLinks: false)) {
-    if (entity is File) {
+    entities.add(entity);
+  }
+  entities.sort((a, b) => a.path.length.compareTo(b.path.length));
+
+  // Pass 1: Load all .sendignore files first (shallowest to deepest) so directory ignore rules
+  // apply accurately even when a directory path is shorter than `.sendignore`.
+  for (final entity in entities) {
+    if (entity is File && sendIgnore.isIgnoreFile(p.basename(entity.path))) {
       final innerRelative = p.relative(entity.path, from: directoryPath).replaceAll('\\', '/');
-      final relative = '$directoryName/$innerRelative';
+      try {
+        sendIgnore.loadIgnoreContent(
+          parentPath: innerRelative.contains('/') ? p.dirname(innerRelative) : null,
+          ignoreContents: await entity.readAsLines(),
+        );
+      } on FileSystemException {
+        continue;
+      }
+    }
+  }
+
+  final allDirectories = <String>{directoryName};
+  final nonEmptyDirectories = <String>{};
+
+  // Pass 2: Evaluate directories and non-ignore files against loaded rules.
+  for (final entity in entities) {
+    final innerRelative = p.relative(entity.path, from: directoryPath).replaceAll('\\', '/');
+    final relative = '$directoryName/$innerRelative';
+    if (entity is Directory) {
+      if (!sendIgnore.isIgnored(innerRelative, isDirectory: true)) {
+        allDirectories.add(relative);
+      }
+      continue;
+    }
+    if (entity is File) {
       try {
         if (sendIgnore.isIgnoreFile(p.basename(entity.path))) {
-          sendIgnore.loadIgnoreContent(
-            parentPath: innerRelative.contains('/') ? p.dirname(innerRelative) : null,
-            ignoreContents: await entity.readAsLines(),
-          );
           continue;
         } else if (sendIgnore.isIgnored(innerRelative)) {
           continue;
@@ -162,12 +268,43 @@ Future<List<_ScannedDirectoryFile>> _scanDirectoryIsolate(String directoryPath) 
             lastAccessed: entity.lastAccessedSync().toUtc(),
           ),
         );
+
+        // Mark all ancestor directories as non-empty.
+        var parent = p.posix.dirname(relative);
+        while (parent.isNotEmpty && parent != '.') {
+          if (!nonEmptyDirectories.add(parent)) {
+            break;
+          }
+          parent = p.posix.dirname(parent);
+        }
       } on FileSystemException {
         continue;
       }
     }
   }
-  return results;
+
+  // Also mark ancestor directories of any kept empty subdirectories so only leaf/empty dirs remain,
+  // or keep all empty directories (excluding root if non-empty, and pruning intermediate parents of empty dirs).
+  final emptyDirs = <String>[];
+  final sortedDirs = allDirectories.toList()..sort((a, b) => b.length.compareTo(a.length));
+  final coveredByChildEmptyDir = <String>{};
+  for (final dir in sortedDirs) {
+    if (nonEmptyDirectories.contains(dir) || coveredByChildEmptyDir.contains(dir)) {
+      continue;
+    }
+    emptyDirs.add(dir);
+    var parent = p.posix.dirname(dir);
+    while (parent.isNotEmpty && parent != '.') {
+      coveredByChildEmptyDir.add(parent);
+      parent = p.posix.dirname(parent);
+    }
+  }
+  emptyDirs.sort();
+
+  return _ScannedDirectoryResult(
+    files: results,
+    emptyDirectories: emptyDirs,
+  );
 }
 
 /// Adds one or more files to the list.
@@ -203,21 +340,28 @@ class AddFilesAction<T> extends AsyncReduxAction<SelectedSendingFilesNotifier, L
 }
 
 /// Adds files inside the directory recursively.
-class AddDirectoryAction extends AsyncReduxAction<SelectedSendingFilesNotifier, List<CrossFile>> {
+class AddDirectoryAction extends AsyncReduxAction<SelectedSendingFilesNotifier, List<CrossFile>> with GlobalActions {
   final String directoryPath;
+  final List<String>? ignorePatterns;
 
-  AddDirectoryAction(this.directoryPath);
+  AddDirectoryAction(this.directoryPath, {this.ignorePatterns});
 
   @override
   Future<List<CrossFile>> reduce() async {
     final targetPath = directoryPath;
+    final patterns = ignorePatterns ?? notifier.readIgnorePatternsSafely();
     _logger.info('Reading files in $targetPath');
-    final scanned = await Isolate.run(() => _scanDirectoryIsolate(targetPath));
+    final scanned = await Isolate.run(
+      () => _scanDirectoryIsolate(
+        targetPath,
+        defaultIgnorePatterns: patterns,
+      ),
+    );
     final existingKeys = <String>{
       for (final f in state) _dedupKey(f),
     };
     final newFiles = <CrossFile>[];
-    for (final item in scanned) {
+    for (final item in scanned.files) {
       if (!existingKeys.add(item.path)) {
         continue;
       }
@@ -236,7 +380,11 @@ class AddDirectoryAction extends AsyncReduxAction<SelectedSendingFilesNotifier, 
       );
     }
 
-    _logger.info('Added ${newFiles.length} file(s) from $directoryPath');
+    if (scanned.emptyDirectories.isNotEmpty) {
+      notifier.addEmptyDirectories(scanned.emptyDirectories);
+    }
+
+    _logger.info('Added ${newFiles.length} file(s) and ${scanned.emptyDirectories.length} empty dir(s) from $directoryPath');
 
     return List.unmodifiable([
       ...state,
@@ -322,6 +470,7 @@ class RemoveSelectedFileAction extends ReduxAction<SelectedSendingFilesNotifier,
   @override
   void after() {
     if (state.isEmpty) {
+      notifier.clearEmptyDirectories();
       global.dispatchAsync(ClearCacheAction()); // ignore: discarded_futures
     }
   }
@@ -407,6 +556,7 @@ class ClearSelectionAction extends ReduxAction<SelectedSendingFilesNotifier, Lis
 
   @override
   void after() {
+    notifier.clearEmptyDirectories();
     global.dispatchAsync(ClearCacheAction()); // ignore: discarded_futures
   }
 }

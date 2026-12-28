@@ -18,7 +18,6 @@ import 'package:localsend_app/model/state/server/web_workspace_state.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/network/server/controller/common.dart';
 import 'package:localsend_app/provider/network/server/controller/short_code_controller.dart';
-import 'package:localsend_app/provider/network/server/controller/web_receive_controller.dart';
 import 'package:localsend_app/provider/network/server/server_utils.dart';
 import 'package:localsend_app/provider/progress_provider.dart';
 import 'package:localsend_app/provider/receive_history_provider.dart';
@@ -50,6 +49,7 @@ const webWorkspaceScriptRoute = '/workspace-app.js';
 const webWorkspaceInfoRoute = '/api/localsend/v2/workspace/info';
 const webWorkspaceEventsRoute = '/api/localsend/v2/workspace/events';
 const webWorkspaceDownloadRoute = '/api/localsend/v2/workspace/download';
+const webWorkspacePreviewRoute = '/api/localsend/v2/workspace/preview';
 const webWorkspaceDownloadZipRoute = '/api/localsend/v2/workspace/download-zip';
 const webWorkspaceUploadInitRoute = '/api/localsend/v2/workspace/upload/init';
 const webWorkspaceUploadStatusRoute = '/api/localsend/v2/workspace/upload/status';
@@ -57,6 +57,150 @@ const webWorkspaceUploadChunkRoute = '/api/localsend/v2/workspace/upload/chunk';
 const webWorkspaceUploadFinishRoute = '/api/localsend/v2/workspace/upload/finish';
 const webWorkspaceUploadAbortRoute = '/api/localsend/v2/workspace/upload/abort';
 const webWorkspaceClipboardRoute = '/api/localsend/v2/workspace/clipboard';
+const maxWebWorkspaceConcurrentChunks = 3;
+
+const Set<String> _blockedPreviewExtensions = {
+  '.html',
+  '.htm',
+  '.xhtml',
+  '.xht',
+  '.shtml',
+  '.svg',
+  '.svgz',
+  '.xml',
+  '.xsl',
+  '.xslt',
+  '.xsd',
+  '.mhtml',
+  '.mht',
+  '.swf',
+  '.jsp',
+  '.asp',
+  '.aspx',
+  '.php',
+  '.js',
+  '.mjs',
+  '.ecmascript',
+  '.css',
+};
+
+const Set<String> _blockedPreviewMimeTypes = {
+  'text/html',
+  'application/xhtml+xml',
+  'application/vnd.wap.xhtml+xml',
+  'image/svg+xml',
+  'text/xml',
+  'application/xml',
+  'application/javascript',
+  'text/javascript',
+  'application/ecmascript',
+  'text/ecmascript',
+  'application/x-shockwave-flash',
+  'multipart/related',
+  'text/css',
+  'application/x-httpd-php',
+};
+
+const Set<String> _textPreviewExtensions = {
+  '.txt',
+  '.md',
+  '.markdown',
+  '.json',
+  '.csv',
+  '.tsv',
+  '.log',
+  '.yaml',
+  '.yml',
+  '.toml',
+  '.ini',
+  '.conf',
+  '.cfg',
+  '.env',
+  '.dart',
+  '.ts',
+  '.tsx',
+  '.jsx',
+  '.py',
+  '.rs',
+  '.go',
+  '.java',
+  '.kt',
+  '.kts',
+  '.c',
+  '.cpp',
+  '.cc',
+  '.h',
+  '.hpp',
+  '.cs',
+  '.rb',
+  '.sh',
+  '.bash',
+  '.zsh',
+  '.ps1',
+  '.sql',
+  '.gradle',
+  '.properties',
+  '.gitignore',
+  '.dockerfile',
+};
+
+const Map<String, String> _safeImagePreviewMimes = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.bmp': 'image/bmp',
+  '.avif': 'image/avif',
+};
+
+const Map<String, String> _safeMediaPreviewMimes = {
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.webm': 'video/webm',
+  '.ogv': 'video/ogg',
+  '.mov': 'video/quicktime',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.ogg': 'audio/ogg',
+  '.oga': 'audio/ogg',
+  '.wav': 'audio/wav',
+  '.flac': 'audio/flac',
+  '.aac': 'audio/aac',
+};
+
+/// Validates and normalizes a workspace upload relative path (including folder uploads).
+/// Rejects path traversal (`..`, `.`), backslashes, leading/trailing `/`, empty segments (`//`),
+/// drive prefixes (`C:`), null/control chars, Windows-illegal chars (`[*?"<>|]`),
+/// depth > 16, and paths exceeding 512 UTF-8 bytes.
+String? sanitizeWorkspaceRelativePath(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty || utf8.encode(trimmed).length > 512) {
+    return null;
+  }
+  if (RegExp(r'[\x00-\x1F\x7F]').hasMatch(trimmed)) {
+    return null;
+  }
+  if (trimmed.contains('\\') || trimmed.startsWith('/') || trimmed.endsWith('/') || trimmed.contains('//')) {
+    return null;
+  }
+  if (RegExp(r'^[A-Za-z]:').hasMatch(trimmed)) {
+    return null;
+  }
+  if (RegExp(r'[*?"<>|]').hasMatch(trimmed)) {
+    return null;
+  }
+  final segments = trimmed.split('/');
+  if (segments.length > 16) {
+    return null;
+  }
+  for (final seg in segments) {
+    if (seg.isEmpty || seg == '.' || seg == '..' || seg.contains(':')) {
+      return null;
+    }
+  }
+  return trimmed;
+}
 
 class _SseSubscriber {
   static const int _maxQueuedEvents = 64;
@@ -297,6 +441,8 @@ class WebWorkspaceController {
     router.get(webWorkspaceEventsRoute, _handleEvents);
     router.get(webWorkspaceDownloadRoute, (req) => _handleDownload(req, headOnly: false));
     router.head(webWorkspaceDownloadRoute, (req) => _handleDownload(req, headOnly: true));
+    router.get(webWorkspacePreviewRoute, (req) => _handlePreview(req, headOnly: false));
+    router.head(webWorkspacePreviewRoute, (req) => _handlePreview(req, headOnly: true));
     router.get(webWorkspaceDownloadZipRoute, _handleDownloadZip);
     router.postJson(webWorkspaceUploadInitRoute, _handleUploadInit);
     router.get(webWorkspaceUploadStatusRoute, _handleUploadStatus);
@@ -325,6 +471,13 @@ class WebWorkspaceController {
     }
 
     final current = _state!;
+    final reqClientId = request.uri.queryParameters['clientId'];
+    if (current.kickedIps.contains(request.ip) ||
+        (reqClientId != null && reqClientId.isNotEmpty && current.kickedClientIds.contains(reqClientId))) {
+      await request.respondJson(403, body: {'message': 'Disconnected by host.', 'reason': 'kicked'});
+      return false;
+    }
+
     if (current.isExpired) {
       await request.respondJson(403, body: {'message': 'Workspace session has expired.', 'reason': 'expired'});
       return false;
@@ -360,9 +513,13 @@ class WebWorkspaceController {
       'dropHint': ui.dropHint,
       'pickMedia': ui.pickMedia,
       'pickFiles': ui.pickFiles,
+      'pickFolder': ui.pickFolder,
       'cancel': ui.cancel,
       'clear': ui.clear,
       'sendFiles': ui.sendFiles,
+      'pause': ui.pause,
+      'resume': ui.resume,
+      'paused': ui.paused,
       'queued': ui.queued,
       'sending': ui.sending,
       'finished': ui.finished,
@@ -373,7 +530,11 @@ class WebWorkspaceController {
       'uploadDeclined': ui.uploadDeclined,
       'sharedTitle': ui.sharedTitle,
       'downloadZip': ui.downloadZip,
+      'downloadFolderZip': ui.downloadFolderZip,
       'download': ui.download,
+      'preview': ui.preview,
+      'previewUnsupported': ui.previewUnsupported,
+      'previewTooLarge': ui.previewTooLarge,
       'downloadedCount': ui.downloadedCount(n: '{n}'),
       'noShared': ui.noShared,
       'clipTitle': ui.clipTitle,
@@ -394,19 +555,27 @@ class WebWorkspaceController {
       'tabShared': ui.tabShared,
       'tabClipboard': ui.tabClipboard,
       'pasteHint': ui.pasteHint,
+      'kicked': ui.kicked,
+      'permReadOnlyHint': ui.permReadOnlyHint,
+      'permUploadOnlyHint': ui.permUploadOnlyHint,
     };
   }
 
-  Map<String, dynamic> _buildSnapshotPayload(WebWorkspaceState s, {String? avatarUrl}) {
+  Map<String, dynamic> _buildSnapshotPayload(WebWorkspaceState s, {String? avatarUrl, String? clientId}) {
+    final shared = s.permission == WebWorkspacePermission.uploadOnly
+        ? const <Map<String, dynamic>>[]
+        : s.sharedFiles.values.map((f) => f.toJsonSummary()).toList();
     return {
       'hostAlias': _routeAlias,
       if (avatarUrl != null) 'avatarUrl': avatarUrl,
+      if (clientId != null) 'clientId': clientId,
       'requirePin': s.pin != null,
+      'permission': s.permission.name,
       'autoCopyClipboard': s.autoCopyClipboard,
       'autoAcceptUploads': s.autoAcceptUploads,
       'expiresAtMs': s.expiresAt?.millisecondsSinceEpoch,
       'serverNowMs': DateTime.now().millisecondsSinceEpoch,
-      'sharedFiles': s.sharedFiles.values.map((f) => f.toJsonSummary()).toList(),
+      'sharedFiles': shared,
       'receivedFiles': s.receivedFiles.values.map((f) => f.toJsonSummary()).toList(),
       'clipboardEntries': s.clipboardEntries.map((e) => e.toJson()).toList(),
       'connectedCount': s.connectedClients.length,
@@ -422,6 +591,11 @@ class WebWorkspaceController {
       return await request.respondJson(403, body: {'message': 'Workspace is disabled or invalid.', 'reason': 'invalid'});
     }
     final current = _state!;
+    final reqClientId = request.uri.queryParameters['clientId'];
+    if (current.kickedIps.contains(request.ip) ||
+        (reqClientId != null && reqClientId.isNotEmpty && current.kickedClientIds.contains(reqClientId))) {
+      return await request.respondJson(403, body: {'message': 'Disconnected by host.', 'reason': 'kicked'});
+    }
     if (current.isExpired) {
       return await request.respondJson(403, body: {'message': 'Workspace session has expired.', 'reason': 'expired'});
     }
@@ -505,7 +679,7 @@ class WebWorkspaceController {
     subscriber.sendRetry(3000);
     final snapshot = _state;
     if (snapshot != null) {
-      subscriber.sendEvent('init', _buildSnapshotPayload(snapshot));
+      subscriber.sendEvent('init', _buildSnapshotPayload(snapshot, clientId: clientId));
     }
     _broadcastSse('clients_updated', {'connectedCount': _state?.connectedClients.length ?? 0});
 
@@ -574,6 +748,13 @@ class WebWorkspaceController {
   Future<void> _handleDownload(HttpRequest request, {required bool headOnly}) async {
     if (!await _authorizeRequest(request)) {
       return;
+    }
+
+    if (_state!.permission == WebWorkspacePermission.uploadOnly) {
+      return await request.respondJson(
+        403,
+        body: {'message': 'Upload-only mode: shared downloads are disabled.', 'reason': 'upload_only'},
+      );
     }
 
     final fileId = request.uri.queryParameters['fileId'];
@@ -683,6 +864,13 @@ class WebWorkspaceController {
   Future<void> _handleDownloadZip(HttpRequest request) async {
     if (!await _authorizeRequest(request)) {
       return;
+    }
+
+    if (_state!.permission == WebWorkspacePermission.uploadOnly) {
+      return await request.respondJson(
+        403,
+        body: {'message': 'Upload-only mode: shared downloads are disabled.', 'reason': 'upload_only'},
+      );
     }
 
     final current = _state!;
@@ -795,9 +983,178 @@ class WebWorkspaceController {
     }
   }
 
+  ({String contentType, bool isAttachment, bool sandboxCsp}) _resolvePreviewPolicy(String fileName) {
+    final ext = p.posix.extension(fileName.trim()).toLowerCase();
+    final guessedMime = _safeImagePreviewMimes[ext] ??
+        _safeMediaPreviewMimes[ext] ??
+        (ext == '.pdf' ? 'application/pdf' : null);
+
+    if (_blockedPreviewExtensions.contains(ext) ||
+        (guessedMime != null && (_blockedPreviewMimeTypes.contains(guessedMime) || guessedMime.endsWith('+xml')))) {
+      return (
+        contentType: 'text/plain; charset=utf-8',
+        isAttachment: false,
+        sandboxCsp: true,
+      );
+    }
+
+    if (_textPreviewExtensions.contains(ext)) {
+      return (
+        contentType: 'text/plain; charset=utf-8',
+        isAttachment: false,
+        sandboxCsp: true,
+      );
+    }
+
+    if (guessedMime != null) {
+      return (
+        contentType: guessedMime,
+        isAttachment: false,
+        sandboxCsp: false,
+      );
+    }
+
+    return (
+      contentType: 'application/octet-stream',
+      isAttachment: true,
+      sandboxCsp: true,
+    );
+  }
+
+  void _applyPreviewSecurityHeaders(
+    HttpResponse response, {
+    required ({String contentType, bool isAttachment, bool sandboxCsp}) policy,
+    required String fileName,
+  }) {
+    final disposition = policy.isAttachment ? 'attachment' : 'inline';
+    final csp = policy.sandboxCsp ? "default-src 'none'; sandbox" : "default-src 'none'";
+    response.headers
+      ..set('content-type', policy.contentType)
+      ..set('content-disposition', '$disposition; filename="${Uri.encodeComponent(fileName)}"')
+      ..set('x-content-type-options', 'nosniff')
+      ..set('content-security-policy', csp)
+      ..set('referrer-policy', 'no-referrer')
+      ..set('x-frame-options', 'DENY');
+  }
+
+  Future<void> _handlePreview(HttpRequest request, {required bool headOnly}) async {
+    if (!await _authorizeRequest(request)) {
+      return;
+    }
+
+    if (_state!.permission == WebWorkspacePermission.uploadOnly) {
+      return await request.respondJson(
+        403,
+        body: {'message': 'Upload-only mode: shared previews are disabled.', 'reason': 'upload_only'},
+      );
+    }
+
+    final fileId = request.uri.queryParameters['fileId'];
+    if (fileId == null) {
+      return await request.respondJson(400, message: 'Missing fileId.');
+    }
+
+    final file = _state?.sharedFiles[fileId];
+    if (file == null) {
+      return await request.respondJson(404, message: 'Shared file not found.');
+    }
+
+    final fileName = p.posix.basename(file.fileName.replaceAll('\\', '/'));
+    final policy = _resolvePreviewPolicy(fileName);
+    final isInline = file.bytes != null;
+
+    if (!isInline && file.path != null && file.path!.startsWith('content://')) {
+      final uri = Uri.parse(file.path!);
+      final size = await UriContent().getContentLength(uri);
+      request.response.statusCode = HttpStatus.ok;
+      _applyPreviewSecurityHeaders(request.response, policy: policy, fileName: fileName);
+      request.response.headers.set(HttpHeaders.acceptRangesHeader, 'none');
+      if (size != null && size >= 0) {
+        request.response.headers.set('content-length', '$size');
+      }
+      if (headOnly) {
+        await request.response.close();
+        return;
+      }
+      final (sc, sub) = UriContent().getContentStream(uri).digested();
+      try {
+        await request.response.addStream(sc.stream);
+      } finally {
+        await request.response.close();
+        await sub.cancel();
+        await sc.close();
+      }
+      return;
+    }
+
+    final fileSize = isInline ? file.bytes!.length : await File(file.path!).length();
+    final etag = 'W/"preview-$fileId-$fileSize-${file.lastModified?.millisecondsSinceEpoch ?? 0}"';
+    final ifRangeHeaders = request.headers[HttpHeaders.ifRangeHeader];
+    final ifRange = ifRangeHeaders != null && ifRangeHeaders.length == 1 ? ifRangeHeaders.first.trim() : null;
+    final hasAmbiguousIfRange = ifRangeHeaders != null && ifRangeHeaders.length > 1;
+    final ifRangeMatches = !hasAmbiguousIfRange &&
+        (ifRange == null || ifRange.isEmpty || ifRange == etag || ifRange == etag.substring(2));
+    final rangeHeaders = request.headers[HttpHeaders.rangeHeader];
+    final singleRange = (ifRangeMatches && rangeHeaders != null && rangeHeaders.length == 1) ? rangeHeaders.first : null;
+    final rangeResult = parseHttpRangeHeader(singleRange, fileSize);
+
+    if (rangeResult.status == HttpRangeParseStatus.unsatisfiable) {
+      request.response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+      _applyPreviewSecurityHeaders(request.response, policy: policy, fileName: fileName);
+      request.response.headers
+        ..set(HttpHeaders.acceptRangesHeader, 'bytes')
+        ..set(HttpHeaders.etagHeader, etag)
+        ..set(HttpHeaders.contentRangeHeader, 'bytes */$fileSize');
+      await request.response.close();
+      return;
+    }
+
+    final range = rangeResult.range;
+    request.response.statusCode = range != null ? HttpStatus.partialContent : HttpStatus.ok;
+    _applyPreviewSecurityHeaders(request.response, policy: policy, fileName: fileName);
+    request.response.headers
+      ..set(HttpHeaders.etagHeader, etag)
+      ..set(HttpHeaders.acceptRangesHeader, 'bytes');
+
+    if (range != null) {
+      request.response.headers
+        ..set(HttpHeaders.contentRangeHeader, 'bytes ${range.start}-${range.end}/$fileSize')
+        ..set('content-length', '${range.length}');
+    } else {
+      request.response.headers.set('content-length', '$fileSize');
+    }
+
+    if (headOnly) {
+      await request.response.close();
+      return;
+    }
+
+    try {
+      if (isInline) {
+        final payload = range != null
+            ? Uint8List.sublistView(file.bytes!, range.start, range.end + 1)
+            : file.bytes!;
+        request.response.add(payload);
+      } else {
+        await request.response.addStream(
+          _openLargeFileStream(file.path!, start: range?.start ?? 0, end: range?.end),
+        );
+      }
+    } finally {
+      await request.response.close();
+    }
+  }
+
   Future<void> _handleUploadInit(HttpRequest request) async {
     if (!await _authorizeRequest(request)) {
       return;
+    }
+
+    if (_state!.permission == WebWorkspacePermission.readOnly) {
+      return await request.respondJson(
+        403,
+        body: {'message': 'Read-only mode: uploads and clipboard push are disabled.', 'reason': 'read_only'},
+      );
     }
 
     final Map<String, dynamic> body;
@@ -835,7 +1192,7 @@ class WebWorkspaceController {
       if (rawName is! String || rawSize is! int || rawSize < 0) {
         return await request.respondJson(400, message: 'Invalid file metadata.');
       }
-      final safeName = sanitizeWebReceiveFileName(rawName);
+      final safeName = sanitizeWorkspaceRelativePath(rawName);
       if (safeName == null) {
         return await request.respondJson(400, message: 'Invalid file name.');
       }
@@ -980,6 +1337,14 @@ class WebWorkspaceController {
       return null;
     }
 
+    if (_state!.permission == WebWorkspacePermission.readOnly) {
+      await request.respondJson(
+        403,
+        body: {'message': 'Read-only mode: uploads and clipboard push are disabled.', 'reason': 'read_only'},
+      );
+      return null;
+    }
+
     final fileId = request.uri.queryParameters['fileId'];
     final fileToken = request.uri.queryParameters['fileToken'];
     if (fileId == null || fileToken == null) {
@@ -1039,8 +1404,11 @@ class WebWorkspaceController {
         200,
         body: {
           'receivedBytes': snapshot.receivedBytes,
+          'totalReceivedBytes': snapshot.totalReceivedBytes,
+          'receivedRanges': snapshot.receivedRanges.map((r) => [r.start, r.end]).toList(),
           'expectedSize': snapshot.expectedSize,
           'chunkSize': kDefaultWebUploadChunkSize,
+          'maxConcurrentChunks': maxWebWorkspaceConcurrentChunks,
         },
       );
     } on ChunkedUploadBusyException catch (e) {
@@ -1104,16 +1472,25 @@ class WebWorkspaceController {
         await request.response.close();
       }
 
-      final receivedBytes = await _chunkedStore.appendChunkStream(
+      final totalReceivedBytes = await _chunkedStore.appendChunkStream(
         uploadId: latestItem.id,
         offset: offset,
         stream: request,
         maxChunkBytes: kDefaultWebUploadChunkSize,
         onChunkTooLarge: send413,
+        allowOutOfOrder: true,
+        onBytesCommitted: (newBytes) {
+          _updateState((s) => s.copyWith(totalBytesUp: s.totalBytesUp + newBytes));
+        },
       );
-      final deltaBytes = (receivedBytes - offset).clamp(0, kDefaultWebUploadChunkSize);
-      _updateState((s) => s.copyWith(totalBytesUp: s.totalBytesUp + deltaBytes));
-      return await request.respondJson(200, body: {'receivedBytes': receivedBytes});
+      final latestSnap = _chunkedStore.getStatus(latestItem.id);
+      return await request.respondJson(
+        200,
+        body: {
+          'receivedBytes': latestSnap?.receivedBytes ?? totalReceivedBytes,
+          'totalReceivedBytes': totalReceivedBytes,
+        },
+      );
     } on ChunkedUploadChunkTooLargeException {
       return;
     } on ChunkedUploadBusyException catch (e) {
@@ -1266,6 +1643,13 @@ class WebWorkspaceController {
       return;
     }
 
+    if (_state!.permission == WebWorkspacePermission.readOnly) {
+      return await request.respondJson(
+        403,
+        body: {'message': 'Read-only mode: uploads and clipboard push are disabled.', 'reason': 'read_only'},
+      );
+    }
+
     final Map<String, dynamic> body;
     final raw = await request.readStringBoundedOrRespond413(256 * 1024);
     if (raw == null) {
@@ -1340,6 +1724,7 @@ class WebWorkspaceController {
   Future<void> initializeWebWorkspace({
     List<CrossFile> initialFiles = const [],
     Duration? expiry = defaultWebWorkspaceExpiry,
+    WebWorkspacePermission permission = WebWorkspacePermission.bidirectional,
     bool autoCopyClipboard = true,
     bool autoAcceptUploads = true,
     String? pin,
@@ -1371,10 +1756,14 @@ class WebWorkspaceController {
       pin: pin,
       pinAttempts: const {},
       expiresAt: expiry != null ? DateTime.now().add(expiry) : null,
+      expiryDuration: expiry,
+      permission: permission,
       autoCopyClipboard: autoCopyClipboard,
       autoAcceptUploads: autoAcceptUploads,
       destinationDirectory: destDir,
       sharedFiles: shared,
+      kickedIps: const {},
+      kickedClientIds: const {},
     );
 
     server.setState(
@@ -1554,8 +1943,11 @@ class WebWorkspaceController {
         shortCodeGuard: const ShortCodeGuardState(),
         pinAttempts: const {},
         expiresAt: nextExpires,
+        expiryDuration: expiry ?? (nextExpires != null ? (current.expiryDuration ?? defaultWebWorkspaceExpiry) : null),
         receivedFiles: updatedReceived,
         connectedClients: const {},
+        kickedIps: const {},
+        kickedClientIds: const {},
       ),
     );
 
@@ -1595,11 +1987,116 @@ class WebWorkspaceController {
     _broadcastReceivedUpdated();
   }
 
+  void setPermission(WebWorkspacePermission permission) {
+    final current = _state;
+    if (current == null || current.permission == permission) {
+      return;
+    }
+    _updateState((s) => s.copyWith(permission: permission));
+    final updated = _state;
+    if (updated != null) {
+      _broadcastPolicyUpdated(updated, includeSharedFiles: true);
+    }
+  }
+
+  void setExpiry(Duration? expiry) {
+    final current = _state;
+    if (current == null) {
+      return;
+    }
+    _updateState(
+      (s) => s.copyWith(
+        expiryDuration: expiry,
+        expiresAt: expiry != null ? DateTime.now().add(expiry) : null,
+      ),
+    );
+    final updated = _state;
+    if (updated != null) {
+      _broadcastPolicyUpdated(updated);
+    }
+  }
+
+  Future<void> kickClient(String clientId) async {
+    final current = _state;
+    if (current == null) {
+      return;
+    }
+    final client = current.connectedClients[clientId];
+    if (client == null) {
+      return;
+    }
+
+    final targetSubs = _sseSubscribers.where((sub) => sub.clientId == clientId).toList();
+    for (final sub in targetSubs) {
+      _sseSubscribers.remove(sub);
+      sub.sendEvent('session_closed', {'reason': 'kicked'});
+      await sub.close();
+    }
+
+    final abortIds = <String>[];
+    final updatedReceived = Map<String, WebWorkspaceReceivedItem>.from(current.receivedFiles);
+    for (final entry in current.receivedFiles.entries) {
+      final item = entry.value;
+      if (item.senderIp == client.ip && (item.status == FileStatus.queue || item.status == FileStatus.sending)) {
+        abortIds.add(item.id);
+        final c = item.approvalHandler;
+        if (c != null && !c.isClosed) {
+          c.add(false);
+          await c.close();
+        }
+        updatedReceived[entry.key] = item.copyWith(
+          status: FileStatus.failed,
+          errorMessage: 'Disconnected by host',
+          approvalHandler: null,
+        );
+      }
+    }
+
+    _updateState((s) {
+      final nextClients = Map<String, WebWorkspaceClient>.from(s.connectedClients)..remove(clientId);
+      final nextKickedIps = Set<String>.from(s.kickedIps);
+      if (client.ip.isNotEmpty) {
+        nextKickedIps.add(client.ip);
+      }
+      final nextKickedIds = Set<String>.from(s.kickedClientIds)..add(clientId);
+      return s.copyWith(
+        connectedClients: nextClients,
+        kickedIps: nextKickedIps,
+        kickedClientIds: nextKickedIds,
+        receivedFiles: updatedReceived,
+      );
+    });
+
+    for (final id in abortIds) {
+      await _chunkedStore.abort(id);
+    }
+
+    _broadcastSse('clients_updated', {'connectedCount': _state?.connectedClients.length ?? 0});
+    if (abortIds.isNotEmpty) {
+      _broadcastReceivedUpdated();
+    }
+  }
+
+  void _broadcastPolicyUpdated(WebWorkspaceState s, {bool includeSharedFiles = false}) {
+    final shared = s.permission == WebWorkspacePermission.uploadOnly
+        ? const <Map<String, dynamic>>[]
+        : s.sharedFiles.values.map((f) => f.toJsonSummary()).toList();
+    _broadcastSse('policy_updated', {
+      'expiresAtMs': s.expiresAt?.millisecondsSinceEpoch,
+      'serverNowMs': DateTime.now().millisecondsSinceEpoch,
+      'permission': s.permission.name,
+      if (includeSharedFiles) 'sharedFiles': shared,
+    });
+  }
+
   void _broadcastSharedUpdated() {
     final s = _state;
     if (s == null) return;
+    final shared = s.permission == WebWorkspacePermission.uploadOnly
+        ? const <Map<String, dynamic>>[]
+        : s.sharedFiles.values.map((f) => f.toJsonSummary()).toList();
     _broadcastSse('shared_updated', {
-      'sharedFiles': s.sharedFiles.values.map((f) => f.toJsonSummary()).toList(),
+      'sharedFiles': shared,
       'totalBytesDown': s.totalBytesDown,
     });
   }

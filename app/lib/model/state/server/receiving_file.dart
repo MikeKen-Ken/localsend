@@ -13,6 +13,7 @@ class ReceivingFile with ReceivingFileMappable {
   final String? path; // when finished
   final bool savedToGallery; // when finished
   final String? errorMessage; // when status == failed
+  final bool instantSkipped;
 
   const ReceivingFile({
     required this.file,
@@ -22,5 +23,6 @@ class ReceivingFile with ReceivingFileMappable {
     required this.path,
     required this.savedToGallery,
     required this.errorMessage,
+    this.instantSkipped = false,
   });
 }

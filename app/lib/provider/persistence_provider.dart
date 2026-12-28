@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:collection/collection.dart';
 import 'package:common/constants.dart';
 import 'package:common/model/device.dart';
+import 'package:common/model/file_conflict_strategy.dart';
 import 'package:common/model/stored_security_context.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -19,6 +20,7 @@ import 'package:localsend_app/util/native/autostart_helper.dart';
 import 'package:localsend_app/util/native/context_menu_helper.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/security_helper.dart';
+import 'package:localsend_app/util/send_ignore.dart';
 import 'package:localsend_app/util/shared_preferences/shared_preferences_file.dart';
 import 'package:localsend_app/util/shared_preferences/shared_preferences_portable.dart';
 import 'package:localsend_app/util/ui/animations_status.dart';
@@ -172,6 +174,8 @@ const _shareViaLinkAutoAccept = 'ls_share_via_link_auto_accept';
 const _autoCopyTextFromFavorites = 'ls_auto_copy_text_from_favorites';
 const _qrShareMaxUses = 'ls_qr_share_max_uses';
 const _advancedSettingsKey = 'ls_advanced_settings';
+const _conflictStrategyKey = 'ls_conflict_strategy';
+const _sendIgnorePatternsKey = 'ls_send_ignore_patterns';
 
 /// 0 = unlimited, otherwise the max number of QR share uses.
 const defaultQrShareMaxUses = 1;
@@ -186,6 +190,9 @@ class PersistenceService {
   final bool isFirstAppStart;
 
   PersistenceService._(this._prefs, this.isFirstAppStart);
+
+  @visibleForTesting
+  PersistenceService.forTest(this._prefs, {this.isFirstAppStart = false});
 
   static Future<PersistenceService> initialize({
     required bool supportsDynamicColors,
@@ -705,6 +712,41 @@ class PersistenceService {
     } else {
       await _prefs.setString(_avatarUrl, avatarUrl);
     }
+  }
+
+  FileConflictStrategy getConflictStrategy() {
+    try {
+      final raw = _prefs.getString(_conflictStrategyKey);
+      if (raw == null) {
+        return FileConflictStrategy.rename;
+      }
+      return FileConflictStrategy.values.firstWhereOrNull((v) => v.name == raw) ?? FileConflictStrategy.rename;
+    } catch (_) {
+      return FileConflictStrategy.rename;
+    }
+  }
+
+  Future<void> setConflictStrategy(FileConflictStrategy strategy) async {
+    await _prefs.setString(_conflictStrategyKey, strategy.name);
+  }
+
+  List<String> getSendIgnorePatterns() {
+    try {
+      final stored = _prefs.getStringList(_sendIgnorePatternsKey);
+      if (stored == null) {
+        return kDefaultIgnorePatterns;
+      }
+      return List<String>.unmodifiable(
+        stored.map((e) => e.trim()).where((e) => e.isNotEmpty),
+      );
+    } catch (_) {
+      return kDefaultIgnorePatterns;
+    }
+  }
+
+  Future<void> setSendIgnorePatterns(List<String> patterns) async {
+    final cleaned = patterns.map((e) => e.trim()).where((e) => e.isNotEmpty).toList(growable: false);
+    await _prefs.setStringList(_sendIgnorePatternsKey, cleaned);
   }
 
   Future<void> clear() async {

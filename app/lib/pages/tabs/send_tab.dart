@@ -85,7 +85,7 @@ class SendTab extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 14),
-                if (vm.selectedFiles.isEmpty) ...[
+                if (vm.selectedFiles.isEmpty && vm.emptyDirectories.isEmpty) ...[
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: _horizontalPadding),
                     child: Text(
@@ -159,6 +159,13 @@ class SendTab extends StatelessWidget {
                           const SizedBox(height: 5),
                           Text(t.sendTab.selection.files(files: vm.selectedFiles.length)),
                           Text(t.sendTab.selection.size(size: vm.selectedFiles.fold(0, (prev, curr) => prev + curr.size).asReadableFileSize)),
+                          if (vm.emptyDirectories.isNotEmpty)
+                            Text(
+                              t.progressPage.emptyDirectoriesCount(n: vm.emptyDirectories.length),
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                              ),
+                            ),
                           const SizedBox(height: 10),
                           SelectedFilesPreview(files: vm.selectedFiles),
                           const SizedBox(height: 10),
@@ -1035,6 +1042,8 @@ extension on SessionStatus {
         return t.sendPage.tooManyAttempts;
       case SessionStatus.sending:
         return null;
+      case SessionStatus.paused:
+        return t.progressPage.paused;
       case SessionStatus.finished:
         return t.general.finished;
       case SessionStatus.finishedWithErrors:

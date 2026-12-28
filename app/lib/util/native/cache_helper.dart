@@ -22,56 +22,66 @@ class ClearCacheAction extends AsyncGlobalAction {
   @override
   Future<void> reduce() async {
     // The token statement must be outside the lambda because it must be executed on the root isolate.
-    final token = ServicesBinding.rootIsolateToken!;
+    final token = ServicesBinding.rootIsolateToken;
+    if (token == null) {
+      return;
+    }
     await Isolate.run(() => _clear(token));
+  }
+}
+
+Future<void> _runSafeClearStep(String label, Future<void> Function() step) async {
+  try {
+    await step();
+  } catch (e) {
+    _logger.warning('Failed to clear $label: $e');
   }
 }
 
 Future<void> _clear(RootIsolateToken token) async {
   initLogger(Level.ALL);
-  BackgroundIsolateBinaryMessenger.ensureInitialized(token);
-
-  final futures = (
-    FilePicker.platform.clearTemporaryFiles(),
-    PhotoManager.clearFileCache(),
-    checkPlatform([TargetPlatform.iOS, TargetPlatform.android])
-        ? getTemporaryDirectory().then((cacheDir) {
-            cacheDir.list().listen((event) {
-              if (event is File) {
-                event.delete().then((_) {}).catchError((error) {
-                  _logger.warning('Failed to delete file: $error');
-                });
-              }
-            });
-          })
-        : Future.value(),
-    checkPlatform([TargetPlatform.iOS])
-        ? PathProviderFoundation()
-              .getContainerPath(
-                appGroupIdentifier: 'group.org.localsend.localsendApp',
-              )
-              .then((directoryPath) async {
-                if (directoryPath == null) {
-                  _logger.warning('Failed to get app group directory');
-                  return;
-                }
-
-                final directory = Directory(directoryPath);
-
-                // delete contents of the directory (only files, not directories)
-                await for (final entry in directory.list(recursive: false, followLinks: false)) {
-                  if (entry is File && !entry.path.fileName.startsWith('.')) {
-                    _logger.info('Deleting ${entry.path}');
-                    entry.deleteSync();
-                  }
-                }
-              })
-        : Future.value(),
-  ).wait;
-
   try {
-    await futures;
+    BackgroundIsolateBinaryMessenger.ensureInitialized(token);
   } catch (e) {
-    _logger.warning('Failed to clear cache: $e');
+    _logger.warning('Failed to initialize background binary messenger: $e');
+    return;
   }
+
+  await (
+    _runSafeClearStep('file_picker temp files', () => FilePicker.platform.clearTemporaryFiles()),
+    _runSafeClearStep('photo_manager cache', () => PhotoManager.clearFileCache()),
+    checkPlatform([TargetPlatform.iOS, TargetPlatform.android])
+        ? _runSafeClearStep('temp directory', () async {
+            final cacheDir = await getTemporaryDirectory();
+            await for (final event in cacheDir.list()) {
+              if (event is File) {
+                try {
+                  await event.delete();
+                } catch (error) {
+                  _logger.warning('Failed to delete file: $error');
+                }
+              }
+            }
+          })
+        : Future<void>.value(),
+    checkPlatform([TargetPlatform.iOS])
+        ? _runSafeClearStep('iOS app group directory', () async {
+            final directoryPath = await PathProviderFoundation().getContainerPath(
+              appGroupIdentifier: 'group.org.localsend.localsendApp',
+            );
+            if (directoryPath == null) {
+              _logger.warning('Failed to get app group directory');
+              return;
+            }
+
+            final directory = Directory(directoryPath);
+            await for (final entry in directory.list(recursive: false, followLinks: false)) {
+              if (entry is File && !entry.path.fileName.startsWith('.')) {
+                _logger.info('Deleting ${entry.path}');
+                entry.deleteSync();
+              }
+            }
+          })
+        : Future<void>.value(),
+  ).wait;
 }

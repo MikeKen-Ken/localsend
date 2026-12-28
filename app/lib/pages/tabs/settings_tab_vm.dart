@@ -16,6 +16,7 @@ class SettingsTabVm with SettingsTabVmMappable {
   final TextEditingController portController;
   final TextEditingController timeoutController;
   final TextEditingController multicastController;
+  final TextEditingController ignoreRulesController;
 
   final SettingsState settings;
   final ServerState? serverState;
@@ -44,6 +45,7 @@ class SettingsTabVm with SettingsTabVmMappable {
     required this.portController,
     required this.timeoutController,
     required this.multicastController,
+    required this.ignoreRulesController,
     required this.settings,
     required this.serverState,
     required this.deviceInfo,
