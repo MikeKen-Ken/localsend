@@ -89,12 +89,12 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "Tien Do Nam" "\0"
+            VALUE "CompanyName", "PulseDrop" "\0"
             VALUE "FileDescription", "PulseDrop" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "localsend_app" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2022-2024 Tien Do Nam. All rights reserved." "\0"
-            VALUE "OriginalFilename", "localsend_app.exe" "\0"
+            VALUE "InternalName", "pulsedrop" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2022-2026 PulseDrop Contributors. All rights reserved." "\0"
+            VALUE "OriginalFilename", "pulsedrop.exe" "\0"
             VALUE "ProductName", "PulseDrop" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
