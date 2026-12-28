@@ -21,7 +21,7 @@ if (-not $makeAppx) {
     $makeAppxPath = $makeAppx.Source
 }
 
-$output = Join-Path $repoRoot "app\windows\localsend_msix_helper.msix"
+$output = Join-Path $repoRoot "app\windows\pulsedrop_msix_helper.msix"
 $msixDir = Join-Path $repoRoot "msix"
 
 & $makeAppxPath pack /o /d $msixDir /nv /p $output
