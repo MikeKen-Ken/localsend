@@ -17,6 +17,7 @@ import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/network/server/controller/web_workspace_controller.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/progress_provider.dart';
+import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/util/determine_image_type.dart';
 import 'package:localsend_app/util/file_path_helper.dart';
 import 'package:localsend_app/util/file_size_helper.dart';
@@ -26,6 +27,7 @@ import 'package:localsend_app/util/native/cross_file_converters.dart';
 import 'package:localsend_app/util/native/open_file.dart';
 import 'package:localsend_app/util/native/open_folder.dart';
 import 'package:localsend_app/util/native/pick_directory_path.dart';
+import 'package:localsend_app/util/send_ignore.dart';
 import 'package:localsend_app/util/ui/nav_bar_padding.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
 import 'package:localsend_app/widget/custom_basic_appbar.dart';
@@ -164,15 +166,45 @@ class _WebWorkspacePageState extends State<WebWorkspacePage> with Refena, Single
   }
 
   Future<List<CrossFile>> _collectDirectoryFiles(String directoryPath) async {
+    List<String> defaultIgnorePatterns = kDefaultIgnorePatterns;
+    try {
+      defaultIgnorePatterns = ref.read(settingsProvider).sendIgnorePatterns;
+    } catch (_) {}
+
     final results = <CrossFile>[];
     final dirName = p.basename(directoryPath);
+    final sendIgnore = SendIgnore(initialPatterns: defaultIgnorePatterns);
     try {
+      final entities = <FileSystemEntity>[];
       await for (final entity in Directory(directoryPath).list(recursive: true, followLinks: false)) {
+        entities.add(entity);
+      }
+      entities.sort((a, b) => a.path.length.compareTo(b.path.length));
+
+      for (final entity in entities) {
+        if (entity is File && sendIgnore.isIgnoreFile(p.basename(entity.path))) {
+          final innerRelative = p.relative(entity.path, from: directoryPath).replaceAll('\\', '/');
+          try {
+            sendIgnore.loadIgnoreContent(
+              parentPath: innerRelative.contains('/') ? p.dirname(innerRelative) : null,
+              ignoreContents: await entity.readAsLines(),
+            );
+          } catch (_) {}
+        }
+      }
+
+      for (final entity in entities) {
         if (entity is! File) {
           continue;
         }
         try {
+          if (sendIgnore.isIgnoreFile(p.basename(entity.path))) {
+            continue;
+          }
           final inner = p.relative(entity.path, from: directoryPath).replaceAll('\\', '/');
+          if (sendIgnore.isIgnored(inner)) {
+            continue;
+          }
           final relName = '$dirName/$inner';
           results.add(
             CrossFile(
@@ -434,6 +466,18 @@ class _WebWorkspacePageState extends State<WebWorkspacePage> with Refena, Single
                         ref.notifier(serverProvider).setWebWorkspacePin(newPin.trim());
                       }
                     },
+                    onChangeExpiry: (expiry) => ref.notifier(serverProvider).setWebWorkspaceExpiry(expiry),
+                    onChangePermission: (perm) => ref.notifier(serverProvider).setWebWorkspacePermission(perm),
+                    onKickClient: (clientId) async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      await ref.notifier(serverProvider).kickWebWorkspaceClient(clientId);
+                      if (!mounted) {
+                        return;
+                      }
+                      messenger.showSnackBar(
+                        SnackBar(content: Text(t.webWorkspacePage.kickedToast)),
+                      );
+                    },
                     onToggleAutoAcceptUploads: (v) => ref.notifier(serverProvider).setWebWorkspaceAutoAcceptUploads(v),
                     onToggleAutoCopyClipboard: (v) => ref.notifier(serverProvider).setWebWorkspaceAutoCopyClipboard(v),
                     onAddFiles: _pickFiles,
@@ -476,6 +520,9 @@ class WebWorkspaceBody extends StatelessWidget {
   final VoidCallback onResetLink;
   final VoidCallback onStopWorkspace;
   final Future<void> Function(bool enabled) onTogglePin;
+  final ValueChanged<Duration?>? onChangeExpiry;
+  final ValueChanged<WebWorkspacePermission>? onChangePermission;
+  final Future<void> Function(String clientId)? onKickClient;
   final ValueChanged<bool> onToggleAutoAcceptUploads;
   final ValueChanged<bool> onToggleAutoCopyClipboard;
   final VoidCallback onAddFiles;
@@ -506,6 +553,9 @@ class WebWorkspaceBody extends StatelessWidget {
     required this.onResetLink,
     required this.onStopWorkspace,
     required this.onTogglePin,
+    this.onChangeExpiry,
+    this.onChangePermission,
+    this.onKickClient,
     required this.onToggleAutoAcceptUploads,
     required this.onToggleAutoCopyClipboard,
     required this.onAddFiles,
@@ -554,6 +604,9 @@ class WebWorkspaceBody extends StatelessWidget {
       onResetLink: onResetLink,
       onStopWorkspace: onStopWorkspace,
       onTogglePin: onTogglePin,
+      onChangeExpiry: onChangeExpiry,
+      onChangePermission: onChangePermission,
+      onKickClient: onKickClient,
     );
 
     Widget buildTabsPanel({required bool isNarrowNested}) => _WorkspaceTabsPanel(
@@ -636,6 +689,9 @@ class _ConnectionPanel extends StatelessWidget {
   final VoidCallback onResetLink;
   final VoidCallback onStopWorkspace;
   final Future<void> Function(bool enabled) onTogglePin;
+  final ValueChanged<Duration?>? onChangeExpiry;
+  final ValueChanged<WebWorkspacePermission>? onChangePermission;
+  final Future<void> Function(String clientId)? onKickClient;
 
   const _ConnectionPanel({
     required this.state,
@@ -650,6 +706,9 @@ class _ConnectionPanel extends StatelessWidget {
     required this.onResetLink,
     required this.onStopWorkspace,
     required this.onTogglePin,
+    this.onChangeExpiry,
+    this.onChangePermission,
+    this.onKickClient,
   });
 
   @override
@@ -797,6 +856,126 @@ class _ConnectionPanel extends StatelessWidget {
               value: state.pin != null,
               onChanged: onTogglePin,
             ),
+            const SizedBox(height: 8),
+            Text(
+              t.webWorkspacePage.expiryLabel,
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                ChoiceChip(
+                  key: const ValueKey('workspace-expiry-30m'),
+                  label: Text(t.webWorkspacePage.expiry30m),
+                  selected: state.expiresAt != null && state.expiryDuration == const Duration(minutes: 30),
+                  onSelected: (_) => onChangeExpiry?.call(const Duration(minutes: 30)),
+                  visualDensity: VisualDensity.compact,
+                ),
+                ChoiceChip(
+                  key: const ValueKey('workspace-expiry-2h'),
+                  label: Text(t.webWorkspacePage.expiry2h),
+                  selected: state.expiresAt != null &&
+                      (state.expiryDuration == const Duration(hours: 2) || state.expiryDuration == null),
+                  onSelected: (_) => onChangeExpiry?.call(const Duration(hours: 2)),
+                  visualDensity: VisualDensity.compact,
+                ),
+                ChoiceChip(
+                  key: const ValueKey('workspace-expiry-manual'),
+                  label: Text(t.webWorkspacePage.expiryManual),
+                  selected: state.expiresAt == null,
+                  onSelected: (_) => onChangeExpiry?.call(null),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              t.webWorkspacePage.permissionLabel,
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                ChoiceChip(
+                  key: const ValueKey('workspace-perm-bidirectional'),
+                  label: Text(t.webWorkspacePage.permBidirectional),
+                  selected: state.permission == WebWorkspacePermission.bidirectional,
+                  onSelected: (_) => onChangePermission?.call(WebWorkspacePermission.bidirectional),
+                  visualDensity: VisualDensity.compact,
+                ),
+                ChoiceChip(
+                  key: const ValueKey('workspace-perm-readOnly'),
+                  label: Text(t.webWorkspacePage.permReadOnly),
+                  selected: state.permission == WebWorkspacePermission.readOnly,
+                  onSelected: (_) => onChangePermission?.call(WebWorkspacePermission.readOnly),
+                  visualDensity: VisualDensity.compact,
+                ),
+                ChoiceChip(
+                  key: const ValueKey('workspace-perm-uploadOnly'),
+                  label: Text(t.webWorkspacePage.permUploadOnly),
+                  selected: state.permission == WebWorkspacePermission.uploadOnly,
+                  onSelected: (_) => onChangePermission?.call(WebWorkspacePermission.uploadOnly),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ],
+            ),
+            if (state.connectedClients.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                t.webWorkspacePage.connectedClientsTitle(n: state.connectedClients.length),
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 6),
+              for (final client in state.connectedClients.values)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.smartphone, size: 16),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                client.deviceInfo,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+                              ),
+                              Text(
+                                client.ip,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.labelSmall?.copyWith(color: colorScheme.onSurfaceVariant),
+                              ),
+                            ],
+                          ),
+                        ),
+                        TextButton(
+                          key: ValueKey('workspace-kick-${client.clientId}'),
+                          onPressed: () => onKickClient?.call(client.clientId),
+                          style: TextButton.styleFrom(
+                            foregroundColor: colorScheme.error,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          child: Text(t.webWorkspacePage.kickClient),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,

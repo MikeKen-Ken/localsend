@@ -25,6 +25,7 @@ import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/native/share_file.dart';
 import 'package:localsend_app/util/native/taskbar_helper.dart';
 import 'package:localsend_app/util/transfer_overlay.dart';
+import 'package:localsend_app/util/ui/animations_status.dart';
 import 'package:localsend_app/util/ui/nav_bar_padding.dart';
 import 'package:localsend_app/widget/custom_basic_appbar.dart';
 import 'package:localsend_app/widget/custom_progress_bar.dart';
@@ -131,7 +132,8 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
   }
 
   Future<bool> _askCancelConfirmation(SessionStatus status) async {
-    final bool result = switch (status == SessionStatus.sending) {
+    final bool isActive = status == SessionStatus.sending || status == SessionStatus.paused;
+    final bool result = switch (isActive) {
       true => (await context.pushBottomSheet(() => const CancelSessionDialog())) == true,
       false => true,
     };
@@ -140,13 +142,13 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
       final sendState = ref.read(sendProvider)[widget.sessionId];
 
       if (receiveSession != null) {
-        if (receiveSession.status == SessionStatus.sending) {
+        if (receiveSession.status == SessionStatus.sending || receiveSession.status == SessionStatus.paused) {
           ref.notifier(serverProvider).cancelSession();
         } else {
           ref.notifier(serverProvider).closeSession();
         }
       } else if (sendState != null) {
-        if (sendState.status == SessionStatus.sending) {
+        if (sendState.status == SessionStatus.sending || sendState.status == SessionStatus.paused) {
           ref.notifier(sendProvider).cancelSession(widget.sessionId);
         } else {
           ref.notifier(sendProvider).closeSession(widget.sessionId);
@@ -438,6 +440,7 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
 
                 final fileStatus = receiveEntry?.status ?? sendEntry?.status ?? FileStatus.queue;
                 final savedToGallery = receiveEntry?.savedToGallery ?? false;
+                final isInstantSkipped = (receiveEntry?.instantSkipped ?? false) || (sendEntry?.instantSkipped ?? false);
 
                 final String? filePath;
                 if (receiveEntry != null && fileStatus == FileStatus.finished && !savedToGallery) {
@@ -504,6 +507,8 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                                   child: Consumer(
                                     builder: (context, ref) => CustomProgressBar(
                                       progress: ref.watch(progressProvider).getProgress(sessionId: widget.sessionId, fileId: file.id),
+                                      useBrandGradient: true,
+                                      showShimmer: status == SessionStatus.sending,
                                     ),
                                   ),
                                 )
@@ -512,8 +517,17 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                                   children: [
                                     Flexible(
                                       child: Text(
-                                        savedToGallery ? t.progressPage.savedToGallery : fileStatus.label,
-                                        style: TextStyle(color: fileStatus.getColor(context), height: 1),
+                                        savedToGallery
+                                            ? t.progressPage.savedToGallery
+                                            : (fileStatus == FileStatus.skipped && isInstantSkipped
+                                                ? t.progressPage.instantSkipped
+                                                : fileStatus.label),
+                                        style: TextStyle(
+                                          color: fileStatus == FileStatus.skipped && isInstantSkipped
+                                              ? Theme.of(context).colorScheme.primary
+                                              : fileStatus.getColor(context),
+                                          height: 1,
+                                        ),
                                       ),
                                     ),
                                     if (errorMessage != null) ...[
@@ -627,16 +641,28 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Text(
-                                    status.getLabel(
-                                      remainingTime: _remainingTime ?? '-',
-                                    ),
-                                    style: PulseTypography.tabular(const TextStyle(fontSize: 20)),
+                                  Row(
+                                    children: [
+                                      if (status == SessionStatus.finished) ...[
+                                        const _CompletionPulseCheckmark(),
+                                        const SizedBox(width: 8),
+                                      ],
+                                      Expanded(
+                                        child: Text(
+                                          status.getLabel(
+                                            remainingTime: _remainingTime ?? '-',
+                                          ),
+                                          style: PulseTypography.tabular(const TextStyle(fontSize: 20)),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                   const SizedBox(height: 5),
                                   CustomProgressBar(
                                     progress: totalBytes == 0 ? 0 : currBytes / totalBytes,
                                     borderRadius: 5,
+                                    useBrandGradient: true,
+                                    showShimmer: status == SessionStatus.sending,
                                   ),
                                   const SizedBox(height: 6),
                                   Text(
@@ -656,6 +682,21 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                                       ),
                                     ),
                                   ),
+                                  if ((receiveSession?.emptyDirectories.isNotEmpty ?? false) ||
+                                      (sendSession?.emptyDirectories.isNotEmpty ?? false)) ...[
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      t.progressPage.emptyDirectoriesCount(
+                                        n: receiveSession?.emptyDirectories.length ??
+                                            sendSession?.emptyDirectories.length ??
+                                            0,
+                                      ),
+                                      key: const ValueKey('progress-empty-dirs-label'),
+                                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
                                   AnimatedCrossFade(
                                     crossFadeState: _advanced ? CrossFadeState.showSecond : CrossFadeState.showFirst,
                                     duration: const Duration(milliseconds: 200),
@@ -752,6 +793,26 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                                   icon: const Icon(Icons.info),
                                   label: Text(_advanced ? t.general.hide : t.general.advanced),
                                 ),
+                                if (sendSession != null && status == SessionStatus.sending)
+                                  TextButton.icon(
+                                    key: const ValueKey('progress-pause-btn'),
+                                    style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
+                                    onPressed: () async {
+                                      await ref.notifier(sendProvider).pauseSession(widget.sessionId);
+                                    },
+                                    icon: const Icon(Icons.pause_rounded),
+                                    label: Text(t.general.pause),
+                                  ),
+                                if (sendSession != null && status == SessionStatus.paused)
+                                  TextButton.icon(
+                                    key: const ValueKey('progress-resume-btn'),
+                                    style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.primary),
+                                    onPressed: () async {
+                                      await ref.notifier(sendProvider).resumeSession(widget.sessionId);
+                                    },
+                                    icon: const Icon(Icons.play_arrow_rounded),
+                                    label: Text(t.general.resume),
+                                  ),
                                 if (status == SessionStatus.finishedWithErrors && hasFailedFiles)
                                   TextButton.icon(
                                     style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
@@ -764,9 +825,15 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                                 TextButton.icon(
                                   style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
                                   onPressed: () => _exit(closeSession: true),
-                                  icon: Icon(status == SessionStatus.sending ? Icons.close : Icons.check_circle),
+                                  icon: Icon(
+                                    (status == SessionStatus.sending || status == SessionStatus.paused)
+                                        ? Icons.close
+                                        : Icons.check_circle,
+                                  ),
                                   label: Text(
-                                    status == SessionStatus.sending ? t.general.cancel : t.general.done,
+                                    (status == SessionStatus.sending || status == SessionStatus.paused)
+                                        ? t.general.cancel
+                                        : t.general.done,
                                   ),
                                 ),
                               ],
@@ -834,6 +901,8 @@ extension on SessionStatus {
         return t.progressPage.total.title.sending(
           time: remainingTime,
         );
+      case SessionStatus.paused:
+        return t.progressPage.paused;
       case SessionStatus.finished:
         return t.general.finished;
       case SessionStatus.finishedWithErrors:
@@ -845,5 +914,97 @@ extension on SessionStatus {
       default:
         return '';
     }
+  }
+}
+
+class _CompletionPulseCheckmark extends StatefulWidget {
+  const _CompletionPulseCheckmark();
+
+  @override
+  State<_CompletionPulseCheckmark> createState() => _CompletionPulseCheckmarkState();
+}
+
+class _CompletionPulseCheckmarkState extends State<_CompletionPulseCheckmark> with SingleTickerProviderStateMixin {
+  AnimationController? _controller;
+  bool _started = false;
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.pulseTokens;
+    final animationsEnabled = tryWatchAnimationEnabled(context, fallback: false);
+
+    if (animationsEnabled && !_started) {
+      _started = true;
+      _controller ??= AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 650),
+      );
+      unawaited(_controller!.forward());
+    }
+
+    final checkIcon = ShaderMask(
+      shaderCallback: (bounds) => tokens.brandGradient.createShader(bounds),
+      blendMode: BlendMode.srcIn,
+      child: const Icon(
+        Icons.check_circle_rounded,
+        size: 26,
+        color: Colors.white,
+      ),
+    );
+
+    if (!animationsEnabled || _controller == null) {
+      return SizedBox(
+        key: const ValueKey('progress-completion-checkmark'),
+        width: 28,
+        height: 28,
+        child: Center(child: checkIcon),
+      );
+    }
+
+    return AnimatedBuilder(
+      key: const ValueKey('progress-completion-checkmark'),
+      animation: _controller!,
+      builder: (context, child) {
+        final v = _controller!.value;
+        final ringScale = 0.8 + Curves.easeOutCubic.transform(v) * 0.75;
+        final ringAlpha = (1.0 - Curves.easeOutCubic.transform(v)).clamp(0.0, 1.0) * 0.65;
+        final iconScale = Curves.easeOutBack.transform(v.clamp(0.0, 1.0));
+        return SizedBox(
+          width: 28,
+          height: 28,
+          child: Stack(
+            alignment: Alignment.center,
+            clipBehavior: Clip.none,
+            children: [
+              Transform.scale(
+                scale: ringScale,
+                child: Container(
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: tokens.accentCyan.withValues(alpha: ringAlpha),
+                      width: 2.5,
+                    ),
+                  ),
+                ),
+              ),
+              Transform.scale(
+                scale: iconScale,
+                child: child,
+              ),
+            ],
+          ),
+        );
+      },
+      child: checkIcon,
+    );
   }
 }

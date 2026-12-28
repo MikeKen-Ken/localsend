@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:bitsdojo_window/bitsdojo_window.dart';
 import 'package:common/constants.dart';
 import 'package:common/model/device.dart';
+import 'package:common/model/file_conflict_strategy.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:localsend_app/config/theme.dart';
@@ -134,8 +135,9 @@ class SettingsTab extends StatelessWidget {
                             ),
                           ),
                         ],
-                        if (vm.advanced && checkPlatform([TargetPlatform.windows])) ...[
+                        if (checkPlatform([TargetPlatform.windows])) ...[
                           _BooleanEntry(
+                            key: const ValueKey('settings-windows-context-menu'),
                             label: t.settingsTab.general.showInContextMenu,
                             value: vm.showInContextMenu,
                             onChanged: (_) => vm.onToggleShowInContextMenu(context),
@@ -269,12 +271,75 @@ class SettingsTab extends StatelessWidget {
                           await ref.notifier(settingsProvider).setSaveToHistory(b);
                         },
                       ),
+                      _SettingsEntry(
+                        label: t.settingsTab.receive.conflictStrategy,
+                        trailingWidth: 196,
+                        child: KeyedSubtree(
+                          key: const ValueKey('settings-conflict-strategy-dropdown'),
+                          child: CustomDropdownButton<FileConflictStrategy>(
+                            value: vm.settings.conflictStrategy,
+                            items: FileConflictStrategy.values.map((strategy) {
+                              final label = switch (strategy) {
+                                FileConflictStrategy.rename => t.settingsTab.receive.conflictOptions.rename,
+                                FileConflictStrategy.overwrite => t.settingsTab.receive.conflictOptions.overwrite,
+                                FileConflictStrategy.skipIfSha256Match => t.settingsTab.receive.conflictOptions.skipIfSha256Match,
+                              };
+                              return DropdownMenuItem(
+                                value: strategy,
+                                alignment: Alignment.center,
+                                child: Text(
+                                  label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              );
+                            }).toList(),
+                            onChanged: (strategy) async {
+                              await ref.notifier(settingsProvider).setConflictStrategy(strategy);
+                            },
+                          ),
+                        ),
+                      ),
                     ],
                   ),
-                  if (vm.advanced)
-                    _SettingsSection(
-                      title: t.settingsTab.send.title,
-                      children: [
+                  _SettingsSection(
+                    title: t.settingsTab.send.title,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 15),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(t.settingsTab.send.ignoreRulesTitle),
+                                ),
+                                TextButton.icon(
+                                  key: const ValueKey('settings-ignore-rules-reset'),
+                                  onPressed: () async {
+                                    await ref.notifier(settingsTabControllerProvider).resetIgnoreRulesToDefaults();
+                                  },
+                                  icon: const Icon(Icons.restore_rounded, size: 18),
+                                  label: Text(t.settingsTab.send.ignoreRulesReset),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            TextField(
+                              key: const ValueKey('settings-ignore-rules-field'),
+                              controller: vm.ignoreRulesController,
+                              decoration: InputDecoration(
+                                hintText: t.settingsTab.send.ignoreRulesHint,
+                              ),
+                              onChanged: (raw) async {
+                                await ref.notifier(settingsTabControllerProvider).onIgnoreRulesChanged(raw);
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (vm.advanced)
                         _BooleanEntry(
                           label: t.settingsTab.send.shareViaLinkAutoAccept,
                           value: vm.settings.shareViaLinkAutoAccept,
@@ -282,8 +347,8 @@ class SettingsTab extends StatelessWidget {
                             await ref.notifier(settingsProvider).setShareViaLinkAutoAccept(b);
                           },
                         ),
-                      ],
-                    ),
+                    ],
+                  ),
                   _SettingsSection(
                     title: t.settingsTab.network.title,
                     children: [
@@ -685,6 +750,7 @@ class _BooleanEntry extends StatelessWidget {
   final ValueChanged<bool> onChanged;
 
   const _BooleanEntry({
+    super.key,
     required this.label,
     required this.value,
     required this.onChanged,

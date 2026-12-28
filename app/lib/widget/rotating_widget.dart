@@ -1,5 +1,7 @@
-import 'package:common/util/sleep.dart';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:localsend_app/util/ui/animations_status.dart';
 
 class RotatingWidget extends StatefulWidget {
   final Duration duration;
@@ -19,49 +21,70 @@ class RotatingWidget extends StatefulWidget {
   State<RotatingWidget> createState() => RotatingWidgetState();
 }
 
-class RotatingWidgetState extends State<RotatingWidget> {
-  static const _fps = 30;
-  static const _tickDuration = 1000 ~/ _fps; // in milliseconds
-  static const _maxRadians = 6.28; // 360 degrees in radians
-  double _angle = 0; // in radians
-  double _anglePerTick = 0;
+class RotatingWidgetState extends State<RotatingWidget> with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late Animation<double> _turnsAnimation;
+  bool _isSpinning = false;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _updateAnglePerTick();
-      _loop();
-    });
+    _controller = AnimationController(
+      vsync: this,
+      duration: widget.duration,
+    );
+    _updateTurnsAnimation();
   }
 
-  void _updateAnglePerTick() {
-    _anglePerTick = _maxRadians / (widget.duration.inMilliseconds / _tickDuration);
-    if (widget.reverse) {
-      _anglePerTick = -_anglePerTick;
+  void _updateTurnsAnimation() {
+    _turnsAnimation = Tween<double>(
+      begin: 0,
+      end: widget.reverse ? -1.0 : 1.0,
+    ).animate(_controller);
+  }
+
+  void _syncSpinning(bool shouldSpin) {
+    if (shouldSpin == _isSpinning) {
+      return;
     }
-  }
-
-  /// This loop has a much greater performance than using [AnimationController].
-  void _loop() async {
-    while (true) {
-      await sleepAsync(_tickDuration);
-      if (!mounted) {
-        return;
-      }
-      if (!widget.spinning) {
-        continue;
-      }
-      setState(() {
-        _angle = (_angle + _anglePerTick) % _maxRadians;
-      });
+    _isSpinning = shouldSpin;
+    if (shouldSpin) {
+      unawaited(_controller.repeat());
+    } else {
+      _controller.stop();
     }
   }
 
   @override
+  void didUpdateWidget(covariant RotatingWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.duration != oldWidget.duration) {
+      _controller.duration = widget.duration;
+      if (_isSpinning) {
+        unawaited(_controller.repeat());
+      }
+    }
+    if (widget.reverse != oldWidget.reverse) {
+      _updateTurnsAnimation();
+    }
+    if (!widget.spinning && _isSpinning) {
+      _syncSpinning(false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return Transform.rotate(
-      angle: _angle,
+    final animationsEnabled = tryWatchAnimationEnabled(context, fallback: true);
+    _syncSpinning(widget.spinning && animationsEnabled);
+
+    return RotationTransition(
+      turns: _turnsAnimation,
       child: widget.child,
     );
   }

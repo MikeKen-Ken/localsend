@@ -120,6 +120,140 @@ void main() {
       expect(File(p.join(tempDir.path, 'bad.txt')).existsSync(), isFalse);
     });
 
+    test('supports out-of-order range writes, interval merging, gap rejection, and SHA-256 recompute on finalize', () async {
+      final fullPayload = Uint8List.fromList(
+        List<int>.generate(900 * 1024 + 77, (i) => (i * 29 + 11) & 0xFF),
+      );
+      final expectedHash = sha256.convert(fullPayload).toString();
+      final committedDeltas = <int>[];
+
+      final session = await store.initUpload(
+        uploadId: 'ooo_1',
+        destinationDirectory: tempDir.path,
+        fileName: 'albums/2026/concert.bin',
+        expectedSize: fullPayload.length,
+      );
+      expect(session.receivedRanges, isEmpty);
+      expect(session.totalReceivedBytes, 0);
+
+      // Write chunk 2 (last) first, then chunk 0, leaving a gap at chunk 1.
+      const c1Start = 300 * 1024;
+      const c2Start = 600 * 1024;
+      final t2 = await store.appendChunk(
+        uploadId: 'ooo_1',
+        offset: c2Start,
+        bytes: Uint8List.sublistView(fullPayload, c2Start),
+        allowOutOfOrder: true,
+        onBytesCommitted: committedDeltas.add,
+      );
+      expect(t2, fullPayload.length - c2Start);
+      var snap = store.getStatus('ooo_1')!;
+      expect(snap.receivedBytes, 0); // contiguous prefix still 0
+      expect(snap.totalReceivedBytes, fullPayload.length - c2Start);
+      expect(snap.receivedRanges, [(start: c2Start, end: fullPayload.length)]);
+
+      final t0 = await store.appendChunk(
+        uploadId: 'ooo_1',
+        offset: 0,
+        bytes: Uint8List.sublistView(fullPayload, 0, c1Start),
+        allowOutOfOrder: true,
+        onBytesCommitted: committedDeltas.add,
+      );
+      expect(t0, c1Start + (fullPayload.length - c2Start));
+      snap = store.getStatus('ooo_1')!;
+      expect(snap.receivedBytes, c1Start);
+      expect(snap.receivedRanges, [
+        (start: 0, end: c1Start),
+        (start: c2Start, end: fullPayload.length),
+      ]);
+
+      // Overlapping re-send of part of chunk 0 must NOT double-count committed bytes.
+      await store.appendChunk(
+        uploadId: 'ooo_1',
+        offset: 1024,
+        bytes: Uint8List.sublistView(fullPayload, 1024, 2048),
+        allowOutOfOrder: true,
+        onBytesCommitted: committedDeltas.add,
+      );
+      expect(committedDeltas.fold<int>(0, (a, b) => a + b), c1Start + (fullPayload.length - c2Start));
+
+      // Fill the middle gap concurrently using appendChunkStream(allowOutOfOrder: true)
+      final tFinal = await store.appendChunkStream(
+        uploadId: 'ooo_1',
+        offset: c1Start,
+        stream: Stream.fromIterable([
+          Uint8List.sublistView(fullPayload, c1Start, c1Start + 150 * 1024),
+          Uint8List.sublistView(fullPayload, c1Start + 150 * 1024, c2Start),
+        ]),
+        maxChunkBytes: 512 * 1024,
+        allowOutOfOrder: true,
+        onBytesCommitted: committedDeltas.add,
+      );
+      expect(tFinal, fullPayload.length);
+      expect(committedDeltas.fold<int>(0, (a, b) => a + b), fullPayload.length);
+
+      snap = store.getStatus('ooo_1')!;
+      expect(snap.receivedBytes, fullPayload.length);
+      expect(snap.totalReceivedBytes, fullPayload.length);
+      expect(snap.receivedRanges, [(start: 0, end: fullPayload.length)]);
+
+      final result = await store.finalize(
+        uploadId: 'ooo_1',
+        expectedSha256: expectedHash,
+        createdDirectories: {},
+      );
+      expect(result.sha256, expectedHash);
+      expect(result.finalPath, p.join(tempDir.path, 'albums', '2026', 'concert.bin'));
+      expect(await File(result.finalPath).readAsBytes(), fullPayload);
+    });
+
+    test('concurrent 3-way appendChunkStream writes serialize safely onto single staging handle', () async {
+      final fullPayload = Uint8List.fromList(
+        List<int>.generate(1536 * 1024 + 99, (i) => (i * 17 + 3) & 0xFF),
+      );
+      final expectedHash = sha256.convert(fullPayload).toString();
+      const chunkLen = 512 * 1024;
+      var committedSum = 0;
+
+      await store.initUpload(
+        uploadId: 'ooo_parallel_3',
+        destinationDirectory: tempDir.path,
+        fileName: 'parallel.bin',
+        expectedSize: fullPayload.length,
+      );
+
+      final offsets = [2 * chunkLen, 0, chunkLen, 3 * chunkLen];
+      await Future.wait(offsets.map((off) {
+        final end = (off + chunkLen) > fullPayload.length ? fullPayload.length : (off + chunkLen);
+        final slice = Uint8List.sublistView(fullPayload, off, end);
+        final mid = slice.length ~/ 2;
+        return store.appendChunkStream(
+          uploadId: 'ooo_parallel_3',
+          offset: off,
+          stream: Stream.fromIterable([
+            Uint8List.sublistView(slice, 0, mid),
+            Uint8List.sublistView(slice, mid),
+          ]),
+          maxChunkBytes: chunkLen,
+          allowOutOfOrder: true,
+          onBytesCommitted: (n) => committedSum += n,
+        );
+      }));
+
+      expect(committedSum, fullPayload.length);
+      final snap = store.getStatus('ooo_parallel_3')!;
+      expect(snap.receivedBytes, fullPayload.length);
+      expect(snap.receivedRanges, [(start: 0, end: fullPayload.length)]);
+
+      final finalized = await store.finalize(
+        uploadId: 'ooo_parallel_3',
+        expectedSha256: expectedHash,
+        createdDirectories: {},
+      );
+      expect(finalized.sha256, expectedHash);
+      expect(await File(finalized.finalPath).readAsBytes(), fullPayload);
+    });
+
     test('abort and cleanupAll remove partial files cleanly', () async {
       final s1 = await store.initUpload(
         uploadId: 'ua',

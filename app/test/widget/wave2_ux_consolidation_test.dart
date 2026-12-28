@@ -7,9 +7,11 @@ import 'package:common/model/device.dart';
 import 'package:common/model/device_info_result.dart';
 import 'package:common/model/dto/file_dto.dart';
 import 'package:common/model/dto/multicast_dto.dart';
+import 'package:common/model/file_conflict_strategy.dart';
 import 'package:common/model/file_type.dart';
 import 'package:common/model/session_status.dart';
 import 'package:common/model/stored_security_context.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 // ignore: depend_on_referenced_packages
@@ -59,6 +61,7 @@ import 'package:localsend_app/provider/tv_provider.dart';
 import 'package:localsend_app/provider/version_provider.dart';
 import 'package:localsend_app/provider/windows_firewall_provider.dart';
 import 'package:localsend_app/util/native/windows_firewall_helper.dart';
+import 'package:localsend_app/util/send_ignore.dart';
 import 'package:localsend_app/util/simple_server.dart';
 import 'package:localsend_app/util/ui/dynamic_colors.dart';
 import 'package:localsend_app/widget/device_avatar.dart';
@@ -130,6 +133,20 @@ class _FakeSettingsService extends PureNotifier<SettingsState> implements Settin
   @override
   Future<void> setSendMode(SendMode mode) async {
     state = state.copyWith(sendMode: mode);
+  }
+
+  @override
+  Future<void> setConflictStrategy(FileConflictStrategy strategy) async {
+    state = state.copyWith(conflictStrategy: strategy);
+  }
+
+  @override
+  Future<void> setSendIgnorePatterns(List<String> patterns) async {
+    state = state.copyWith(
+      sendIgnorePatterns: List<String>.unmodifiable(
+        patterns.map((e) => e.trim()).where((e) => e.isNotEmpty),
+      ),
+    );
   }
 
   @override
@@ -1122,5 +1139,97 @@ void main() {
     await settingsService.setAlias('FromProfileSheet');
     await tester.pumpAndSettle();
     expect(controller.state.aliasController.text, 'FromProfileSheet');
+  });
+
+  testWidgets('SettingsTab exposes Windows context menu without Advanced mode, conflict strategy, and ignore rules', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      tester.view.physicalSize = const Size(1100, 1200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final settingsService = _FakeSettingsService(
+        _FakeSettingsService._defaultSettings(advancedSettings: false),
+      );
+      final serverService = _FakeServerService(_makeServerState(alias: 'HostPC'));
+      final isolateController = _FakeIsolateController();
+      final mockPersistence = MockPersistenceService();
+      when(mockPersistence.getSecurityContext()).thenReturn(
+        const StoredSecurityContext(
+          privateKey: '',
+          publicKey: '',
+          certificate: '',
+          certificateHash: '',
+        ),
+      );
+      when(mockPersistence.getAvatarUrl()).thenReturn(null);
+
+      await tester.pumpWidget(
+        RefenaScope(
+          overrides: [
+            persistenceProvider.overrideWithValue(mockPersistence),
+            settingsProvider.overrideWithNotifier((_) => settingsService),
+            serverProvider.overrideWithNotifier((_) => serverService),
+            parentIsolateProvider.overrideWithNotifier((_) => isolateController),
+            localIpProvider.overrideWithNotifier((_) => _FakeLocalIpService()),
+            deviceInfoProvider.overrideWithBuilder(
+              (_) => DeviceInfoResult(deviceType: DeviceType.desktop, deviceModel: 'Windows', androidSdkInt: null),
+            ),
+            dynamicColorsProvider.overrideWithValue(null),
+            avatarLocalProvider.overrideWithNotifier((_) => _FakeAvatarLocalService()),
+            avatarLocalBytesProvider.overrideWithNotifier((_) => _FakeAvatarLocalBytesService()),
+            tvProvider.overrideWithValue(false),
+            versionProvider.overrideWithFuture((_) async => '1.19.10'),
+          ],
+          child: TranslationProvider(
+            child: MaterialApp(
+              theme: getTheme(ColorMode.localsend, Brightness.dark, null),
+              home: const Scaffold(body: SettingsTab()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Future<void> scrollClearOfAppBar(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        if (tester.getCenter(target).dy < 80) {
+          await tester.drag(find.byType(SingleChildScrollView).first, const Offset(0, 150));
+          await tester.pumpAndSettle();
+        }
+      }
+
+      // Windows context menu toggle is visible without Advanced Settings enabled
+      final contextMenuToggle = find.byKey(const ValueKey('settings-windows-context-menu'));
+      expect(contextMenuToggle, findsOneWidget);
+      expect(find.text(t.settingsTab.general.showInContextMenu), findsOneWidget);
+
+      // Conflict strategy selector is visible and updates settingsProvider
+      final conflictDropdown = find.byKey(const ValueKey('settings-conflict-strategy-dropdown'));
+      await scrollClearOfAppBar(conflictDropdown);
+      expect(conflictDropdown, findsOneWidget);
+      await tester.tap(find.descendant(of: conflictDropdown, matching: find.byType(DropdownButton<FileConflictStrategy>)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(t.settingsTab.receive.conflictOptions.skipIfSha256Match).last);
+      await tester.pumpAndSettle();
+      expect(settingsService.state.conflictStrategy, FileConflictStrategy.skipIfSha256Match);
+
+      // Folder ignore rules editor + reset defaults
+      final ignoreField = find.byKey(const ValueKey('settings-ignore-rules-field'));
+      await scrollClearOfAppBar(ignoreField);
+      expect(find.text(t.settingsTab.send.ignoreRulesTitle), findsOneWidget);
+      await tester.enterText(ignoreField, '*.log, dist, .cache');
+      await tester.pumpAndSettle();
+      expect(settingsService.state.sendIgnorePatterns, ['*.log', 'dist', '.cache']);
+
+      final resetBtn = find.byKey(const ValueKey('settings-ignore-rules-reset'));
+      await scrollClearOfAppBar(resetBtn);
+      await tester.tap(resetBtn);
+      await tester.pumpAndSettle();
+      expect(settingsService.state.sendIgnorePatterns, kDefaultIgnorePatterns);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 }

@@ -155,6 +155,8 @@ class _TranslationsGeneralZhCn extends TranslationsGeneralEn {
   @override
   String get open => '打开';
   @override
+  String get pause => '暂停';
+  @override
   String get queue => '队列';
   @override
   String get quickSave => '自动保存';
@@ -164,6 +166,8 @@ class _TranslationsGeneralZhCn extends TranslationsGeneralEn {
   String get renamed => '重命名成功';
   @override
   String get reset => '重置';
+  @override
+  String get resume => '继续';
   @override
   String get retry => '重试';
   @override
@@ -403,11 +407,8 @@ class _TranslationsReceivePageZhCn extends TranslationsReceivePageEn {
 
   // Translations
   @override
-  String subTitle({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('zh'))(
-    n,
-    one: '想要发送给你一个文件',
-    other: '想要发送给你 ${n} 个文件',
-  );
+  String subTitle({required num n}) =>
+      (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('zh'))(n, one: '想要发送给你一个文件', other: '想要发送给你 ${n} 个文件');
   @override
   String get subTitleMessage => '发送给你了一条消息：';
   @override
@@ -472,6 +473,12 @@ class _TranslationsProgressPageZhCn extends TranslationsProgressPageEn {
   @override
   String get savedToGallery => '已保存到相册';
   @override
+  String get paused => '已暂停';
+  @override
+  String get instantSkipped => '秒传跳过（SHA-256 一致）';
+  @override
+  String emptyDirectoriesCount({required Object n}) => '含 ${n} 个空文件夹';
+  @override
   late final _TranslationsProgressPageTotalZhCn total = _TranslationsProgressPageTotalZhCn._(_root);
   @override
   String get minimizeWindow => '迷你窗口';
@@ -499,11 +506,8 @@ class _TranslationsWebSharePageZhCn extends TranslationsWebSharePageEn {
   @override
   String get error => '在启动服务器过程中发生了错误。';
   @override
-  String openLink({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('zh'))(
-    n,
-    one: '在浏览器中打开链接：',
-    other: '在浏览器中打开其中一个链接：',
-  );
+  String openLink({required num n}) =>
+      (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('zh'))(n, one: '在浏览器中打开链接：', other: '在浏览器中打开其中一个链接：');
   @override
   String get requests => '请求';
   @override
@@ -611,6 +615,28 @@ class _TranslationsWebWorkspacePageZhCn extends TranslationsWebWorkspacePageEn {
   String get retryFailed => '仅重试失败项';
   @override
   String get reconnect => '重新连接';
+  @override
+  String get expiryLabel => '会话有效期';
+  @override
+  String get expiry30m => '30 分钟';
+  @override
+  String get expiry2h => '2 小时';
+  @override
+  String get expiryManual => '手动关闭';
+  @override
+  String get permissionLabel => '访问权限';
+  @override
+  String get permBidirectional => '双向协作';
+  @override
+  String get permReadOnly => '仅下载只读';
+  @override
+  String get permUploadOnly => '仅上传';
+  @override
+  String connectedClientsTitle({required Object n}) => '已连接设备 (${n})';
+  @override
+  String get kickClient => '踢出';
+  @override
+  String get kickedToast => '已断开该设备';
   @override
   late final _TranslationsWebWorkspacePageWebUiZhCn webUi = _TranslationsWebWorkspacePageWebUiZhCn._(_root);
 }
@@ -1017,6 +1043,18 @@ class _TranslationsTrayZhCn extends TranslationsTrayEn {
   String get close => '退出 PulseDrop';
   @override
   String get closeWindows => '退出';
+  @override
+  String quickSaveLabel({required Object mode}) => '自动保存：${mode}';
+  @override
+  String get webWorkspaceOpen => '打开网页双向空间';
+  @override
+  String get webWorkspaceStart => '开启网页双向空间';
+  @override
+  String get sendClipboardTo => '发送剪贴板到';
+  @override
+  String get noFavorites => '暂无收藏设备';
+  @override
+  String get openReceiveFolder => '打开接收目录';
 }
 
 // Path: web
@@ -1266,7 +1304,7 @@ class _TranslationsSettingsTabGeneralZhCn extends TranslationsSettingsTabGeneral
   @override
   String get launchMinimized => '启动时最小化到任务栏';
   @override
-  String get showInContextMenu => '在“发送到...”文件菜单中显示 PulseDrop';
+  String get showInContextMenu => '在右键菜单中显示 PulseDrop';
   @override
   String get animations => '动画效果';
 }
@@ -1298,6 +1336,10 @@ class _TranslationsSettingsTabReceiveZhCn extends TranslationsSettingsTabReceive
   String get saveToHistory => '保存到历史记录';
   @override
   String get resetDestination => '恢复默认目录';
+  @override
+  String get conflictStrategy => '同名文件冲突策略';
+  @override
+  late final _TranslationsSettingsTabReceiveConflictOptionsZhCn conflictOptions = _TranslationsSettingsTabReceiveConflictOptionsZhCn._(_root);
 }
 
 // Path: settingsTab.send
@@ -1311,6 +1353,12 @@ class _TranslationsSettingsTabSendZhCn extends TranslationsSettingsTabSendEn {
   String get title => '发送';
   @override
   String get shareViaLinkAutoAccept => '通过链接分享：自动同意接收请求';
+  @override
+  String get ignoreRulesTitle => '文件夹忽略规则';
+  @override
+  String get ignoreRulesHint => '逗号分隔的忽略规则（如 .DS_Store, Thumbs.db, node_modules）';
+  @override
+  String get ignoreRulesReset => '恢复默认';
 }
 
 // Path: settingsTab.network
@@ -1645,6 +1693,28 @@ class _TranslationsWebWorkspacePageWebUiZhCn extends TranslationsWebWorkspacePag
   String get tabClipboard => '剪贴板';
   @override
   String get pasteHint => '支持直接 Ctrl+V 粘贴截图或文件';
+  @override
+  String get pickFolder => '选择文件夹';
+  @override
+  String get pause => '暂停';
+  @override
+  String get resume => '继续';
+  @override
+  String get paused => '已暂停';
+  @override
+  String get preview => '预览';
+  @override
+  String get downloadFolderZip => '打包下载此文件夹';
+  @override
+  String get previewUnsupported => '暂不支持在线预览该格式，请下载查看。';
+  @override
+  String get previewTooLarge => '文本文件过大，请下载查看。';
+  @override
+  String get kicked => '已被宿主机断开连接。';
+  @override
+  String get permReadOnlyHint => '当前为仅下载只读模式，已禁用上传与推送。';
+  @override
+  String get permUploadOnlyHint => '当前为仅上传模式，不展示共享下载文件。';
 }
 
 // Path: webReceivePage.webUpload
@@ -2115,11 +2185,7 @@ class _TranslationsDialogsQuickSaveFromFavoritesNoticeZhCn extends TranslationsD
   @override
   String get title => _root.general.quickSaveFromFavorites;
   @override
-  List<String> get content => [
-    '当前会自动接受收藏夹中设备的文件请求。',
-    '警告：这目前并非绝对安全，知道您收藏夹列表中的设备指纹被黑客窃取，其仍可以向您发送文件。',
-    '但是，此选项比“允许任何设备”更安全。',
-  ];
+  List<String> get content => ['当前会自动接受收藏夹中设备的文件请求。', '警告：这目前并非绝对安全，知道您收藏夹列表中的设备指纹被黑客窃取，其仍可以向您发送文件。', '但是，此选项比“允许任何设备”更安全。'];
 }
 
 // Path: dialogs.pin
@@ -2268,6 +2334,21 @@ class _TranslationsSettingsTabGeneralLanguageOptionsZhCn extends TranslationsSet
   // Translations
   @override
   String get system => '跟随系统';
+}
+
+// Path: settingsTab.receive.conflictOptions
+class _TranslationsSettingsTabReceiveConflictOptionsZhCn extends TranslationsSettingsTabReceiveConflictOptionsEn {
+  _TranslationsSettingsTabReceiveConflictOptionsZhCn._(TranslationsZhCn root) : this._root = root, super.internal(root);
+
+  final TranslationsZhCn _root; // ignore: unused_field
+
+  // Translations
+  @override
+  String get rename => '自动重命名';
+  @override
+  String get overwrite => '覆盖已有文件';
+  @override
+  String get skipIfSha256Match => 'SHA-256 一致则秒传跳过';
 }
 
 // Path: settingsTab.network.avatar

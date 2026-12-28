@@ -469,6 +469,121 @@
       flex-direction: column;
       gap: 14px;
     }
+
+    .folder-group {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--bg);
+      overflow: hidden;
+    }
+
+    .folder-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      background: var(--card-soft);
+    }
+
+    .folder-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: none;
+      border: none;
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      padding: 0;
+      text-align: left;
+      flex: 1;
+    }
+
+    .folder-children {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px;
+    }
+
+    .preview-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .preview-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.68);
+    }
+
+    .preview-dialog {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      max-width: 760px;
+      max-height: 86vh;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .preview-title {
+      word-break: break-all;
+    }
+
+    .preview-body {
+      overflow: auto;
+      max-height: 68vh;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .preview-media {
+      max-width: 100%;
+      max-height: 62vh;
+      border-radius: 10px;
+      object-fit: contain;
+      background: #000;
+    }
+
+    .preview-audio {
+      width: 100%;
+    }
+
+    .preview-pre {
+      margin: 0;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12.5px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      overflow: auto;
+      max-height: 58vh;
+    }
+
+    .perm-hint {
+      padding: 8px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--warn);
+      color: var(--warn);
+      font-size: 12.5px;
+      font-weight: 600;
+      margin-bottom: 10px;
+    }
   </style>
 </head>
 <body>
@@ -529,19 +644,24 @@
           <h2 class="section-title" id="upload-title">Send to PC</h2>
           <input id="sender-name-input" class="input device-name-input" placeholder="Device name">
         </div>
+        <div id="upload-perm-hint" class="perm-hint is-hidden"></div>
         <div class="dropzone" id="dropzone">
           <div id="drop-hint" class="drop-hint">Tap below or drop files (8 MB chunked resume)</div>
           <div class="btn-row" style="justify-content:center;">
             <button type="button" class="btn btn-sm" id="pick-media-btn">Photos / Videos</button>
             <button type="button" class="btn btn-outline btn-sm" id="pick-files-btn">Any Files</button>
+            <button type="button" class="btn btn-outline btn-sm" id="pick-folder-btn">Folder</button>
           </div>
           <div id="paste-hint" class="paste-hint">Paste screenshot or files (Ctrl+V)</div>
           <input id="media-input" type="file" accept="image/*,video/*" multiple class="is-hidden">
           <input id="file-input" type="file" multiple class="is-hidden">
+          <input id="folder-input" type="file" webkitdirectory multiple class="is-hidden">
         </div>
         <div id="upload-controls" class="upload-controls is-hidden">
           <span id="upload-summary" class="upload-summary"></span>
           <div class="btn-row">
+            <button type="button" class="btn btn-outline btn-sm is-hidden" id="pause-upload-btn">Pause</button>
+            <button type="button" class="btn btn-sm is-hidden" id="resume-upload-btn">Resume</button>
             <button type="button" class="btn btn-danger btn-sm is-hidden" id="cancel-upload-btn">Cancel</button>
             <button type="button" class="btn btn-outline btn-sm is-hidden" id="retry-failed-btn">Retry failed</button>
             <button type="button" class="btn btn-outline btn-sm" id="clear-queue-btn">Clear</button>
@@ -557,6 +677,7 @@
           <h2 class="section-title" id="shared-title">Files from PC</h2>
           <a id="download-zip-btn" class="btn btn-sm is-hidden" href="#">Download all (ZIP)</a>
         </div>
+        <div id="shared-perm-hint" class="perm-hint is-hidden"></div>
         <div id="shared-list" class="list"></div>
       </div>
 
@@ -572,6 +693,19 @@
         </div>
         <div id="clip-list" class="list"></div>
       </div>
+    </div>
+  </div>
+  <div id="preview-modal" class="preview-modal is-hidden" role="dialog" aria-modal="true" aria-labelledby="preview-title">
+    <div class="preview-backdrop" id="preview-backdrop"></div>
+    <div class="preview-dialog card">
+      <div class="section-head">
+        <h3 class="section-title preview-title" id="preview-title"></h3>
+        <div class="btn-row">
+          <a id="preview-download-btn" class="btn btn-sm" href="#">Download</a>
+          <button type="button" class="btn btn-outline btn-sm" id="preview-close-btn">×</button>
+        </div>
+      </div>
+      <div id="preview-body" class="preview-body"></div>
     </div>
   </div>
   <script>

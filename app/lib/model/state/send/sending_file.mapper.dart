@@ -49,6 +49,13 @@ class SendingFileMapper extends ClassMapperBase<SendingFile> {
     'errorMessage',
     _$errorMessage,
   );
+  static bool _$instantSkipped(SendingFile v) => v.instantSkipped;
+  static const Field<SendingFile, bool> _f$instantSkipped = Field(
+    'instantSkipped',
+    _$instantSkipped,
+    opt: true,
+    def: false,
+  );
 
   @override
   final MappableFields<SendingFile> fields = const {
@@ -60,6 +67,7 @@ class SendingFileMapper extends ClassMapperBase<SendingFile> {
     #path: _f$path,
     #bytes: _f$bytes,
     #errorMessage: _f$errorMessage,
+    #instantSkipped: _f$instantSkipped,
   };
 
   static SendingFile _instantiate(DecodingData data) {
@@ -72,6 +80,7 @@ class SendingFileMapper extends ClassMapperBase<SendingFile> {
       path: data.dec(_f$path),
       bytes: data.dec(_f$bytes),
       errorMessage: data.dec(_f$errorMessage),
+      instantSkipped: data.dec(_f$instantSkipped),
     );
   }
 
@@ -145,6 +154,7 @@ abstract class SendingFileCopyWith<$R, $In extends SendingFile, $Out>
     String? path,
     List<int>? bytes,
     String? errorMessage,
+    bool? instantSkipped,
   });
   SendingFileCopyWith<$R2, $In, $Out2> $chain<$R2, $Out2>(Then<$Out2, $R2> t);
 }
@@ -176,6 +186,7 @@ class _SendingFileCopyWithImpl<$R, $Out>
     Object? path = $none,
     Object? bytes = $none,
     Object? errorMessage = $none,
+    bool? instantSkipped,
   }) => $apply(
     FieldCopyWithData({
       if (file != null) #file: file,
@@ -186,6 +197,7 @@ class _SendingFileCopyWithImpl<$R, $Out>
       if (path != $none) #path: path,
       if (bytes != $none) #bytes: bytes,
       if (errorMessage != $none) #errorMessage: errorMessage,
+      if (instantSkipped != null) #instantSkipped: instantSkipped,
     }),
   );
   @override
@@ -198,6 +210,7 @@ class _SendingFileCopyWithImpl<$R, $Out>
     path: data.get(#path, or: $value.path),
     bytes: data.get(#bytes, or: $value.bytes),
     errorMessage: data.get(#errorMessage, or: $value.errorMessage),
+    instantSkipped: data.get(#instantSkipped, or: $value.instantSkipped),
   );
 
   @override

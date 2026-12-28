@@ -191,4 +191,149 @@ void main() {
       );
     });
   });
+
+  group('HKCU primary context menu & command-injection guard', () {
+    test('sanitizeWindowsExecutablePath rejects empty, quotes, CR/LF, and null bytes', () {
+      expect(sanitizeWindowsExecutablePath(''), isNull);
+      expect(sanitizeWindowsExecutablePath('   '), isNull);
+      expect(sanitizeWindowsExecutablePath(r'C:\Apps\PulseDrop\pulsedrop.exe" /c calc'), isNull);
+      expect(sanitizeWindowsExecutablePath('C:\\Apps\\PulseDrop\\pulsedrop.exe\ncalc'), isNull);
+      expect(sanitizeWindowsExecutablePath('C:\\Apps\\PulseDrop\\pulsedrop.exe\rcalc'), isNull);
+      expect(sanitizeWindowsExecutablePath('C:\\Apps\\PulseDrop\\pulsedrop.exe\x00calc'), isNull);
+
+      expect(sanitizeWindowsExecutablePath('C:/Apps/PulseDrop/pulsedrop.exe'), pulseExe);
+      expect(buildRegistryCommandValue(pulseExe), '"$pulseExe" "%1"');
+      expect(extractExecutableFromRegistryCommand('"$pulseExe" "%1"'), pulseExe);
+      expect(extractExecutableFromRegistryCommand('"$pulseExe'), isNull);
+    });
+
+    test('enableContextMenuWithDeps registers both HKCU file and directory keys alongside SendTo', () async {
+      final regWrites = <String, String>{};
+      final shortcutWrites = <String, String>{};
+
+      final ok = await enableContextMenuWithDeps(
+        platform: TargetPlatform.windows,
+        executablePath: 'C:/Apps/PulseDrop/pulsedrop.exe',
+        environment: env,
+        writeShortcut: (path, target) async {
+          shortcutWrites[path] = target;
+          return true;
+        },
+        fileExists: (_) async => false,
+        writeRegistryEntry: (keyPath, exe) async {
+          regWrites[keyPath] = exe;
+          return true;
+        },
+      );
+
+      expect(ok, isTrue);
+      expect(shortcutWrites, {pulseShortcut: pulseExe});
+      expect(regWrites, {
+        hkcuFileShellKey: pulseExe,
+        hkcuDirectoryShellKey: pulseExe,
+      });
+
+      final rejected = await enableContextMenuWithDeps(
+        platform: TargetPlatform.windows,
+        executablePath: r'C:\Bad"Path\pulsedrop.exe',
+        environment: env,
+        writeShortcut: (_, __) async => true,
+        writeRegistryEntry: (_, __) async => true,
+      );
+      expect(rejected, isFalse);
+    });
+
+    test('disableContextMenuWithDeps deletes HKCU keys only for same-dir or broken entries', () async {
+      final deletedTrees = <String>[];
+      final deletedFiles = <String>[];
+
+      final okSameDir = await disableContextMenuWithDeps(
+        platform: TargetPlatform.windows,
+        executablePath: pulseExe,
+        environment: env,
+        fileExists: (path) async => path == pulseShortcut,
+        readShortcutTarget: (_) async => pulseExe,
+        deleteFile: (path) async => deletedFiles.add(path),
+        readRegistryCommand: (key) async => key == hkcuFileShellKey ? '"$pulseExe" "%1"' : '',
+        deleteRegistryTree: (key) async => deletedTrees.add(key),
+      );
+      expect(okSameDir, isTrue);
+      expect(deletedFiles, [pulseShortcut]);
+      expect(deletedTrees, [hkcuFileShellKey, hkcuDirectoryShellKey]);
+
+      final preservedTrees = <String>[];
+      final okOtherDir = await disableContextMenuWithDeps(
+        platform: TargetPlatform.windows,
+        executablePath: pulseExe,
+        environment: env,
+        fileExists: (_) async => false,
+        readRegistryCommand: (_) async => '"$otherDirLegacyExe" "%1"',
+        deleteRegistryTree: (key) async => preservedTrees.add(key),
+      );
+      expect(okOtherDir, isTrue);
+      expect(preservedTrees, isEmpty);
+    });
+
+    test('isContextMenuEnabledWithDeps detects HKCU registration even without SendTo shortcut', () async {
+      expect(
+        await isContextMenuEnabledWithDeps(
+          platform: TargetPlatform.windows,
+          executablePath: pulseExe,
+          environment: env,
+          fileExists: (_) async => false,
+          readRegistryCommand: (key) async => key == hkcuFileShellKey ? '"$pulseExe" "%1"' : null,
+        ),
+        isTrue,
+      );
+
+      expect(
+        await isContextMenuEnabledWithDeps(
+          platform: TargetPlatform.windows,
+          executablePath: pulseExe,
+          environment: env,
+          fileExists: (_) async => false,
+          readRegistryCommand: (_) async => '"$otherDirLegacyExe" "%1"',
+        ),
+        isFalse,
+      );
+    });
+
+    test('migrateContextMenuShortcutWithDeps retargets HKCU legacy exe and backfills HKCU when SendTo exists', () async {
+      final retargeted = <String, String>{};
+      await migrateContextMenuShortcutWithDeps(
+        platform: TargetPlatform.windows,
+        executablePath: pulseExe,
+        environment: env,
+        fileExists: (path) async => path == pulseShortcut,
+        readShortcutTarget: (_) async => pulseExe,
+        readRegistryCommand: (_) async => '"$sameDirLegacyExe" "%1"',
+        writeRegistryEntry: (key, exe) async {
+          retargeted[key] = exe;
+          return true;
+        },
+      );
+      expect(retargeted, {
+        hkcuFileShellKey: pulseExe,
+        hkcuDirectoryShellKey: pulseExe,
+      });
+
+      final backfilled = <String, String>{};
+      await migrateContextMenuShortcutWithDeps(
+        platform: TargetPlatform.windows,
+        executablePath: pulseExe,
+        environment: env,
+        fileExists: (path) async => path == pulseShortcut,
+        readShortcutTarget: (_) async => pulseExe,
+        readRegistryCommand: (_) async => null,
+        writeRegistryEntry: (key, exe) async {
+          backfilled[key] = exe;
+          return true;
+        },
+      );
+      expect(backfilled, {
+        hkcuFileShellKey: pulseExe,
+        hkcuDirectoryShellKey: pulseExe,
+      });
+    });
+  });
 }

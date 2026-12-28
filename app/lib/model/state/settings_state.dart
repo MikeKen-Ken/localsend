@@ -1,9 +1,11 @@
 import 'package:common/model/device.dart';
+import 'package:common/model/file_conflict_strategy.dart';
 import 'package:dart_mappable/dart_mappable.dart';
 import 'package:flutter/material.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/persistence/color_mode.dart';
 import 'package:localsend_app/model/send_mode.dart';
+import 'package:localsend_app/util/send_ignore.dart';
 
 part 'settings_state.mapper.dart';
 
@@ -38,6 +40,8 @@ class SettingsState with SettingsStateMappable {
   final int discoveryTimeout;
   final bool advancedSettings;
   final bool enableWebrtc;
+  final FileConflictStrategy conflictStrategy;
+  final List<String> sendIgnorePatterns;
 
   const SettingsState({
     required this.showToken,
@@ -69,5 +73,7 @@ class SettingsState with SettingsStateMappable {
     required this.discoveryTimeout,
     required this.advancedSettings,
     this.enableWebrtc = false,
+    this.conflictStrategy = FileConflictStrategy.rename,
+    this.sendIgnorePatterns = kDefaultIgnorePatterns,
   });
 }

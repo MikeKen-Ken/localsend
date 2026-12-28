@@ -114,12 +114,17 @@ _NativeHashBindings? _resolveBindings() {
     return null;
   }
 
+  // Note on Flutter 3.38.10 / Dart 3.9+ & cargokit compatibility:
+  // Because `rust_builder` builds via cargokit (not Dart Native Assets `build.dart`),
+  // `@Native` cannot resolve symbols from `rust_lib_localsend_app` at runtime or in tests.
+  // Passing `isLeaf: true` to `lookupFunction` works on Dart 3.9+ / Flutter 3.38.10 and
+  // avoids Dart VM safepoint exit/re-enter overhead for pure C hash calls with no callbacks.
   _bindingsCache = _NativeHashBindings(
-    crc32Update: found.lookupFunction<_Crc32UpdateNative, _Crc32UpdateDart>('pulsedrop_crc32_update'),
-    sha256New: found.lookupFunction<_Sha256NewNative, _Sha256NewDart>('pulsedrop_sha256_new'),
-    sha256Update: found.lookupFunction<_Sha256UpdateNative, _Sha256UpdateDart>('pulsedrop_sha256_update'),
-    sha256Finalize: found.lookupFunction<_Sha256FinalizeNative, _Sha256FinalizeDart>('pulsedrop_sha256_finalize'),
-    sha256Free: found.lookupFunction<_Sha256FreeNative, _Sha256FreeDart>('pulsedrop_sha256_free'),
+    crc32Update: found.lookupFunction<_Crc32UpdateNative, _Crc32UpdateDart>('pulsedrop_crc32_update', isLeaf: true),
+    sha256New: found.lookupFunction<_Sha256NewNative, _Sha256NewDart>('pulsedrop_sha256_new', isLeaf: true),
+    sha256Update: found.lookupFunction<_Sha256UpdateNative, _Sha256UpdateDart>('pulsedrop_sha256_update', isLeaf: true),
+    sha256Finalize: found.lookupFunction<_Sha256FinalizeNative, _Sha256FinalizeDart>('pulsedrop_sha256_finalize', isLeaf: true),
+    sha256Free: found.lookupFunction<_Sha256FreeNative, _Sha256FreeDart>('pulsedrop_sha256_free', isLeaf: true),
   );
   return _bindingsCache;
 }

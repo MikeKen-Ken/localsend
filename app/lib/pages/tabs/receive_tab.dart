@@ -485,7 +485,7 @@ class _OnlinePulseRingState extends State<_OnlinePulseRing> with SingleTickerPro
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 2400),
+      duration: const Duration(milliseconds: 2700),
     );
     if (widget.active) {
       unawaited(_controller.repeat());
@@ -515,38 +515,84 @@ class _OnlinePulseRingState extends State<_OnlinePulseRing> with SingleTickerPro
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.active) {
-      return Padding(
-        padding: const EdgeInsets.all(14),
-        child: widget.child,
-      );
-    }
+    final tokens = context.pulseTokens;
+    final colors = tokens.brandGradientColors;
+    final primaryGlow = colors.length > 1 ? colors[1] : widget.color;
+    final secondaryGlow = colors.length > 2 ? colors[2] : tokens.accentCyan;
 
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, child) {
-        final t1 = _controller.value;
-        final t2 = (_controller.value + 0.5) % 1.0;
-        return Padding(
-          padding: const EdgeInsets.all(14),
-          child: Stack(
-            alignment: Alignment.center,
-            clipBehavior: Clip.none,
-            children: [
-              _buildWave(t1),
-              _buildWave(t2),
-              child!,
-            ],
+    return Padding(
+      padding: const EdgeInsets.all(14),
+      child: Stack(
+        alignment: Alignment.center,
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: AnimatedOpacity(
+                opacity: widget.active ? 1.0 : 0.0,
+                duration: const Duration(milliseconds: 300),
+                curve: Curves.easeOutCubic,
+                child: AnimatedScale(
+                  scale: widget.active ? 1.0 : 0.90,
+                  duration: const Duration(milliseconds: 300),
+                  curve: Curves.easeOutCubic,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    clipBehavior: Clip.none,
+                    children: [
+                      Positioned.fill(
+                        child: Transform.scale(
+                          scale: 1.18,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: RadialGradient(
+                                colors: [
+                                  primaryGlow.withValues(alpha: 0.24),
+                                  secondaryGlow.withValues(alpha: 0.12),
+                                  secondaryGlow.withValues(alpha: 0.0),
+                                ],
+                                stops: const [0.42, 0.76, 1.0],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (widget.active)
+                        AnimatedBuilder(
+                          animation: _controller,
+                          builder: (context, _) {
+                            final v = _controller.value;
+                            final t1 = v;
+                            final t2 = (v + 1 / 3) % 1.0;
+                            final t3 = (v + 2 / 3) % 1.0;
+                            return Stack(
+                              alignment: Alignment.center,
+                              clipBehavior: Clip.none,
+                              children: [
+                                _buildWave(t1, colors.isNotEmpty ? colors[0] : widget.color),
+                                _buildWave(t2, primaryGlow),
+                                _buildWave(t3, secondaryGlow),
+                              ],
+                            );
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
-        );
-      },
-      child: widget.child,
+          widget.child,
+        ],
+      ),
     );
   }
 
-  Widget _buildWave(double progress) {
-    final scale = 1.0 + progress * 0.22;
-    final opacity = (1.0 - progress).clamp(0.0, 1.0) * 0.30;
+  Widget _buildWave(double progress, Color waveColor) {
+    final eased = Curves.easeOutCubic.transform(progress.clamp(0.0, 1.0));
+    final scale = 1.0 + eased * 0.26;
+    final opacity = (1.0 - eased).clamp(0.0, 1.0) * 0.34;
     return Positioned.fill(
       child: Transform.scale(
         scale: scale,
@@ -554,7 +600,7 @@ class _OnlinePulseRingState extends State<_OnlinePulseRing> with SingleTickerPro
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             border: Border.all(
-              color: widget.color.withValues(alpha: opacity),
+              color: waveColor.withValues(alpha: opacity),
               width: 2,
             ),
           ),

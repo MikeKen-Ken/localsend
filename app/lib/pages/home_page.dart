@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:bitsdojo_window/bitsdojo_window.dart';
 import 'package:desktop_drop/desktop_drop.dart';
@@ -202,42 +203,8 @@ class _HomePageState extends State<HomePage> with Refena {
                               ],
                             ),
                             if (_dragAndDropIndicator)
-                              Container(
-                                width: double.infinity,
-                                height: double.infinity,
-                                color: Theme.of(context).colorScheme.scrim.withValues(alpha: 0.45),
-                                child: Center(
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 32),
-                                    decoration: BoxDecoration(
-                                      color: Theme.of(context).colorScheme.surface,
-                                      borderRadius: BorderRadius.circular(24),
-                                      border: Border.all(
-                                        color: Theme.of(context).colorScheme.primary,
-                                        width: 2,
-                                      ),
-                                    ),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          Icons.file_download_outlined,
-                                          size: 72,
-                                          color: Theme.of(context).colorScheme.primary,
-                                        ),
-                                        const SizedBox(height: 16),
-                                        Text(t.sendTab.dropZoneTitle, style: Theme.of(context).textTheme.titleLarge),
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          t.sendTab.dropZoneHint,
-                                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                            color: Theme.of(context).colorScheme.onSurfaceVariant,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
+                              const Positioned.fill(
+                                child: DragDropOverlay(),
                               ),
                           ],
                         ),
@@ -324,5 +291,128 @@ class _HomePageState extends State<HomePage> with Refena {
         },
       ),
     );
+  }
+}
+
+@visibleForTesting
+class DragDropOverlay extends StatelessWidget {
+  const DragDropOverlay({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final tokens = context.pulseTokens;
+    return ClipRect(
+      key: const ValueKey('home-drag-drop-overlay'),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+        child: ColoredBox(
+          color: colorScheme.scrim.withValues(alpha: 0.35),
+          child: Center(
+            child: CustomPaint(
+              key: const ValueKey('home-drag-drop-border'),
+              painter: _DashedGradientBorderPainter(
+                gradient: tokens.brandGradient,
+                borderRadius: 24,
+                strokeWidth: 2.5,
+                dashLength: 10,
+                dashGap: 6,
+              ),
+              child: Container(
+                margin: const EdgeInsets.all(2),
+                padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 32),
+                decoration: BoxDecoration(
+                  color: colorScheme.surface.withValues(alpha: 0.94),
+                  borderRadius: BorderRadius.circular(22),
+                  boxShadow: [
+                    BoxShadow(
+                      color: tokens.brandGradientColors.last.withValues(alpha: 0.14),
+                      blurRadius: 24,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ShaderMask(
+                      shaderCallback: (bounds) => tokens.brandGradient.createShader(bounds),
+                      blendMode: BlendMode.srcIn,
+                      child: const Icon(
+                        Icons.file_download_outlined,
+                        size: 72,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(t.sendTab.dropZoneTitle, style: Theme.of(context).textTheme.titleLarge),
+                    const SizedBox(height: 6),
+                    Text(
+                      t.sendTab.dropZoneHint,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DashedGradientBorderPainter extends CustomPainter {
+  final LinearGradient gradient;
+  final double borderRadius;
+  final double strokeWidth;
+  final double dashLength;
+  final double dashGap;
+
+  const _DashedGradientBorderPainter({
+    required this.gradient,
+    required this.borderRadius,
+    required this.strokeWidth,
+    required this.dashLength,
+    required this.dashGap,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final rrect = RRect.fromRectAndRadius(
+      rect.deflate(strokeWidth / 2),
+      Radius.circular(borderRadius),
+    );
+    final sourcePath = Path()..addRRect(rrect);
+    final dashedPath = Path();
+
+    for (final metric in sourcePath.computeMetrics()) {
+      var distance = 0.0;
+      while (distance < metric.length) {
+        final next = (distance + dashLength).clamp(0.0, metric.length);
+        dashedPath.addPath(metric.extractPath(distance, next), Offset.zero);
+        distance = next + dashGap;
+      }
+    }
+
+    final paint = Paint()
+      ..shader = gradient.createShader(rect)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round;
+
+    canvas.drawPath(dashedPath, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _DashedGradientBorderPainter oldDelegate) {
+    return oldDelegate.gradient != gradient ||
+        oldDelegate.borderRadius != borderRadius ||
+        oldDelegate.strokeWidth != strokeWidth ||
+        oldDelegate.dashLength != dashLength ||
+        oldDelegate.dashGap != dashGap;
   }
 }

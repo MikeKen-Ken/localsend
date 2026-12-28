@@ -1,10 +1,11 @@
 import 'package:common/constants.dart';
 import 'package:common/model/device.dart';
+import 'package:common/model/dto/pulsedrop_capabilities.dart';
 import 'package:dart_mappable/dart_mappable.dart';
 
 part 'info_dto.mapper.dart';
 
-@MappableClass()
+@MappableClass(ignoreNull: true)
 class InfoDto with InfoDtoMappable {
   final String alias;
   final String? version; // v2, format: major.minor
@@ -13,6 +14,8 @@ class InfoDto with InfoDtoMappable {
   final DeviceType? deviceType;
   final String? fingerprint; // v2
   final bool? download; // v2
+  @MappableField(key: 'pulsedrop')
+  final PulseDropCapabilities? capabilities;
 
   const InfoDto({
     required this.alias,
@@ -22,6 +25,7 @@ class InfoDto with InfoDtoMappable {
     required this.deviceType,
     required this.fingerprint,
     required this.download,
+    this.capabilities,
   });
 
   static const fromJson = InfoDtoMapper.fromJson;
@@ -44,6 +48,7 @@ extension InfoToDeviceExt on InfoDto {
       deviceType: deviceType ?? DeviceType.desktop,
       download: download ?? false,
       discoveryMethods: {method},
+      capabilities: capabilities,
     );
   }
 }

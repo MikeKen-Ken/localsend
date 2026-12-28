@@ -17,6 +17,7 @@ class SendingFile with SendingFileMappable {
   final String? path; // android, iOS, desktop
   final List<int>? bytes; // web
   final String? errorMessage; // when status == failed
+  final bool instantSkipped;
 
   const SendingFile({
     required this.file,
@@ -27,11 +28,12 @@ class SendingFile with SendingFileMappable {
     required this.path,
     required this.bytes,
     required this.errorMessage,
+    this.instantSkipped = false,
   });
 
   /// Custom toString() to avoid printing the bytes.
   @override
   String toString() {
-    return 'SendingFile(file: $file, status: $status, token: $token, thumbnail: ${thumbnail != null ? thumbnail!.length : 'null'}, asset: $asset, path: $path, bytes: ${bytes != null ? bytes!.length : 'null'}, errorMessage: $errorMessage)';
+    return 'SendingFile(file: $file, status: $status, token: $token, thumbnail: ${thumbnail != null ? thumbnail!.length : 'null'}, asset: $asset, path: $path, bytes: ${bytes != null ? bytes!.length : 'null'}, errorMessage: $errorMessage, instantSkipped: $instantSkipped)';
   }
 }

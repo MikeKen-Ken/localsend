@@ -16,6 +16,7 @@ import 'package:localsend_app/model/persistence/color_mode.dart';
 import 'package:localsend_app/model/send_mode.dart';
 import 'package:localsend_app/model/state/network_state.dart';
 import 'package:localsend_app/model/state/server/server_state.dart';
+import 'package:localsend_app/model/state/server/web_workspace_state.dart';
 import 'package:localsend_app/model/state/settings_state.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/local_ip_provider.dart';
@@ -890,6 +891,376 @@ void main() {
         uri: harness.uri(webWorkspaceUploadFinishRoute, {'token': token, 'fileId': fid, 'fileToken': ftok}),
       );
       expect(emptyFinishOk.statusCode, HttpStatus.ok);
+    });
+
+    test('sanitizeWorkspaceRelativePath validates safe folder paths and rejects traversal/illegal inputs', () {
+      expect(sanitizeWorkspaceRelativePath('photo.jpg'), 'photo.jpg');
+      expect(sanitizeWorkspaceRelativePath('album/2026/photo.jpg'), 'album/2026/photo.jpg');
+      expect(
+        sanitizeWorkspaceRelativePath(List.generate(16, (i) => 'd$i').join('/')),
+        isNotNull,
+      );
+
+      final invalidInputs = [
+        '',
+        '   ',
+        '../secret.txt',
+        'a/../b.txt',
+        'a/..',
+        '.',
+        'a/./b.txt',
+        r'a\b.txt',
+        '/abs/path.txt',
+        'trailing/',
+        'a//b.txt',
+        r'C:\Users\a.txt',
+        'C:rel.txt',
+        'null\x00byte.txt',
+        'ctrl\nchar.txt',
+        'bad*char.txt',
+        'bad?char.txt',
+        'bad"char.txt',
+        'bad<char.txt',
+        'bad>char.txt',
+        'bad|char.txt',
+        'dir/a:b',
+        r'foo.txt:$DATA',
+        List.generate(17, (i) => 'd$i').join('/'),
+        'a' * 513,
+      ];
+      for (final bad in invalidInputs) {
+        expect(sanitizeWorkspaceRelativePath(bad), isNull, reason: 'Should reject "$bad"');
+      }
+    });
+
+    test('/workspace/preview supports Range 206 media and forces active-doc extensions to sandboxed text/plain', () async {
+      final harness = await _WorkspaceHarness.start();
+      addTearDown(harness.dispose);
+
+      final videoBytes = List<int>.generate(512, (i) => (i * 5 + 9) & 0xFF);
+      final videoFile = File('${harness.tempDir.path}${Platform.pathSeparator}clip.mp4');
+      await videoFile.writeAsBytes(videoBytes);
+
+      final activePayload = utf8.encode('<svg onload="alert(1)"><script>alert(document.cookie)</script></svg>');
+      final dangerousFiles = <CrossFile>[];
+      for (final name in [
+        'evil.html',
+        'page.htm',
+        'doc.xhtml',
+        'icon.svg',
+        'feed.xml',
+        'app.js',
+        'style.css',
+        'notes.txt',
+      ]) {
+        dangerousFiles.add(
+          CrossFile(
+            name: name,
+            fileType: FileType.text,
+            size: activePayload.length,
+            thumbnail: null,
+            asset: null,
+            path: null,
+            bytes: activePayload,
+            lastModified: null,
+            lastAccessed: null,
+          ),
+        );
+      }
+
+      await harness.workspaceController.initializeWebWorkspace(
+        initialFiles: [
+          CrossFile(
+            name: 'media/clip.mp4',
+            fileType: FileType.video,
+            size: videoBytes.length,
+            thumbnail: null,
+            asset: null,
+            path: videoFile.path,
+            bytes: null,
+            lastModified: null,
+            lastAccessed: null,
+          ),
+          CrossFile(
+            name: 'thumb.png',
+            fileType: FileType.image,
+            size: 4,
+            thumbnail: null,
+            asset: null,
+            path: null,
+            bytes: const [0x89, 0x50, 0x4E, 0x47],
+            lastModified: null,
+            lastAccessed: null,
+          ),
+          CrossFile(
+            name: 'manual.pdf',
+            fileType: FileType.pdf,
+            size: 4,
+            thumbnail: null,
+            asset: null,
+            path: null,
+            bytes: utf8.encode('%PDF'),
+            lastModified: null,
+            lastAccessed: null,
+          ),
+          ...dangerousFiles,
+        ],
+        destinationDirectoryOverride: harness.tempDir.path,
+      );
+
+      final ws = harness.serverState!.webWorkspaceState!;
+      final token = ws.shareToken;
+      final byName = {
+        for (final item in ws.sharedFiles.values) item.fileName: item.id,
+      };
+
+      // Video Range 206 + HEAD
+      final videoPart = await _httpRequest(
+        method: 'GET',
+        uri: harness.uri(webWorkspacePreviewRoute, {'token': token, 'fileId': byName['media/clip.mp4']!}),
+        rangeHeader: 'bytes=100-199',
+      );
+      expect(videoPart.statusCode, HttpStatus.partialContent);
+      expect(videoPart.body, videoBytes.sublist(100, 200));
+      expect(videoPart.headers.contentType?.mimeType, 'video/mp4');
+      expect(videoPart.headers.value('content-disposition'), startsWith('inline;'));
+      expect(videoPart.headers.value('x-content-type-options'), 'nosniff');
+      expect(videoPart.headers.value('x-frame-options'), 'DENY');
+      expect(videoPart.headers.value('referrer-policy'), 'no-referrer');
+
+      final videoHead = await _httpRequest(
+        method: 'HEAD',
+        uri: harness.uri(webWorkspacePreviewRoute, {'token': token, 'fileId': byName['media/clip.mp4']!}),
+      );
+      expect(videoHead.statusCode, HttpStatus.ok);
+      expect(videoHead.headers.value('accept-ranges'), 'bytes');
+      expect(videoHead.body, isEmpty);
+
+      // Safe image & PDF
+      final imgRes = await _httpRequest(
+        method: 'GET',
+        uri: harness.uri(webWorkspacePreviewRoute, {'token': token, 'fileId': byName['thumb.png']!}),
+      );
+      expect(imgRes.statusCode, HttpStatus.ok);
+      expect(imgRes.headers.contentType?.mimeType, 'image/png');
+      expect(imgRes.headers.value('content-security-policy'), "default-src 'none'");
+
+      final pdfRes = await _httpRequest(
+        method: 'GET',
+        uri: harness.uri(webWorkspacePreviewRoute, {'token': token, 'fileId': byName['manual.pdf']!}),
+      );
+      expect(pdfRes.statusCode, HttpStatus.ok);
+      expect(pdfRes.headers.contentType?.mimeType, 'application/pdf');
+
+      // Active / scriptable documents MUST downgrade to text/plain; charset=utf-8 + sandbox CSP
+      for (final name in [
+        'evil.html',
+        'page.htm',
+        'doc.xhtml',
+        'icon.svg',
+        'feed.xml',
+        'app.js',
+        'style.css',
+        'notes.txt',
+      ]) {
+        final res = await _httpRequest(
+          method: 'GET',
+          uri: harness.uri(webWorkspacePreviewRoute, {'token': token, 'fileId': byName[name]!}),
+        );
+        expect(res.statusCode, HttpStatus.ok, reason: '$name preview failed');
+        expect(res.headers.value('content-type'), 'text/plain; charset=utf-8', reason: '$name must downgrade to text/plain');
+        expect(res.headers.value('content-disposition'), startsWith('inline;'), reason: '$name disposition');
+        expect(res.headers.value('x-content-type-options'), 'nosniff');
+        expect(res.headers.value('content-security-policy'), "default-src 'none'; sandbox");
+        expect(res.headers.value('referrer-policy'), 'no-referrer');
+        expect(res.headers.value('x-frame-options'), 'DENY');
+      }
+    });
+
+    test('enforces permission presets, broadcasts policy_updated on expiry/permission changes, and supports single-device kick', () async {
+      final harness = await _WorkspaceHarness.start();
+      addTearDown(harness.dispose);
+
+      await harness.workspaceController.initializeWebWorkspace(
+        initialFiles: [
+          CrossFile(
+            name: 'shared.txt',
+            fileType: FileType.text,
+            size: 5,
+            thumbnail: null,
+            asset: null,
+            path: null,
+            bytes: utf8.encode('hello'),
+            lastModified: null,
+            lastAccessed: null,
+          ),
+        ],
+        destinationDirectoryOverride: harness.tempDir.path,
+      );
+      final token = harness.serverState!.webWorkspaceState!.shareToken;
+      final sharedId = harness.serverState!.webWorkspaceState!.sharedFiles.keys.single;
+
+      // Connect SSE client
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final sseReq = await client.getUrl(harness.uri(webWorkspaceEventsRoute, {'token': token}));
+      final sseRes = await sseReq.close();
+      final chunks = <String>[];
+      final sub = utf8.decoder.bind(sseRes).listen(chunks.add);
+      addTearDown(sub.cancel);
+
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      final clients = harness.serverState!.webWorkspaceState!.connectedClients;
+      expect(clients, hasLength(1));
+      final clientId = clients.keys.single;
+
+      // Switch to readOnly -> upload/init & clipboard blocked with 403, policy_updated sent
+      harness.workspaceController.setPermission(WebWorkspacePermission.readOnly);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(chunks.join(), contains('event: policy_updated'));
+      expect(chunks.join(), contains('"permission":"readOnly"'));
+
+      final roUpload = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceUploadInitRoute, {'token': token}),
+        jsonBody: {
+          'files': [
+            {'fileName': 'a.txt', 'size': 4},
+          ],
+        },
+      );
+      expect(roUpload.statusCode, HttpStatus.forbidden);
+      expect((jsonDecode(utf8.decode(roUpload.body)) as Map<String, dynamic>)['reason'], 'read_only');
+
+      final roClip = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceClipboardRoute, {'token': token}),
+        jsonBody: {'text': 'blocked'},
+      );
+      expect(roClip.statusCode, HttpStatus.forbidden);
+
+      // Switch to uploadOnly -> download/preview/zip blocked with 403 & sharedFiles hidden in /info
+      harness.workspaceController.setPermission(WebWorkspacePermission.uploadOnly);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      final uoInfo = await _httpRequest(
+        method: 'GET',
+        uri: harness.uri(webWorkspaceInfoRoute, {'token': token}),
+      );
+      expect((jsonDecode(utf8.decode(uoInfo.body)) as Map<String, dynamic>)['sharedFiles'], isEmpty);
+
+      final uoPreview = await _httpRequest(
+        method: 'GET',
+        uri: harness.uri(webWorkspacePreviewRoute, {'token': token, 'fileId': sharedId}),
+      );
+      expect(uoPreview.statusCode, HttpStatus.forbidden);
+      expect((jsonDecode(utf8.decode(uoPreview.body)) as Map<String, dynamic>)['reason'], 'upload_only');
+
+      final uoDownload = await _httpRequest(
+        method: 'GET',
+        uri: harness.uri(webWorkspaceDownloadRoute, {'token': token, 'fileId': sharedId}),
+      );
+      expect(uoDownload.statusCode, HttpStatus.forbidden);
+
+      // Switch back to bidirectional and test folder relative upload + 3-way concurrent status
+      harness.workspaceController.setPermission(WebWorkspacePermission.bidirectional);
+      harness.workspaceController.setExpiry(const Duration(minutes: 30));
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(harness.serverState!.webWorkspaceState!.expiryDuration, const Duration(minutes: 30));
+
+      harness.workspaceController.setExpiry(null);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(harness.serverState!.webWorkspaceState!.expiresAt, isNull);
+      expect(chunks.join(), contains('"expiresAtMs":null'));
+
+      final folderPayload = utf8.encode('folder-upload-concurrent-payload');
+      final initRes = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceUploadInitRoute, {'token': token}),
+        jsonBody: {
+          'files': [
+            {'fileName': 'trip/day1/note.txt', 'size': folderPayload.length},
+          ],
+        },
+      );
+      expect(initRes.statusCode, HttpStatus.ok);
+      final fmap = (jsonDecode(utf8.decode(initRes.body)) as Map<String, dynamic>)['files'] as Map<String, dynamic>;
+      final fid = fmap.keys.single;
+      final ftok = fmap[fid] as String;
+
+      // /upload/status initializes store and returns receivedRanges + maxConcurrentChunks: 3
+      final statusRes = await _httpRequest(
+        method: 'GET',
+        uri: harness.uri(webWorkspaceUploadStatusRoute, {'token': token, 'fileId': fid, 'fileToken': ftok}),
+      );
+      expect(statusRes.statusCode, HttpStatus.ok);
+      final statusJson = jsonDecode(utf8.decode(statusRes.body)) as Map<String, dynamic>;
+      expect(statusJson['maxConcurrentChunks'], 3);
+      expect(statusJson['receivedRanges'], isEmpty);
+
+      // Upload second half BEFORE first half (out-of-order concurrent chunks)
+      await Future.wait([
+        _httpRequest(
+          method: 'POST',
+          uri: harness.uri(webWorkspaceUploadChunkRoute, {
+            'token': token,
+            'fileId': fid,
+            'fileToken': ftok,
+            'offset': '12',
+          }),
+          rawBody: folderPayload.sublist(12),
+        ),
+        _httpRequest(
+          method: 'POST',
+          uri: harness.uri(webWorkspaceUploadChunkRoute, {
+            'token': token,
+            'fileId': fid,
+            'fileToken': ftok,
+            'offset': '0',
+          }),
+          rawBody: folderPayload.sublist(0, 12),
+        ),
+      ]);
+      final finRes = await _httpRequest(
+        method: 'POST',
+        uri: harness.uri(webWorkspaceUploadFinishRoute, {'token': token, 'fileId': fid, 'fileToken': ftok}),
+      );
+      expect(finRes.statusCode, HttpStatus.ok);
+      expect(
+        await File('${harness.tempDir.path}${Platform.pathSeparator}trip${Platform.pathSeparator}day1${Platform.pathSeparator}note.txt')
+            .readAsBytes(),
+        folderPayload,
+      );
+
+      // Kick client -> SSE receives reason: 'kicked', client removed, /info & API return 403 kicked
+      await harness.workspaceController.kickClient(clientId);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      final combinedSse = chunks.join();
+      expect(combinedSse, contains('event: session_closed'));
+      expect(combinedSse, contains('"reason":"kicked"'));
+      expect(harness.serverState!.webWorkspaceState!.connectedClients, isEmpty);
+
+      final kickedInfo = await _httpRequest(
+        method: 'GET',
+        uri: harness.uri(webWorkspaceInfoRoute, {'token': token}),
+      );
+      expect(kickedInfo.statusCode, HttpStatus.forbidden);
+      expect((jsonDecode(utf8.decode(kickedInfo.body)) as Map<String, dynamic>)['reason'], 'kicked');
+
+      final kickedDownload = await _httpRequest(
+        method: 'GET',
+        uri: harness.uri(webWorkspaceDownloadRoute, {'token': token, 'fileId': sharedId}),
+      );
+      expect(kickedDownload.statusCode, HttpStatus.forbidden);
+      expect((jsonDecode(utf8.decode(kickedDownload.body)) as Map<String, dynamic>)['reason'], 'kicked');
+
+      // Resetting token clears kickedIps
+      await harness.workspaceController.regenerateToken();
+      final newToken = harness.serverState!.webWorkspaceState!.shareToken;
+      final afterResetInfo = await _httpRequest(
+        method: 'GET',
+        uri: harness.uri(webWorkspaceInfoRoute, {'token': newToken}),
+      );
+      expect(afterResetInfo.statusCode, HttpStatus.ok);
     });
   });
 }

@@ -129,7 +129,11 @@ String _deduplicateArchivePath(String sanitized, Set<String> usedPaths) {
   return (dosTime, dosDate);
 }
 
-Stream<Uint8List> _openEntryBytesStream(StreamingZipEntry entry) async* {
+Stream<Uint8List> _openEntryBytesStream(
+  StreamingZipEntry entry, {
+  required Uint8List bufA,
+  required Uint8List bufB,
+}) async* {
   if (entry.bytes != null) {
     if (entry.bytes!.isNotEmpty) {
       yield entry.bytes!;
@@ -152,13 +156,18 @@ Stream<Uint8List> _openEntryBytesStream(StreamingZipEntry entry) async* {
   }
 
   final raf = await File(filePath).open(mode: FileMode.read);
+  var useA = true;
   try {
     while (true) {
-      final chunk = await raf.read(_zipReadChunkBytes);
-      if (chunk.isEmpty) {
+      // Double-buffer alternating between bufA and bufB avoids 1 MiB heap allocations per chunk
+      // while ensuring the previously yielded slice is never overwritten before the consumer pulls the next event.
+      final activeBuf = useA ? bufA : bufB;
+      useA = !useA;
+      final read = await raf.readInto(activeBuf);
+      if (read <= 0) {
         break;
       }
-      yield chunk;
+      yield read == activeBuf.length ? activeBuf : Uint8List.sublistView(activeBuf, 0, read);
     }
   } finally {
     await raf.close();
@@ -166,12 +175,18 @@ Stream<Uint8List> _openEntryBytesStream(StreamingZipEntry entry) async* {
 }
 
 /// Streams a standard STORE-mode ZIP archive with automatic ZIP64 support and zero temporary disk usage.
+///
+/// Note: Disk file chunks reuse an internal double-buffered [Uint8List] pair (`bufA`/`bufB`), so
+/// consumers (such as `HttpResponse.addStream`) must consume or copy each yielded chunk before
+/// requesting the next stream item.
 Stream<Uint8List> streamZipArchive(
   List<StreamingZipEntry> entries, {
   int zip64Threshold = kDefaultZip64Threshold,
 }) async* {
   final usedPaths = <String>{};
   final records = <_WrittenCentralRecord>[];
+  final bufA = Uint8List(_zipReadChunkBytes);
+  final bufB = Uint8List(_zipReadChunkBytes);
   var offset = 0;
 
   for (final entry in entries) {
@@ -205,7 +220,7 @@ Stream<Uint8List> streamZipArchive(
 
     var crc = 0;
     var actualSize = 0;
-    await for (final chunk in _openEntryBytesStream(entry)) {
+    await for (final chunk in _openEntryBytesStream(entry, bufA: bufA, bufB: bufB)) {
       crc = _updateCrc32(crc, chunk);
       actualSize += chunk.length;
       yield chunk;

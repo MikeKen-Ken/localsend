@@ -28,6 +28,7 @@ class AvatarCropPage extends StatefulWidget with PopsWithResult<Uint8List?> {
 
 class _AvatarCropPageState extends State<AvatarCropPage> {
   late final img.Image _image;
+  late final MemoryImage _imageProvider;
   late double _cropSize;
   late double _cropCenterX;
   late double _cropCenterY;
@@ -43,6 +44,7 @@ class _AvatarCropPageState extends State<AvatarCropPage> {
       throw Exception('Failed to decode image');
     }
     _image = decoded;
+    _imageProvider = MemoryImage(widget.imageBytes);
     _maxCropSize = min(_image.width, _image.height).toDouble();
     _minCropSize = max(32, _maxCropSize * 0.1);
     _cropSize = _maxCropSize * 0.8;
@@ -80,6 +82,57 @@ class _AvatarCropPageState extends State<AvatarCropPage> {
     final size = _cropSize.round().clamp(1, maxSize);
     final cropped = img.copyCrop(_image, x: left, y: top, width: size, height: size);
     return Uint8List.fromList(img.encodePng(cropped));
+  }
+
+  Widget _buildCircularPreview(double previewSize, {required Key key}) {
+    final half = _cropSize / 2;
+    final cropLeft = _cropCenterX - half;
+    final cropTop = _cropCenterY - half;
+    final scale = previewSize / _cropSize;
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          key: key,
+          width: previewSize,
+          height: previewSize,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: colorScheme.primary.withValues(alpha: 0.55),
+              width: 1.5,
+            ),
+          ),
+          child: ClipOval(
+            child: Stack(
+              clipBehavior: Clip.hardEdge,
+              children: [
+                Positioned(
+                  left: -cropLeft * scale,
+                  top: -cropTop * scale,
+                  width: _image.width * scale,
+                  height: _image.height * scale,
+                  child: Image(
+                    image: _imageProvider,
+                    fit: BoxFit.fill,
+                    gaplessPlayback: true,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '${previewSize.round()}px',
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+        ),
+      ],
+    );
   }
 
   @override
@@ -131,13 +184,15 @@ class _AvatarCropPageState extends State<AvatarCropPage> {
                         child: SizedBox(
                           width: displayWidth,
                           height: displayHeight,
-                          child: Image.memory(
-                            widget.imageBytes,
+                          child: Image(
+                            image: _imageProvider,
                             fit: BoxFit.fill,
+                            gaplessPlayback: true,
                           ),
                         ),
                       ),
                       CustomPaint(
+                        key: const ValueKey('avatar-crop-overlay'),
                         painter: _CropOverlayPainter(cropRect: cropRect),
                         child: const SizedBox.expand(),
                       ),
@@ -148,10 +203,20 @@ class _AvatarCropPageState extends State<AvatarCropPage> {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 10, 20, 30),
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    _buildCircularPreview(64, key: const ValueKey('avatar-crop-preview-64')),
+                    const SizedBox(width: 20),
+                    _buildCircularPreview(32, key: const ValueKey('avatar-crop-preview-32')),
+                  ],
+                ),
+                const SizedBox(height: 12),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -199,7 +264,7 @@ class _CropOverlayPainter extends CustomPainter {
     final dimPaint = Paint()..color = const Color(0x99000000);
     final path = Path()
       ..addRect(Rect.fromLTWH(0, 0, size.width, size.height))
-      ..addRect(cropRect)
+      ..addOval(cropRect)
       ..fillType = PathFillType.evenOdd;
     canvas.drawPath(path, dimPaint);
 
@@ -207,7 +272,13 @@ class _CropOverlayPainter extends CustomPainter {
       ..color = Colors.white
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2;
-    canvas.drawRect(cropRect, borderPaint);
+    canvas.drawOval(cropRect, borderPaint);
+
+    final innerHairlinePaint = Paint()
+      ..color = const Color(0x40000000)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    canvas.drawOval(cropRect.deflate(1.5), innerHairlinePaint);
   }
 
   @override

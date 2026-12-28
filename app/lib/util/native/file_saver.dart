@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:common/model/file_conflict_strategy.dart';
 import 'package:gal/gal.dart';
 import 'package:legalize/legalize.dart';
 import 'package:localsend_app/util/file_path_helper.dart';
@@ -72,30 +73,75 @@ Future<void> _writeFileBytesSelfHealing(
   }
 }
 
+Future<void> _renameWithOptionalOverwrite(
+  File sourceFile,
+  String targetPath, {
+  required bool overwrite,
+  Future<File> Function(File source, String target)? renameOverride,
+}) async {
+  Future<File> doRename(File src, String dst) {
+    return renameOverride != null ? renameOverride(src, dst) : src.rename(dst);
+  }
+
+  try {
+    await doRename(sourceFile, targetPath);
+    return;
+  } on FileSystemException {
+    if (!overwrite) {
+      rethrow;
+    }
+    final targetFile = File(targetPath);
+    if (!await targetFile.exists()) {
+      rethrow;
+    }
+    final backupPath = '$targetPath.bak.${DateTime.now().microsecondsSinceEpoch}';
+    final backupFile = File(backupPath);
+    await targetFile.rename(backupPath);
+    try {
+      await doRename(sourceFile, targetPath);
+      try {
+        if (await backupFile.exists()) {
+          await backupFile.delete();
+        }
+      } catch (_) {}
+    } catch (_) {
+      try {
+        if (!await targetFile.exists() && await backupFile.exists()) {
+          await backupFile.rename(targetPath);
+        }
+      } catch (_) {}
+      rethrow;
+    }
+  }
+}
+
 /// Moves [sourcePath] to [targetPath], falling back to streaming copy + delete
 /// when [File.rename] fails across different volumes/filesystems (EXDEV / ERROR_NOT_SAME_DEVICE).
 Future<void> moveFileSafe(
   String sourcePath,
   String targetPath, {
   Future<File> Function(File source, String target)? renameOverride,
+  bool overwrite = false,
 }) async {
   final sourceFile = File(sourcePath);
   try {
-    if (renameOverride != null) {
-      await renameOverride(sourceFile, targetPath);
-    } else {
-      await sourceFile.rename(targetPath);
-    }
+    await _renameWithOptionalOverwrite(
+      sourceFile,
+      targetPath,
+      overwrite: overwrite,
+      renameOverride: renameOverride,
+    );
     return;
   } on PathNotFoundException catch (e) {
     final targetParent = File(targetPath).parent;
     if (await sourceFile.exists() && !await targetParent.exists()) {
       await targetParent.create(recursive: true);
-      if (renameOverride != null) {
-        await renameOverride(sourceFile, targetPath);
-      } else {
-        await sourceFile.rename(targetPath);
-      }
+      await _renameWithOptionalOverwrite(
+        sourceFile,
+        targetPath,
+        overwrite: overwrite,
+        renameOverride: renameOverride,
+      );
       return;
     }
     _logger.info('Direct rename failed ($e); falling back to cross-volume stream copy -> $targetPath');
@@ -132,7 +178,11 @@ Future<void> moveFileSafe(
         stagingPath,
       );
     }
-    await stagingFile.rename(targetPath);
+    await _renameWithOptionalOverwrite(
+      stagingFile,
+      targetPath,
+      overwrite: overwrite,
+    );
     await sourceFile.delete();
   } catch (_) {
     try {
@@ -181,14 +231,101 @@ Future<(bool, String?)> saveFile({
   int? androidSdkInt,
   DateTime? lastModified,
   DateTime? lastAccessed,
+  FileConflictStrategy conflictStrategy = FileConflictStrategy.rename,
 }) async {
   final parentDirectory = saveToGallery ? await getCacheDirectory() : destinationDirectory;
+  final canAtomicOverwrite = conflictStrategy == FileConflictStrategy.overwrite &&
+      !saveToGallery &&
+      !parentDirectory.startsWith('content://') &&
+      !(androidSdkInt != null && getSdCardPath(parentDirectory) != null);
+
+  if (canAtomicOverwrite) {
+    final (targetPath, _, finalName) = await digestFilePathAndPrepareDirectory(
+      parentDirectory: parentDirectory,
+      fileName: fileName,
+      createdDirectories: createdDirectories,
+      reservePath: true,
+      conflictStrategy: FileConflictStrategy.overwrite,
+    );
+    final stagingName = '.${finalName.length > 80 ? finalName.substring(0, 80) : finalName}.${DateTime.now().microsecondsSinceEpoch}.pulsedrop.part';
+    final stagingPath = p.join(File(targetPath).parent.path, stagingName);
+    final stagingFile = File(stagingPath);
+    try {
+      if (expectedSize != null && expectedSize >= 0 && expectedSize <= _atomicSmallFileThreshold) {
+        await _saveSmallFileAtomically(
+          file: stagingFile,
+          destinationPath: stagingPath,
+          saveToGallery: false,
+          destinationDirectory: destinationDirectory,
+          fileName: fileName,
+          createdDirectories: createdDirectories,
+          isImage: isImage,
+          stream: stream,
+          expectedSize: expectedSize,
+          expectedSha256: expectedSha256,
+          onSha256Computed: onSha256Computed,
+          computeSha256: computeSha256,
+          onProgress: onProgress,
+          lastModified: lastModified,
+          lastAccessed: lastAccessed,
+        );
+      } else {
+        final raf = await _openFileForWriteSelfHealing(stagingFile, createdDirectories);
+        var rafClosed = false;
+        await _saveFile(
+          destinationPath: stagingPath,
+          saveToGallery: false,
+          destinationDirectory: destinationDirectory,
+          fileName: fileName,
+          createdDirectories: createdDirectories,
+          isImage: isImage,
+          stream: stream,
+          expectedSize: expectedSize,
+          expectedSha256: expectedSha256,
+          onSha256Computed: onSha256Computed,
+          computeSha256: computeSha256,
+          onProgress: onProgress,
+          writeAsync: (data, offset, length) async {
+            await raf.writeFrom(data, offset, offset + length);
+          },
+          close: () async {
+            if (!rafClosed) {
+              rafClosed = true;
+              await raf.close();
+            }
+            if (lastModified != null) {
+              try {
+                await stagingFile.setLastModified(lastModified);
+              } catch (_) {}
+            }
+            if (lastAccessed != null) {
+              try {
+                await stagingFile.setLastAccessed(lastAccessed);
+              } catch (_) {}
+            }
+          },
+        );
+      }
+      await moveFileSafe(stagingPath, targetPath, overwrite: true);
+      return (false, targetPath);
+    } catch (_) {
+      try {
+        if (await stagingFile.exists()) {
+          await stagingFile.delete();
+        }
+      } catch (_) {}
+      rethrow;
+    } finally {
+      _releaseReservedPath(targetPath);
+    }
+  }
 
   final (destinationPath, documentUri, finalName) = await _digestFilePathAndPrepareDirectory(
     parentDirectory: parentDirectory,
     fileName: fileName,
     createdDirectories: createdDirectories,
     reservePath: true,
+    conflictStrategy: conflictStrategy,
   );
 
   try {
@@ -595,18 +732,41 @@ Future<(bool, String?)> _saveFile({
 
 void releaseReservedDestinationPath(String path) => _releaseReservedPath(path);
 
+/// Resolves the target destination path for an incoming file without modifying the disk.
+Future<String?> resolveTargetFilePath({
+  required String parentDirectory,
+  required String fileName,
+  required Set<String> createdDirectories,
+}) async {
+  fileName = fileName.normalizeRelativePath();
+  if (parentDirectory.startsWith('content://')) {
+    return null;
+  }
+  final actualFileName = legalizeFilename(p.basename(fileName), os: Platform.operatingSystem);
+  final fileNameParts = p.split(fileName);
+  final dir = p.joinAll([parentDirectory, ...fileNameParts.take(fileNameParts.length - 1)]);
+  if (fileNameParts.length > 1) {
+    if (!p.isWithin(parentDirectory, dir) && p.normalize(parentDirectory) != p.normalize(dir)) {
+      throw 'Path traversal detected';
+    }
+  }
+  return p.join(dir, actualFileName);
+}
+
 /// If there is a file with the same name, then it appends a number to its file name.
 Future<(String, String?, String)> digestFilePathAndPrepareDirectory({
   required String parentDirectory,
   required String fileName,
   required Set<String> createdDirectories,
   bool reservePath = false,
+  FileConflictStrategy conflictStrategy = FileConflictStrategy.rename,
 }) {
   return _digestFilePathAndPrepareDirectory(
     parentDirectory: parentDirectory,
     fileName: fileName,
     createdDirectories: createdDirectories,
     reservePath: reservePath,
+    conflictStrategy: conflictStrategy,
   );
 }
 
@@ -615,6 +775,7 @@ Future<(String, String?, String)> _digestFilePathAndPrepareDirectory({
   required String fileName,
   required Set<String> createdDirectories,
   required bool reservePath,
+  FileConflictStrategy conflictStrategy = FileConflictStrategy.rename,
 }) async {
   fileName = fileName.normalizeRelativePath();
   if (parentDirectory.startsWith('content://')) {
@@ -663,6 +824,17 @@ Future<(String, String?, String)> _digestFilePathAndPrepareDirectory({
   }
 
   String destinationPath;
+  if (conflictStrategy == FileConflictStrategy.overwrite) {
+    final exactPath = p.join(dir, actualFileName);
+    final exactKey = _normalizeReservationKey(exactPath);
+    if (_reservedDestinationPaths.add(exactKey)) {
+      if (!reservePath) {
+        _reservedDestinationPaths.remove(exactKey);
+      }
+      return (exactPath, null, p.basename(exactPath));
+    }
+  }
+
   int counter = 1;
   while (true) {
     destinationPath = counter == 1 ? p.join(dir, actualFileName) : p.join(dir, actualFileName.withCount(counter));

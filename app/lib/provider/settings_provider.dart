@@ -1,6 +1,7 @@
 import 'package:collection/collection.dart';
 import 'package:common/isolate.dart';
 import 'package:common/model/device.dart';
+import 'package:common/model/file_conflict_strategy.dart';
 import 'package:flutter/material.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/persistence/color_mode.dart';
@@ -77,6 +78,8 @@ class SettingsService extends PureNotifier<SettingsState> {
     discoveryTimeout: _persistence.getDiscoveryTimeout(),
     advancedSettings: _persistence.getAdvancedSettingsEnabled(),
     enableWebrtc: _persistence.isWebrtcEnabled(),
+    conflictStrategy: _persistence.getConflictStrategy(),
+    sendIgnorePatterns: _persistence.getSendIgnorePatterns(),
   );
 
   Future<void> setAlias(String alias) async {
@@ -275,6 +278,23 @@ class SettingsService extends PureNotifier<SettingsState> {
     await _persistence.setWebrtcEnabled(enableWebrtc);
     state = state.copyWith(
       enableWebrtc: enableWebrtc,
+    );
+  }
+
+  Future<void> setConflictStrategy(FileConflictStrategy strategy) async {
+    await _persistence.setConflictStrategy(strategy);
+    state = state.copyWith(
+      conflictStrategy: strategy,
+    );
+  }
+
+  Future<void> setSendIgnorePatterns(List<String> patterns) async {
+    final cleaned = List<String>.unmodifiable(
+      patterns.map((e) => e.trim()).where((e) => e.isNotEmpty),
+    );
+    await _persistence.setSendIgnorePatterns(cleaned);
+    state = state.copyWith(
+      sendIgnorePatterns: cleaned,
     );
   }
 }

@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
+import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/provider/selection/selected_sending_files_provider.dart';
 import 'package:localsend_app/util/direct_link_router.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
+import 'package:localsend_app/util/ui/animations_status.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
 import 'package:localsend_app/widget/custom_basic_appbar.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -121,14 +123,9 @@ class _QrScanPageState extends State<QrScanPage> with Refena {
                   controller: _controller,
                   onDetect: _onDetect,
                 ),
-                Center(
-                  child: Container(
-                    width: 250,
-                    height: 250,
-                    decoration: BoxDecoration(
-                      border: Border.all(color: Theme.of(context).colorScheme.primary, width: 3),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
+                const Positioned.fill(
+                  child: IgnorePointer(
+                    child: QrScannerOverlay(),
                   ),
                 ),
                 if (checkPlatform([TargetPlatform.android]))
@@ -154,5 +151,209 @@ class _QrScanPageState extends State<QrScanPage> with Refena {
         ],
       ),
     );
+  }
+}
+
+@visibleForTesting
+class QrScannerOverlay extends StatefulWidget {
+  final double scanSize;
+  final double borderRadius;
+
+  const QrScannerOverlay({
+    super.key,
+    this.scanSize = 250,
+    this.borderRadius = 20,
+  });
+
+  @override
+  State<QrScannerOverlay> createState() => _QrScannerOverlayState();
+}
+
+class _QrScannerOverlayState extends State<QrScannerOverlay> with SingleTickerProviderStateMixin {
+  AnimationController? _beamController;
+  bool _animating = false;
+
+  void _syncBeam(bool active) {
+    if (active == _animating) {
+      return;
+    }
+    _animating = active;
+    if (active) {
+      _beamController ??= AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 2000),
+      );
+      unawaited(_beamController!.repeat(reverse: true));
+    } else {
+      _beamController?.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _beamController?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final animationsEnabled = tryWatchAnimationEnabled(context, fallback: false);
+    _syncBeam(animationsEnabled);
+    final tokens = context.pulseTokens;
+
+    if (!animationsEnabled || _beamController == null) {
+      return CustomPaint(
+        key: const ValueKey('qr-scanner-overlay'),
+        painter: _ScannerOverlayPainter(
+          scanSize: widget.scanSize,
+          borderRadius: widget.borderRadius,
+          beamProgress: null,
+          gradientColors: tokens.brandGradientColors,
+        ),
+        child: const SizedBox.expand(),
+      );
+    }
+
+    return AnimatedBuilder(
+      key: const ValueKey('qr-scanner-overlay'),
+      animation: _beamController!,
+      builder: (context, _) {
+        return CustomPaint(
+          painter: _ScannerOverlayPainter(
+            scanSize: widget.scanSize,
+            borderRadius: widget.borderRadius,
+            beamProgress: Curves.easeInOut.transform(_beamController!.value),
+            gradientColors: tokens.brandGradientColors,
+          ),
+          child: const SizedBox.expand(),
+        );
+      },
+    );
+  }
+}
+
+class _ScannerOverlayPainter extends CustomPainter {
+  final double scanSize;
+  final double borderRadius;
+  final double? beamProgress;
+  final List<Color> gradientColors;
+
+  const _ScannerOverlayPainter({
+    required this.scanSize,
+    required this.borderRadius,
+    required this.beamProgress,
+    required this.gradientColors,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final effectiveSize = scanSize.clamp(0.0, size.shortestSide);
+    final cutoutRect = Rect.fromCenter(
+      center: size.center(Offset.zero),
+      width: effectiveSize,
+      height: effectiveSize,
+    );
+    final cutoutRRect = RRect.fromRectAndRadius(cutoutRect, Radius.circular(borderRadius));
+
+    final scrimPath = Path()
+      ..addRect(Offset.zero & size)
+      ..addRRect(cutoutRRect)
+      ..fillType = PathFillType.evenOdd;
+    canvas.drawPath(scrimPath, Paint()..color = const Color(0x99000000));
+
+    final subtleBorderPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.22)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    canvas.drawRRect(cutoutRRect, subtleBorderPaint);
+
+    if (beamProgress != null) {
+      canvas.save();
+      canvas.clipRRect(cutoutRRect);
+      final beamY = cutoutRect.top + 16 + beamProgress! * (cutoutRect.height - 32).clamp(0.0, cutoutRect.height);
+      final glowRect = Rect.fromLTRB(cutoutRect.left, beamY - 14, cutoutRect.right, beamY + 14);
+      final cyanColor = gradientColors.isNotEmpty ? gradientColors.last : const Color(0xFF06B6D4);
+      final glowPaint = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            cyanColor.withValues(alpha: 0.0),
+            cyanColor.withValues(alpha: 0.28),
+            cyanColor.withValues(alpha: 0.0),
+          ],
+        ).createShader(glowRect);
+      canvas.drawRect(glowRect, glowPaint);
+
+      final linePaint = Paint()
+        ..shader = LinearGradient(
+          colors: [
+            cyanColor.withValues(alpha: 0.0),
+            cyanColor.withValues(alpha: 0.9),
+            Colors.white.withValues(alpha: 0.95),
+            cyanColor.withValues(alpha: 0.9),
+            cyanColor.withValues(alpha: 0.0),
+          ],
+        ).createShader(Rect.fromLTWH(cutoutRect.left, beamY - 1, cutoutRect.width, 2))
+        ..strokeWidth = 2
+        ..style = PaintingStyle.stroke;
+      canvas.drawLine(
+        Offset(cutoutRect.left + 8, beamY),
+        Offset(cutoutRect.right - 8, beamY),
+        linePaint,
+      );
+      canvas.restore();
+    }
+
+    final bracketPaint = Paint()
+      ..shader = LinearGradient(
+        colors: gradientColors.length >= 2
+            ? gradientColors
+            : const [Color(0xFF2563EB), Color(0xFF06B6D4)],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ).createShader(cutoutRect)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round;
+
+    const arm = 26.0;
+    final r = borderRadius.clamp(0.0, effectiveSize / 2);
+    final l = cutoutRect.left;
+    final t = cutoutRect.top;
+    final ri = cutoutRect.right;
+    final b = cutoutRect.bottom;
+
+    final brackets = Path()
+      // Top-left
+      ..moveTo(l, t + r + arm)
+      ..lineTo(l, t + r)
+      ..arcToPoint(Offset(l + r, t), radius: Radius.circular(r), clockwise: true)
+      ..lineTo(l + r + arm, t)
+      // Top-right
+      ..moveTo(ri - r - arm, t)
+      ..lineTo(ri - r, t)
+      ..arcToPoint(Offset(ri, t + r), radius: Radius.circular(r), clockwise: true)
+      ..lineTo(ri, t + r + arm)
+      // Bottom-right
+      ..moveTo(ri, b - r - arm)
+      ..lineTo(ri, b - r)
+      ..arcToPoint(Offset(ri - r, b), radius: Radius.circular(r), clockwise: true)
+      ..lineTo(ri - r - arm, b)
+      // Bottom-left
+      ..moveTo(l + r + arm, b)
+      ..lineTo(l + r, b)
+      ..arcToPoint(Offset(l, b - r), radius: Radius.circular(r), clockwise: true)
+      ..lineTo(l, b - r - arm);
+
+    canvas.drawPath(brackets, bracketPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _ScannerOverlayPainter oldDelegate) {
+    return oldDelegate.scanSize != scanSize ||
+        oldDelegate.borderRadius != borderRadius ||
+        oldDelegate.beamProgress != beamProgress ||
+        oldDelegate.gradientColors != gradientColors;
   }
 }

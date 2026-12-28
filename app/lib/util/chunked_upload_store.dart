@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:common/model/file_conflict_strategy.dart';
 import 'package:crypto/crypto.dart';
 import 'package:gal/gal.dart';
 import 'package:localsend_app/util/native/directories.dart';
@@ -84,6 +85,8 @@ class ChunkedUploadSessionSnapshot {
   final String partPath;
   final int expectedSize;
   final int receivedBytes;
+  final int totalReceivedBytes;
+  final List<({int start, int end})> receivedRanges;
 
   const ChunkedUploadSessionSnapshot({
     required this.uploadId,
@@ -91,7 +94,9 @@ class ChunkedUploadSessionSnapshot {
     required this.partPath,
     required this.expectedSize,
     required this.receivedBytes,
-  });
+    int? totalReceivedBytes,
+    this.receivedRanges = const [],
+  }) : totalReceivedBytes = totalReceivedBytes ?? receivedBytes;
 }
 
 class ChunkedUploadFinalizedResult {
@@ -119,7 +124,9 @@ class _ChunkedUploadEntry {
   final int? androidSdkInt;
   final void Function(int savedBytes)? onProgress;
 
-  int receivedBytes = 0;
+  final List<({int start, int end})> _intervals = [];
+  int contiguousPrefixBytes = 0;
+  int totalReceivedBytes = 0;
   RandomAccessFile? raf;
   StreamingSha256 hasher = StreamingSha256();
   bool hashDirty = false;
@@ -141,12 +148,90 @@ class _ChunkedUploadEntry {
     this.onProgress,
   });
 
+  int get receivedBytes => contiguousPrefixBytes;
+
+  List<({int start, int end})> get receivedRanges => List<({int start, int end})>.unmodifiable(_intervals);
+
+  bool get isComplete {
+    if (expectedSize == 0) {
+      return totalReceivedBytes == 0;
+    }
+    return _intervals.length == 1 && _intervals.first.start == 0 && _intervals.first.end == expectedSize;
+  }
+
+  int newlyCoveredBytes(int start, int end) {
+    if (end <= start) {
+      return 0;
+    }
+    var uncovered = end - start;
+    for (final iv in _intervals) {
+      if (iv.end <= start) {
+        continue;
+      }
+      if (iv.start >= end) {
+        break;
+      }
+      final overlapStart = iv.start > start ? iv.start : start;
+      final overlapEnd = iv.end < end ? iv.end : end;
+      if (overlapEnd > overlapStart) {
+        uncovered -= (overlapEnd - overlapStart);
+      }
+    }
+    return uncovered > 0 ? uncovered : 0;
+  }
+
+  void mergeInterval(int start, int end) {
+    if (end <= start) {
+      return;
+    }
+    var mergedStart = start;
+    var mergedEnd = end;
+    final next = <({int start, int end})>[];
+    var inserted = false;
+
+    for (final iv in _intervals) {
+      if (iv.end < mergedStart) {
+        next.add(iv);
+      } else if (iv.start > mergedEnd) {
+        if (!inserted) {
+          next.add((start: mergedStart, end: mergedEnd));
+          inserted = true;
+        }
+        next.add(iv);
+      } else {
+        if (iv.start < mergedStart) {
+          mergedStart = iv.start;
+        }
+        if (iv.end > mergedEnd) {
+          mergedEnd = iv.end;
+        }
+      }
+    }
+    if (!inserted) {
+      next.add((start: mergedStart, end: mergedEnd));
+    }
+
+    _intervals
+      ..clear()
+      ..addAll(next);
+    contiguousPrefixBytes = (_intervals.isNotEmpty && _intervals.first.start == 0) ? _intervals.first.end : 0;
+    var sum = 0;
+    for (final iv in _intervals) {
+      sum += iv.end - iv.start;
+    }
+    totalReceivedBytes = sum;
+  }
+
   Future<RandomAccessFile> ensureOpenRaf() async {
     final current = raf;
     if (current != null) {
       return current;
     }
-    final opened = await File(partPath).open(mode: FileMode.writeOnlyAppend);
+    if (totalReceivedBytes > 0) {
+      throw StateError('Staging file handle closed unexpectedly for $uploadId');
+    }
+    // FileMode.write avoids O_APPEND so setPosition() always writes at explicit byte offsets.
+    final opened = await File(partPath).open(mode: FileMode.write);
     raf = opened;
     return opened;
   }
@@ -179,7 +264,9 @@ class _ChunkedUploadEntry {
       fileName: fileName,
       partPath: partPath,
       expectedSize: expectedSize,
-      receivedBytes: receivedBytes,
+      receivedBytes: contiguousPrefixBytes,
+      totalReceivedBytes: totalReceivedBytes,
+      receivedRanges: receivedRanges,
     );
   }
 }
@@ -383,6 +470,8 @@ class ChunkedUploadStore {
     required String uploadId,
     required int offset,
     required Uint8List bytes,
+    bool allowOutOfOrder = false,
+    void Function(int newBytes)? onBytesCommitted,
   }) async {
     final entry = _entries[uploadId];
     if (entry == null || entry.closed) {
@@ -390,6 +479,10 @@ class ChunkedUploadStore {
     }
     if (entry.finalizing) {
       throw ChunkedUploadBusyException(uploadId);
+    }
+
+    if (offset < 0) {
+      throw ChunkedUploadSizeException('Offset cannot be negative: $offset');
     }
 
     return entry.enqueue(() async {
@@ -400,13 +493,13 @@ class ChunkedUploadStore {
         throw ChunkedUploadBusyException(uploadId);
       }
       entry.lastActivityAt = DateTime.now();
-      if (offset != entry.receivedBytes) {
+      if (!allowOutOfOrder && offset != entry.receivedBytes) {
         throw ChunkedUploadOffsetException(
           expectedOffset: entry.receivedBytes,
           actualOffset: offset,
         );
       }
-      final nextSize = entry.receivedBytes + bytes.length;
+      final nextSize = offset + bytes.length;
       if (nextSize > entry.expectedSize) {
         throw ChunkedUploadSizeException(
           'Chunk exceeds expected size ($nextSize > ${entry.expectedSize})',
@@ -414,37 +507,53 @@ class ChunkedUploadStore {
       }
 
       if (bytes.isNotEmpty) {
-        final startOffset = entry.receivedBytes;
         final raf = await entry.ensureOpenRaf();
         try {
-          await raf.setPosition(startOffset);
+          await raf.setPosition(offset);
           await raf.writeFrom(bytes);
         } catch (_) {
-          try {
-            await raf.truncate(startOffset);
-            await raf.setPosition(startOffset);
-          } catch (_) {}
+          if (!allowOutOfOrder) {
+            try {
+              await raf.truncate(offset);
+              await raf.setPosition(offset);
+            } catch (_) {}
+          }
           rethrow;
         }
-        if (!entry.hashDirty) {
+        final isContiguousSeq = !entry.hashDirty &&
+            entry._intervals.length <= 1 &&
+            offset == entry.contiguousPrefixBytes;
+        if (isContiguousSeq) {
           entry.hasher.add(bytes);
+        } else if (!entry.hashDirty) {
+          entry.hashDirty = true;
+          entry.hasher.dispose();
         }
-        entry.receivedBytes = nextSize;
-        entry.onProgress?.call(nextSize);
+        final newlyAdded = entry.newlyCoveredBytes(offset, nextSize);
+        entry.mergeInterval(offset, nextSize);
+        if (newlyAdded > 0) {
+          onBytesCommitted?.call(newlyAdded);
+        }
+        entry.onProgress?.call(allowOutOfOrder ? entry.totalReceivedBytes : entry.receivedBytes);
       }
-      return entry.receivedBytes;
+      return allowOutOfOrder ? entry.totalReceivedBytes : entry.receivedBytes;
     });
   }
 
   /// Streams an incoming chunk directly onto the persistent staging handle with 256 KiB coalescing.
-  /// On overflow, size error, or stream interruption, truncates `.part` back to [offset] and marks
-  /// the streaming digest dirty so [finalize] recomputes from disk without corrupting integrity.
+  ///
+  /// When [allowOutOfOrder] is false (default), enforces sequential offsets and truncates `.part`
+  /// back to [offset] on stream error/overflow.
+  /// When [allowOutOfOrder] is true, reads concurrently off the network in up to 256 KiB blocks and
+  /// serializes each seek+write via [entry.enqueue] while tracking covered byte intervals.
   Future<int> appendChunkStream({
     required String uploadId,
     required int offset,
     required Stream<Uint8List> stream,
     required int maxChunkBytes,
     Future<void> Function()? onChunkTooLarge,
+    bool allowOutOfOrder = false,
+    void Function(int newBytes)? onBytesCommitted,
   }) async {
     final entry = _entries[uploadId];
     if (entry == null || entry.closed) {
@@ -452,6 +561,137 @@ class ChunkedUploadStore {
     }
     if (entry.finalizing) {
       throw ChunkedUploadBusyException(uploadId);
+    }
+    if (offset < 0) {
+      throw ChunkedUploadSizeException('Offset cannot be negative: $offset');
+    }
+
+    if (allowOutOfOrder) {
+      if (offset > entry.expectedSize) {
+        throw ChunkedUploadSizeException(
+          'Chunk exceeds expected size ($offset > ${entry.expectedSize})',
+        );
+      }
+      final bufferCap = maxChunkBytes < _streamWriteBufferBytes ? maxChunkBytes : _streamWriteBufferBytes;
+      final writeBuffer = bufferCap > 0 ? Uint8List(bufferCap) : Uint8List(0);
+      var bufferedOffset = 0;
+      var chunkBytesRead = 0;
+      var writeCursor = offset;
+      final stopwatch = Stopwatch()..start();
+
+      Future<void> commitBlock(Uint8List block, int blockStart, int length) async {
+        if (length <= 0) {
+          return;
+        }
+        await entry.enqueue(() async {
+          if (entry.closed) {
+            throw ChunkedUploadNotFoundException(uploadId);
+          }
+          if (entry.finalizing) {
+            throw ChunkedUploadBusyException(uploadId);
+          }
+          entry.lastActivityAt = DateTime.now();
+          final raf = await entry.ensureOpenRaf();
+          await raf.setPosition(blockStart);
+          await raf.writeFrom(block, 0, length);
+
+          final isContiguousSeq = !entry.hashDirty &&
+              entry._intervals.length <= 1 &&
+              blockStart == entry.contiguousPrefixBytes;
+          if (isContiguousSeq) {
+            entry.hasher.add(block, 0, length);
+          } else if (!entry.hashDirty) {
+            entry.hashDirty = true;
+            entry.hasher.dispose();
+          }
+
+          final newlyAdded = entry.newlyCoveredBytes(blockStart, blockStart + length);
+          entry.mergeInterval(blockStart, blockStart + length);
+          if (newlyAdded > 0) {
+            onBytesCommitted?.call(newlyAdded);
+          }
+          if (stopwatch.elapsedMilliseconds >= 80) {
+            stopwatch.reset();
+            entry.onProgress?.call(entry.totalReceivedBytes);
+          }
+        });
+      }
+
+      Future<void> flushPending() async {
+        if (bufferedOffset > 0) {
+          final len = bufferedOffset;
+          final start = writeCursor;
+          bufferedOffset = 0;
+          writeCursor += len;
+          await commitBlock(writeBuffer, start, len);
+        }
+      }
+
+      await for (final data in stream) {
+        if (data.isEmpty) {
+          continue;
+        }
+        final nextChunkBytes = chunkBytesRead + data.length;
+        if (nextChunkBytes > maxChunkBytes) {
+          if (onChunkTooLarge != null) {
+            try {
+              await onChunkTooLarge();
+            } catch (_) {}
+          }
+          throw ChunkedUploadChunkTooLargeException(maxChunkBytes);
+        }
+        final nextFileBytes = offset + nextChunkBytes;
+        if (nextFileBytes > entry.expectedSize) {
+          throw ChunkedUploadSizeException(
+            'Chunk exceeds expected size ($nextFileBytes > ${entry.expectedSize})',
+          );
+        }
+
+        if (bufferedOffset == 0 && data.length >= bufferCap) {
+          var srcOffset = 0;
+          var remaining = data.length;
+          while (remaining >= bufferCap && bufferCap > 0) {
+            await commitBlock(
+              Uint8List.sublistView(data, srcOffset, srcOffset + bufferCap),
+              writeCursor,
+              bufferCap,
+            );
+            writeCursor += bufferCap;
+            srcOffset += bufferCap;
+            remaining -= bufferCap;
+          }
+          if (remaining > 0) {
+            writeBuffer.setRange(0, remaining, data, srcOffset);
+            bufferedOffset = remaining;
+          }
+        } else {
+          var srcOffset = 0;
+          var remaining = data.length;
+          while (remaining > 0) {
+            final space = bufferCap - bufferedOffset;
+            final toCopy = remaining < space ? remaining : space;
+            writeBuffer.setRange(bufferedOffset, bufferedOffset + toCopy, data, srcOffset);
+            bufferedOffset += toCopy;
+            srcOffset += toCopy;
+            remaining -= toCopy;
+            if (bufferedOffset == bufferCap) {
+              await flushPending();
+            }
+          }
+        }
+
+        chunkBytesRead = nextChunkBytes;
+      }
+
+      await flushPending();
+      return entry.enqueue(() async {
+        if (entry.closed) {
+          throw ChunkedUploadNotFoundException(uploadId);
+        }
+        entry.lastActivityAt = DateTime.now();
+        entry.onProgress?.call(entry.totalReceivedBytes);
+        return entry.totalReceivedBytes;
+      });
     }
 
     return entry.enqueue(() async {
@@ -547,7 +787,12 @@ class ChunkedUploadStore {
         }
 
         await flushPending();
-        entry.receivedBytes = startOffset + chunkBytesRead;
+        final nextEnd = startOffset + chunkBytesRead;
+        final newlyAdded = entry.newlyCoveredBytes(startOffset, nextEnd);
+        entry.mergeInterval(startOffset, nextEnd);
+        if (newlyAdded > 0) {
+          onBytesCommitted?.call(newlyAdded);
+        }
         entry.onProgress?.call(entry.receivedBytes);
         return entry.receivedBytes;
       } catch (_) {
@@ -591,6 +836,7 @@ class ChunkedUploadStore {
     required String uploadId,
     required Set<String> createdDirectories,
     String? expectedSha256,
+    FileConflictStrategy conflictStrategy = FileConflictStrategy.rename,
   }) async {
     final entry = _entries[uploadId];
     if (entry == null || entry.closed) {
@@ -611,9 +857,9 @@ class ChunkedUploadStore {
       try {
         await entry.closeRaf();
 
-        if (entry.receivedBytes != entry.expectedSize) {
+        if (!entry.isComplete) {
           throw ChunkedUploadSizeException(
-            'Incomplete upload: received ${entry.receivedBytes} of ${entry.expectedSize} bytes',
+            'Incomplete upload: received ${entry.totalReceivedBytes} of ${entry.expectedSize} bytes',
           );
         }
 
@@ -654,7 +900,7 @@ class ChunkedUploadStore {
             return ChunkedUploadFinalizedResult(
               finalPath: mediaStagingPath,
               savedToGallery: true,
-              size: entry.receivedBytes,
+              size: entry.expectedSize,
               sha256: actualSha256,
             );
           } on GalException catch (e) {
@@ -674,7 +920,7 @@ class ChunkedUploadStore {
               return ChunkedUploadFinalizedResult(
                 finalPath: finalPath,
                 savedToGallery: false,
-                size: entry.receivedBytes,
+                size: entry.expectedSize,
                 sha256: actualSha256,
               );
             } catch (_) {
@@ -697,7 +943,7 @@ class ChunkedUploadStore {
             saveToGallery: false,
             isImage: entry.isImage,
             stream: stream,
-            expectedSize: entry.receivedBytes,
+            expectedSize: entry.expectedSize,
             computeSha256: false,
             onProgress: (_) {},
             createdDirectories: createdDirectories,
@@ -707,26 +953,34 @@ class ChunkedUploadStore {
           return ChunkedUploadFinalizedResult(
             finalPath: savedPath ?? entry.partPath,
             savedToGallery: savedToGallery,
-            size: entry.receivedBytes,
+            size: entry.expectedSize,
             sha256: actualSha256,
           );
         }
 
+        final effectiveStrategy = conflictStrategy == FileConflictStrategy.overwrite
+            ? FileConflictStrategy.overwrite
+            : FileConflictStrategy.rename;
         final (finalPath, _, _) = await digestFilePathAndPrepareDirectory(
           parentDirectory: entry.destinationDirectory,
           fileName: entry.fileName,
           createdDirectories: createdDirectories,
           reservePath: true,
+          conflictStrategy: effectiveStrategy,
         );
         try {
-          await moveFileSafe(entry.partPath, finalPath);
+          await moveFileSafe(
+            entry.partPath,
+            finalPath,
+            overwrite: effectiveStrategy == FileConflictStrategy.overwrite,
+          );
         } finally {
           releaseReservedDestinationPath(finalPath);
         }
         return ChunkedUploadFinalizedResult(
           finalPath: finalPath,
           savedToGallery: false,
-          size: entry.receivedBytes,
+          size: entry.expectedSize,
           sha256: actualSha256,
         );
       } catch (_) {

@@ -1,10 +1,15 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:common/isolate.dart';
 import 'package:common/model/device.dart';
 import 'package:common/model/dto/file_dto.dart';
+import 'package:common/model/dto/info_register_dto.dart';
+import 'package:common/model/dto/multicast_dto.dart';
+import 'package:common/model/dto/prepare_upload_request_dto.dart';
+import 'package:common/model/dto/pulsedrop_capabilities.dart';
 import 'package:common/model/file_status.dart';
 import 'package:common/model/file_type.dart';
 import 'package:common/model/session_status.dart';
@@ -20,13 +25,19 @@ import 'package:localsend_app/pages/progress_page.dart';
 import 'package:localsend_app/pages/send_page.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/http_provider.dart';
+import 'package:localsend_app/provider/network/app_chunked_transfer_client.dart';
+import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/provider/progress_provider.dart';
 import 'package:localsend_app/provider/receive_history_provider.dart';
+import 'package:localsend_app/provider/security_provider.dart';
 import 'package:localsend_app/provider/selection/selected_sending_files_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/rust/api/http.dart' as rust_http;
 import 'package:localsend_app/rust/api/model.dart' as rust_model;
+import 'package:localsend_app/util/chunked_upload_store.dart';
 import 'package:localsend_app/util/file_path_helper.dart';
+import 'package:localsend_app/util/native/native_hash.dart';
+import 'package:localsend_app/util/rhttp.dart';
 import 'package:localsend_app/util/rust.dart';
 import 'package:localsend_app/widget/dialogs/pin_dialog.dart';
 import 'package:logging/logging.dart';
@@ -52,11 +63,35 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
   static const int _maxLargeFileConcurrency = 3;
   static const Duration _batchFlushInterval = Duration(milliseconds: 50);
 
+  final AppChunkedTransferClient? _injectedChunkedClient;
   final Map<String, List<SendingTask>> _sendingTasks = {};
+  final Map<String, Set<CancelToken>> _activeChunkCancelTokens = {};
+  final Map<String, int> _sessionChunkSizes = {};
   final Map<String, Map<String, ({FileStatus status, String? errorMessage})>> _pendingFileUpdates = {};
   final Map<String, Timer> _flushTimers = {};
 
-  SendNotifier();
+  RhttpClient? _pulseHttpClient;
+  String? _pulseClientFingerprint;
+
+  SendNotifier({AppChunkedTransferClient? chunkedClient}) : _injectedChunkedClient = chunkedClient;
+
+  late final AppChunkedTransferClient _chunkedClient =
+      _injectedChunkedClient ?? AppChunkedTransferClient(clientProvider: _getOrCreateRhttpClient);
+
+  RhttpClient? _getOrCreateRhttpClient() {
+    try {
+      final securityContext = ref.read(securityProvider);
+      if (_pulseHttpClient != null && _pulseClientFingerprint == securityContext.certificateHash) {
+        return _pulseHttpClient;
+      }
+      _pulseHttpClient?.dispose(cancelRunningRequests: true);
+      _pulseHttpClient = createRhttpClient(const Duration(seconds: 30), securityContext);
+      _pulseClientFingerprint = securityContext.certificateHash;
+      return _pulseHttpClient;
+    } catch (_) {
+      return null;
+    }
+  }
 
   @override
   Map<String, SendSessionState> init() {
@@ -71,6 +106,17 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     _flushTimers.clear();
     _pendingFileUpdates.clear();
     _sendingTasks.clear();
+    for (final tokens in _activeChunkCancelTokens.values) {
+      for (final token in tokens) {
+        unawaited(token.cancel());
+      }
+    }
+    _activeChunkCancelTokens.clear();
+    _sessionChunkSizes.clear();
+    try {
+      _pulseHttpClient?.dispose(cancelRunningRequests: true);
+    } catch (_) {}
+    _pulseHttpClient = null;
     super.dispose();
   }
 
@@ -87,6 +133,20 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     required Device target,
     required List<CrossFile> files,
     required bool background,
+  }) =>
+      startSessionWithEmptyDirs(
+        target: target,
+        files: files,
+        background: background,
+        emptyDirectories: const [],
+      );
+
+  /// Starts a session with an optional list of [emptyDirectories] to create on PulseDrop receivers.
+  Future<void> startSessionWithEmptyDirs({
+    required Device target,
+    required List<CrossFile> files,
+    required bool background,
+    List<String> emptyDirectories = const [],
   }) async {
     final sessionId = _uuid.v4();
     unawaited(AvatarService.persistDeviceAvatar(target));
@@ -139,24 +199,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       totalBytes: files.fold<int>(0, (sum, file) => sum + file.size),
       finishedCount: 0,
       failedCount: 0,
-    );
-
-    final originDevice = ref.read(deviceFullInfoProvider);
-    final requestDto = rust_model.PrepareUploadRequestDto(
-      info: rust_model.RegisterDto(
-        alias: originDevice.alias,
-        version: originDevice.version,
-        deviceModel: originDevice.deviceModel,
-        avatarUrl: originDevice.avatarUrl,
-        deviceType: originDevice.deviceType.toRust(),
-        token: originDevice.fingerprint,
-        port: originDevice.port,
-        protocol: originDevice.https ? rust_model.ProtocolType.https : rust_model.ProtocolType.http,
-        hasWebInterface: originDevice.download,
-      ),
-      files: {
-        for (final entry in requestState.files.entries) entry.key: entry.value.file.toRust(),
-      },
+      emptyDirectories: emptyDirectories,
     );
 
     state = state.updateSession(
@@ -165,20 +208,64 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     );
 
     if (!background) {
-      // ignore: use_build_context_synchronously, unawaited_futures
-      Routerino.context.push(
-        () => SendPage(showAppBar: false, closeSessionOnClose: true, sessionId: sessionId),
-        transition: RouterinoTransition.fade(),
-      );
+      _pushSendPage(sessionId);
     }
 
     await _prepareAndSend(
       sessionId: sessionId,
       target: target,
       background: background,
-      requestDto: requestDto,
       files: requestState.files,
+      emptyDirectories: emptyDirectories,
     );
+  }
+
+  BuildContext? _currentNavContext() {
+    try {
+      final ctx = Routerino.navigatorKey.currentContext;
+      return (ctx != null && ctx.mounted) ? ctx : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _pushSendPage(String sessionId) {
+    final navContext = _currentNavContext();
+    if (navContext != null) {
+      unawaited(
+        navContext.push(
+          () => SendPage(showAppBar: false, closeSessionOnClose: true, sessionId: sessionId),
+          transition: RouterinoTransition.fade(),
+        ),
+      );
+    }
+  }
+
+  void _pushProgressPage(String sessionId, {required bool isMultiple}) {
+    final navContext = _currentNavContext();
+    if (navContext != null) {
+      unawaited(
+        navContext.pushAndRemoveUntil(
+          removeUntil: HomePage,
+          transition: RouterinoTransition.fade(),
+          // immediately is not possible: https://github.com/flutter/flutter/issues/121910
+          builder: () => ProgressPage(
+            showAppBar: isMultiple,
+            closeSessionOnClose: !isMultiple,
+            sessionId: sessionId,
+          ),
+        ),
+      );
+    }
+  }
+
+  void _pushHomePage() {
+    final navContext = _currentNavContext();
+    if (navContext != null) {
+      unawaited(
+        navContext.pushRootImmediately(() => const HomePage(initialTab: HomeTab.send, appStart: false)),
+      );
+    }
   }
 
   /// Retries a session that failed during the prepare-upload phase.
@@ -187,24 +274,6 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     if (session == null || session.status != SessionStatus.finishedWithErrors) {
       return;
     }
-
-    final originDevice = ref.read(deviceFullInfoProvider);
-    final requestDto = rust_model.PrepareUploadRequestDto(
-      info: rust_model.RegisterDto(
-        alias: originDevice.alias,
-        version: originDevice.version,
-        deviceModel: originDevice.deviceModel,
-        avatarUrl: originDevice.avatarUrl,
-        deviceType: originDevice.deviceType.toRust(),
-        token: originDevice.fingerprint,
-        port: originDevice.port,
-        protocol: originDevice.https ? rust_model.ProtocolType.https : rust_model.ProtocolType.http,
-        hasWebInterface: originDevice.download,
-      ),
-      files: {
-        for (final entry in session.files.entries) entry.key: entry.value.file.toRust(),
-      },
-    );
 
     state = state.updateSession(
       sessionId: sessionId,
@@ -218,144 +287,360 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       sessionId: sessionId,
       target: session.target,
       background: session.background,
-      requestDto: requestDto,
       files: session.files,
+      emptyDirectories: session.emptyDirectories,
     );
+  }
+
+  Future<Map<String, SendingFile>> _prehashFilesIfSupported({
+    required String sessionId,
+    required PulseDropCapabilities? capabilities,
+    required Map<String, SendingFile> files,
+  }) async {
+    if (capabilities?.sha256Skip != true) {
+      return files;
+    }
+    final updated = Map<String, SendingFile>.from(files);
+    var changed = false;
+    for (final entry in files.entries) {
+      final currentStatus = state[sessionId]?.status;
+      if (currentStatus == null || currentStatus == SessionStatus.canceledBySender) {
+        return updated;
+      }
+      final sendingFile = entry.value;
+      if (sendingFile.file.hash != null && sendingFile.file.hash!.isNotEmpty) {
+        continue;
+      }
+      final size = sendingFile.file.size;
+      final path = sendingFile.path;
+      final bytes = sendingFile.bytes;
+      if (size < kAppSha256PrehashMinBytes) {
+        continue;
+      }
+      try {
+        String? digest;
+        if (path != null && !path.startsWith('content://')) {
+          digest = await computeFileSha256InIsolate(path);
+        } else if (bytes != null) {
+          final hasher = StreamingSha256();
+          hasher.add(bytes is Uint8List ? bytes : Uint8List.fromList(bytes));
+          digest = hasher.finishHex();
+        }
+        if (digest != null && digest.isNotEmpty) {
+          final orig = sendingFile.file;
+          updated[entry.key] = sendingFile.copyWith(
+            file: FileDto(
+              id: orig.id,
+              fileName: orig.fileName,
+              size: orig.size,
+              fileType: orig.fileType,
+              hash: digest,
+              preview: orig.preview,
+              metadata: orig.metadata,
+            ),
+          );
+          changed = true;
+        }
+      } catch (e) {
+        _logger.warning('Failed to compute sender SHA-256 for ${sendingFile.file.fileName}', e);
+      }
+    }
+    if (changed) {
+      state = state.updateSession(
+        sessionId: sessionId,
+        state: (s) => s?.copyWith(files: updated),
+      );
+    }
+    return updated;
+  }
+
+  int? _extractStatusCode(Object error) {
+    return switch (error) {
+      rust_http.RsHttpClientError_StatusCode(:final status) => status,
+      RhttpStatusCodeException(:final statusCode) => statusCode,
+      _ => null,
+    };
   }
 
   Future<void> _prepareAndSend({
     required String sessionId,
     required Device target,
     required bool background,
-    required rust_model.PrepareUploadRequestDto requestDto,
     required Map<String, SendingFile> files,
+    required List<String> emptyDirectories,
   }) async {
-    final client = ref.read(httpProvider).v2;
+    var effectiveTarget = target;
+    if (effectiveTarget.capabilities == null && effectiveTarget.ip != null && effectiveTarget.port > 0) {
+      final probed = await _chunkedClient.probeCapabilities(effectiveTarget);
+      if (probed != null) {
+        effectiveTarget = effectiveTarget.copyWith(capabilities: probed);
+        state = state.updateSession(
+          sessionId: sessionId,
+          state: (s) => s?.copyWith(target: effectiveTarget),
+        );
+        try {
+          ref.redux(nearbyDevicesProvider).dispatch(
+            UpdateDeviceCapabilitiesAction(
+              ip: effectiveTarget.ip!,
+              fingerprint: effectiveTarget.fingerprint,
+              capabilities: probed,
+            ),
+          );
+        } catch (_) {}
+      }
+    }
 
-    rust_http.PrepareUploadResult? response;
+    if (state[sessionId] == null || state[sessionId]!.status == SessionStatus.canceledBySender) {
+      return;
+    }
+
+    final preparedFiles = await _prehashFilesIfSupported(
+      sessionId: sessionId,
+      capabilities: effectiveTarget.capabilities,
+      files: files,
+    );
+
+    if (state[sessionId] == null || state[sessionId]!.status == SessionStatus.canceledBySender) {
+      return;
+    }
+
+    final originDevice = ref.read(deviceFullInfoProvider);
+    final caps = effectiveTarget.capabilities;
+    final usePulsePrepare = caps != null;
+    final client = usePulsePrepare ? null : ref.read(httpProvider).v2;
+
+    int statusCode = 0;
+    String? remoteSessionId;
+    Map<String, String> fileMap = const {};
+    PulseDropPrepareResponse? pulsedropResp;
+
     bool invalidPin;
     bool pinFirstAttempt = true;
     String? pin;
     do {
       invalidPin = false;
       try {
-        response = await client.prepareUpload(
-          protocol: target.getProtocolType(),
-          ip: target.ip!,
-          port: target.port,
-          payload: requestDto,
-          // TODO
-          publicKey: null,
-          pin: pin,
-        );
-      } on rust_http.RsHttpClientError_StatusCode catch (e) {
-        switch (e.status) {
-          case 401:
-            invalidPin = true;
+        if (usePulsePrepare) {
+          final dto = PrepareUploadRequestDto(
+            info: InfoRegisterDto(
+              alias: originDevice.alias,
+              version: originDevice.version,
+              deviceModel: originDevice.deviceModel,
+              avatarUrl: originDevice.avatarUrl,
+              deviceType: originDevice.deviceType,
+              fingerprint: originDevice.fingerprint,
+              port: originDevice.port,
+              protocol: originDevice.https ? ProtocolType.https : ProtocolType.http,
+              download: originDevice.download,
+            ),
+            files: {
+              for (final entry in preparedFiles.entries) entry.key: entry.value.file,
+            },
+            pulsedrop: PulseDropPrepareRequest(
+              chunkedUpload: caps.chunkedUpload,
+              conflictCheck: true,
+              emptyDirectories: emptyDirectories,
+            ),
+          );
+          final result = await _chunkedClient.prepareUpload(
+            target: effectiveTarget,
+            payload: dto,
+            pin: pin,
+          );
+          statusCode = result.statusCode;
+          remoteSessionId = result.response?.sessionId;
+          fileMap = result.response?.files ?? const {};
+          pulsedropResp = result.response?.pulsedrop;
+        } else {
+          final requestDto = rust_model.PrepareUploadRequestDto(
+            info: rust_model.RegisterDto(
+              alias: originDevice.alias,
+              version: originDevice.version,
+              deviceModel: originDevice.deviceModel,
+              avatarUrl: originDevice.avatarUrl,
+              deviceType: originDevice.deviceType.toRust(),
+              token: originDevice.fingerprint,
+              port: originDevice.port,
+              protocol: originDevice.https ? rust_model.ProtocolType.https : rust_model.ProtocolType.http,
+              hasWebInterface: originDevice.download,
+            ),
+            files: {
+              for (final entry in preparedFiles.entries) entry.key: entry.value.file.toRust(),
+            },
+          );
+          final rustRes = await client!.prepareUpload(
+            protocol: effectiveTarget.getProtocolType(),
+            ip: effectiveTarget.ip!,
+            port: effectiveTarget.port,
+            payload: requestDto,
+            publicKey: null,
+            pin: pin,
+          );
+          statusCode = rustRes.statusCode;
+          remoteSessionId = rustRes.response?.sessionId;
+          fileMap = rustRes.response?.files ?? const {};
+        }
+      } catch (e) {
+        final code = _extractStatusCode(e);
+        if (code != null) {
+          switch (code) {
+            case 401:
+              invalidPin = true;
 
-            // wait until animation is finished
-            await sleepAsync(500);
+              // wait until animation is finished
+              await sleepAsync(500);
 
-            pin = await showDialog<String>(
-              context: Routerino.context, // ignore: use_build_context_synchronously
-              builder: (_) => PinDialog(
-                obscureText: true,
-                showInvalidPin: !pinFirstAttempt,
-              ),
-            );
+              final dialogContext = Routerino.context;
+              if (!dialogContext.mounted) {
+                return;
+              }
+              pin = await showDialog<String>(
+                context: dialogContext,
+                builder: (_) => PinDialog(
+                  obscureText: true,
+                  showInvalidPin: !pinFirstAttempt,
+                ),
+              );
 
-            pinFirstAttempt = false;
+              pinFirstAttempt = false;
 
-            if (pin == null) {
+              if (pin == null) {
+                state = state.updateSession(
+                  sessionId: sessionId,
+                  state: (s) => s?.copyWith(
+                    status: SessionStatus.canceledBySender,
+                  ),
+                );
+                return;
+              }
+              break;
+            case 403:
               state = state.updateSession(
                 sessionId: sessionId,
                 state: (s) => s?.copyWith(
-                  status: SessionStatus.canceledBySender,
+                  status: SessionStatus.declined,
                 ),
               );
               return;
-            }
-            break;
-          case 403:
-            state = state.updateSession(
-              sessionId: sessionId,
-              state: (s) => s?.copyWith(
-                status: SessionStatus.declined,
-              ),
-            );
-            return;
-          case 409:
-            state = state.updateSession(
-              sessionId: sessionId,
-              state: (s) => s?.copyWith(
-                status: SessionStatus.recipientBusy,
-              ),
-            );
-            return;
-          case 429:
-            state = state.updateSession(
-              sessionId: sessionId,
-              state: (s) => s?.copyWith(
-                status: SessionStatus.tooManyAttempts,
-              ),
-            );
-            return;
-          default:
-            state = state.updateSession(
-              sessionId: sessionId,
-              state: (s) => s?.copyWith(
-                status: SessionStatus.finishedWithErrors,
-                errorMessage: e.humanErrorMessage,
-              ),
-            );
-            return;
+            case 409:
+              state = state.updateSession(
+                sessionId: sessionId,
+                state: (s) => s?.copyWith(
+                  status: SessionStatus.recipientBusy,
+                ),
+              );
+              return;
+            case 429:
+              state = state.updateSession(
+                sessionId: sessionId,
+                state: (s) => s?.copyWith(
+                  status: SessionStatus.tooManyAttempts,
+                ),
+              );
+              return;
+            default:
+              state = state.updateSession(
+                sessionId: sessionId,
+                state: (s) => s?.copyWith(
+                  status: SessionStatus.finishedWithErrors,
+                  errorMessage: e.humanErrorMessage,
+                ),
+              );
+              return;
+          }
+        } else {
+          state = state.updateSession(
+            sessionId: sessionId,
+            state: (s) => s?.copyWith(
+              status: SessionStatus.finishedWithErrors,
+              errorMessage: e.humanErrorMessage,
+            ),
+          );
+          return;
         }
-      } catch (e) {
-        state = state.updateSession(
-          sessionId: sessionId,
-          state: (s) => s?.copyWith(
-            status: SessionStatus.finishedWithErrors,
-            errorMessage: e.humanErrorMessage,
-          ),
-        );
-        return;
       }
     } while (invalidPin);
 
-    if (response == null) {
-      return;
-    }
-
-    final Map<String, String> fileMap;
-    if (response.statusCode == 204) {
-      // Nothing selected
-      // Interpret this as "Read and close"
-      fileMap = {};
-    } else {
-      try {
-        fileMap = response.response!.files;
-        final remoteSessionId = response.response!.sessionId;
-        state = state.updateSession(
-          sessionId: sessionId,
-          state: (s) => s?.copyWith(
-            remoteSessionId: remoteSessionId,
-          ),
-        );
-      } catch (e) {
+    if (statusCode != 204) {
+      if (remoteSessionId == null) {
         state = state.updateSession(
           sessionId: sessionId,
           state: (s) => s?.copyWith(
             status: SessionStatus.finishedWithErrors,
-            errorMessage: e.humanErrorMessage,
+            errorMessage: 'Missing remote sessionId',
           ),
         );
         return;
       }
+      state = state.updateSession(
+        sessionId: sessionId,
+        state: (s) => s?.copyWith(
+          remoteSessionId: remoteSessionId,
+        ),
+      );
     }
 
+    final skippedFileIds = pulsedropResp?.skippedFileIds.toSet() ?? const <String>{};
+    final peerSupportsChunked = pulsedropResp?.chunkedUpload == true;
+    final peerChunkSize = pulsedropResp?.chunkSize ?? kDefaultWebUploadChunkSize;
+    _sessionChunkSizes[sessionId] = peerChunkSize;
+
     if (fileMap.isEmpty) {
-      if (files.length == 1) {
-        final first = files.values.first;
+      if (skippedFileIds.isNotEmpty || emptyDirectories.isNotEmpty) {
+        final completedFiles = {
+          for (final file in preparedFiles.values)
+            file.file.id: file.copyWith(
+              status: FileStatus.skipped,
+              instantSkipped: skippedFileIds.contains(file.file.id),
+            ),
+        };
+        for (final entry in completedFiles.values.where((f) => f.instantSkipped)) {
+          await ref
+              .redux(receiveHistoryProvider)
+              .dispatchAsync(
+                AddHistoryEntryAction(
+                  entryId: entry.file.id,
+                  fileName: entry.file.fileName,
+                  fileType: entry.file.fileType,
+                  path: entry.path,
+                  savedToGallery: false,
+                  isMessage: false,
+                  fileSize: entry.file.size,
+                  senderAlias: effectiveTarget.alias,
+                  senderFingerprint: effectiveTarget.fingerprint,
+                  senderAvatarUrl: effectiveTarget.avatarUrl,
+                  senderDeviceType: effectiveTarget.deviceType,
+                  sha256: entry.file.hash,
+                  isOutgoing: true,
+                  timestamp: DateTime.now().toUtc(),
+                  persistImmediately: false,
+                ),
+              );
+        }
+        unawaited(ref.redux(receiveHistoryProvider).dispatchAsync(FlushReceiveHistoryAction()));
+
+        state = state.updateSession(
+          sessionId: sessionId,
+          state: (s) => s?.copyWith(
+            status: SessionStatus.finished,
+            endTime: DateTime.now().millisecondsSinceEpoch,
+            supportsChunkedResume: peerSupportsChunked,
+            files: completedFiles,
+            totalBytes: 0,
+            finishedCount: 0,
+            failedCount: 0,
+          ),
+        );
+
+        if (state[sessionId]?.background == false) {
+          final isMultiple = ref.read(settingsProvider).sendMode == SendMode.multiple;
+          _pushProgressPage(sessionId, isMultiple: isMultiple);
+        }
+        return;
+      }
+
+      if (preparedFiles.length == 1) {
+        final first = preparedFiles.values.first;
         if (first.file.fileType == FileType.text && first.file.preview != null) {
           unawaited(
             ref
@@ -369,10 +654,10 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
                     savedToGallery: false,
                     isMessage: true,
                     fileSize: first.file.size,
-                    senderAlias: target.alias,
-                    senderFingerprint: target.fingerprint,
-                    senderAvatarUrl: target.avatarUrl,
-                    senderDeviceType: target.deviceType,
+                    senderAlias: effectiveTarget.alias,
+                    senderFingerprint: effectiveTarget.fingerprint,
+                    senderAvatarUrl: effectiveTarget.avatarUrl,
+                    senderDeviceType: effectiveTarget.deviceType,
                     isOutgoing: true,
                     timestamp: DateTime.now().toUtc(),
                   ),
@@ -390,8 +675,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       );
 
       if (state[sessionId]?.background == false) {
-        // ignore: use_build_context_synchronously, unawaited_futures
-        Routerino.context.pushRootImmediately(() => const HomePage(initialTab: HomeTab.send, appStart: false));
+        _pushHomePage();
       }
 
       closeSession(sessionId);
@@ -399,39 +683,34 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     }
 
     final sendingFiles = {
-      for (final file in files.values)
-        file.file.id: fileMap.containsKey(file.file.id) ? file.copyWith(token: fileMap[file.file.id]) : file.copyWith(status: FileStatus.skipped),
+      for (final file in preparedFiles.values)
+        file.file.id: fileMap.containsKey(file.file.id)
+            ? file.copyWith(token: fileMap[file.file.id])
+            : file.copyWith(
+                status: FileStatus.skipped,
+                instantSkipped: skippedFileIds.contains(file.file.id),
+              ),
     };
     final activeTotalBytes = sendingFiles.values
         .where((f) => f.status != FileStatus.skipped)
         .fold<int>(0, (sum, f) => sum + f.file.size);
 
     if (state[sessionId]?.background == false) {
-      final background = ref.read(settingsProvider).sendMode == SendMode.multiple;
-
-      // ignore: use_build_context_synchronously, unawaited_futures
-      Routerino.context.pushAndRemoveUntil(
-        removeUntil: HomePage,
-        transition: RouterinoTransition.fade(),
-        // immediately is not possible: https://github.com/flutter/flutter/issues/121910
-        builder: () => ProgressPage(
-          showAppBar: background,
-          closeSessionOnClose: !background,
-          sessionId: sessionId,
-        ),
-      );
+      final isMultiple = ref.read(settingsProvider).sendMode == SendMode.multiple;
+      _pushProgressPage(sessionId, isMultiple: isMultiple);
     }
 
     state = state.updateSession(
       sessionId: sessionId,
       state: (s) => s?.copyWith(
         status: SessionStatus.sending,
+        supportsChunkedResume: peerSupportsChunked,
         files: sendingFiles,
         totalBytes: activeTotalBytes,
       ),
     );
 
-    await _sendLoop(ref, sessionId, target, sendingFiles);
+    await _sendLoop(ref, sessionId, effectiveTarget, sendingFiles);
   }
 
   Future<void> _sendLoop(Ref ref, String sessionId, Device target, Map<String, SendingFile> files) async {
@@ -577,7 +856,12 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       return;
     }
 
-    if (state[sessionId]!.status != SessionStatus.sending) {
+    if (sessionState.status == SessionStatus.paused) {
+      _logger.info('Transfer is paused.');
+      return;
+    }
+
+    if (sessionState.status != SessionStatus.sending) {
       _logger.info('Transfer was canceled.');
     } else {
       final hasError = sessionState.files.values.any((file) => file.status == FileStatus.failed);
@@ -628,34 +912,204 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       return true;
     }
 
-    final remoteSessionId = state[sessionId]!.remoteSessionId;
-    final target = state[sessionId]!.target;
+    final session = state[sessionId];
+    final remoteSessionId = session!.remoteSessionId;
+    final target = session.target;
+    final useChunkedResume = session.supportsChunkedResume &&
+        file.file.size > kAppChunkedResumeThresholdBytes &&
+        remoteSessionId != null &&
+        (file.path != null || file.bytes != null);
 
-    final isolateCount = ref.read(parentIsolateProvider).uploadIsolateCount;
-    if (isolateCount <= 0) {
+    if (!useChunkedResume) {
+      final isolateCount = ref.read(parentIsolateProvider).uploadIsolateCount;
+      if (isolateCount <= 0) {
+        _recordFileOutcome(
+          sessionId: sessionId,
+          fileId: file.file.id,
+          status: FileStatus.failed,
+          errorMessage: 'Upload isolates not initialized',
+          isRetry: isRetry,
+        );
+        return false;
+      }
+      final effectiveIsolateIndex = isRetry ? ((_retryIsolateCursor++) % isolateCount) : (isolateIndex % isolateCount);
+
+      if (isRetry) {
+        _logger.info('Retrying ${file.file.fileName} on isolate #$effectiveIsolateIndex');
+
+        ref
+            .notifier(progressProvider)
+            .setProgress(
+              sessionId: sessionId,
+              fileId: file.file.id,
+              progress: 0,
+              fileSize: file.file.size,
+            );
+
+        state = state.updateSession(
+          sessionId: sessionId,
+          state: (s) {
+            if (s == null) return null;
+            final wasFailed = s.files[file.file.id]?.status == FileStatus.failed;
+            return s.copyWith(
+              status: SessionStatus.sending,
+              failedCount: wasFailed ? (s.failedCount - 1).clamp(0, s.files.length) : s.failedCount,
+              files: {...s.files}
+                ..update(
+                  file.file.id,
+                  (value) => value.copyWith(status: FileStatus.queue, errorMessage: null),
+                ),
+            );
+          },
+        );
+      } else {
+        _logger.info('Sending ${file.file.fileName}');
+      }
+
+      final isLargeBatchTinyFile = !isRetry &&
+          (state[sessionId]?.files.length ?? 0) > 16 &&
+          file.file.size >= 0 &&
+          file.file.size <= 256 * 1024;
+      if (!isLargeBatchTinyFile) {
+        state = state.updateSession(
+          sessionId: sessionId,
+          state: (s) => s?.withFileStatus(file.file.id, FileStatus.sending, null),
+        );
+      }
+
+      final taskResult = ref
+          .redux(parentIsolateProvider)
+          .dispatchTakeResult(
+            IsolateHttpUploadAction(
+              isolateIndex: effectiveIsolateIndex,
+              remoteSessionId: remoteSessionId,
+              remoteFileToken: token,
+              fileId: file.file.id,
+              filePath: file.path,
+              fileBytes: file.bytes,
+              mime: file.file.lookupMime(),
+              fileSize: file.file.size,
+              device: target,
+            ),
+          );
+
+      final sendingTask = SendingTask(
+        isolateIndex: effectiveIsolateIndex,
+        taskId: taskResult.taskId,
+      );
+      (_sendingTasks[sessionId] ??= []).add(sendingTask);
+
+      String? fileError;
+      var pausedMidFlight = false;
+      try {
+        await for (final progress in taskResult.progress) {
+          ref
+              .notifier(progressProvider)
+              .setProgress(
+                sessionId: sessionId,
+                fileId: file.file.id,
+                progress: progress,
+                fileSize: file.file.size,
+              );
+        }
+
+        // set progress to 100% when successfully finished
+        ref
+            .notifier(progressProvider)
+            .setProgress(
+              sessionId: sessionId,
+              fileId: file.file.id,
+              progress: 1,
+              fileSize: file.file.size,
+            );
+      } catch (e, st) {
+        if (state[sessionId]?.status == SessionStatus.paused) {
+          pausedMidFlight = true;
+          ref
+              .notifier(progressProvider)
+              .setProgress(
+                sessionId: sessionId,
+                fileId: file.file.id,
+                progress: 0,
+                fileSize: file.file.size,
+              );
+        } else {
+          fileError = e.humanErrorMessage;
+          // Roll back partial progress bytes so session total never stays inflated on failure
+          ref
+              .notifier(progressProvider)
+              .setProgress(
+                sessionId: sessionId,
+                fileId: file.file.id,
+                progress: 0,
+                fileSize: file.file.size,
+              );
+          _logger.warning('Error while sending file ${file.file.fileName}', e, st);
+        }
+      } finally {
+        _sendingTasks[sessionId]?.removeWhere(
+          (task) => task.isolateIndex == effectiveIsolateIndex && task.taskId == taskResult.taskId,
+        );
+      }
+
+      if (pausedMidFlight || state[sessionId]?.status == SessionStatus.paused) {
+        _recordFileOutcome(
+          sessionId: sessionId,
+          fileId: file.file.id,
+          status: FileStatus.queue,
+          errorMessage: null,
+          isRetry: true,
+        );
+        return false;
+      }
+
+      if (fileError == null) {
+        final isTextMessage = file.file.fileType == FileType.text && file.file.preview != null;
+        await ref
+            .redux(receiveHistoryProvider)
+            .dispatchAsync(
+              AddHistoryEntryAction(
+                entryId: file.file.id,
+                fileName: isTextMessage ? file.file.preview! : file.file.fileName,
+                fileType: file.file.fileType,
+                path: file.path,
+                savedToGallery: false,
+                isMessage: isTextMessage,
+                fileSize: file.file.size,
+                senderAlias: target.alias,
+                senderFingerprint: target.fingerprint,
+                senderAvatarUrl: target.avatarUrl,
+                senderDeviceType: target.deviceType,
+                isOutgoing: true,
+                timestamp: DateTime.now().toUtc(),
+                persistImmediately: false,
+              ),
+            );
+      }
+
       _recordFileOutcome(
         sessionId: sessionId,
         fileId: file.file.id,
-        status: FileStatus.failed,
-        errorMessage: 'Upload isolates not initialized',
+        status: fileError != null ? FileStatus.failed : FileStatus.finished,
+        errorMessage: fileError,
         isRetry: isRetry,
       );
-      return false;
+
+      if (isRetry) {
+        _flushPendingFileUpdates(sessionId);
+        final currentState = state[sessionId];
+        if (currentState != null && currentState.files.values.map((e) => e.status).isFinishedOrError) {
+          _finish(sessionId: sessionId);
+          return false;
+        }
+      }
+
+      return true;
     }
-    final effectiveIsolateIndex = isRetry ? ((_retryIsolateCursor++) % isolateCount) : (isolateIndex % isolateCount);
 
+    // Chunked resumable App-to-App transfer (> 16 MiB)
     if (isRetry) {
-      _logger.info('Retrying ${file.file.fileName} on isolate #$effectiveIsolateIndex');
-
-      ref
-          .notifier(progressProvider)
-          .setProgress(
-            sessionId: sessionId,
-            fileId: file.file.id,
-            progress: 0,
-            fileSize: file.file.size,
-          );
-
+      _logger.info('Retrying chunked file ${file.file.fileName}');
       state = state.updateSession(
         sessionId: sessionId,
         state: (s) {
@@ -673,56 +1127,44 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
         },
       );
     } else {
-      _logger.info('Sending ${file.file.fileName}');
+      _logger.info('Sending chunked ${file.file.fileName}');
     }
 
-    final isLargeBatchTinyFile = !isRetry &&
-        (state[sessionId]?.files.length ?? 0) > 16 &&
-        file.file.size >= 0 &&
-        file.file.size <= 256 * 1024;
-    if (!isLargeBatchTinyFile) {
-      state = state.updateSession(
-        sessionId: sessionId,
-        state: (s) => s?.withFileStatus(file.file.id, FileStatus.sending, null),
-      );
-    }
-
-    final taskResult = ref
-        .redux(parentIsolateProvider)
-        .dispatchTakeResult(
-          IsolateHttpUploadAction(
-            isolateIndex: effectiveIsolateIndex,
-            remoteSessionId: remoteSessionId,
-            remoteFileToken: token,
-            fileId: file.file.id,
-            filePath: file.path,
-            fileBytes: file.bytes,
-            mime: file.file.lookupMime(),
-            fileSize: file.file.size,
-            device: target,
-          ),
-        );
-
-    final sendingTask = SendingTask(
-      isolateIndex: effectiveIsolateIndex,
-      taskId: taskResult.taskId,
+    state = state.updateSession(
+      sessionId: sessionId,
+      state: (s) => s?.withFileStatus(file.file.id, FileStatus.sending, null),
     );
-    (_sendingTasks[sessionId] ??= []).add(sendingTask);
 
+    final cancelToken = CancelToken();
+    (_activeChunkCancelTokens[sessionId] ??= <CancelToken>{}).add(cancelToken);
     String? fileError;
+    var pausedMidFlight = false;
     try {
-      await for (final progress in taskResult.progress) {
-        ref
-            .notifier(progressProvider)
-            .setProgress(
-              sessionId: sessionId,
-              fileId: file.file.id,
-              progress: progress,
-              fileSize: file.file.size,
-            );
-      }
-
-      // set progress to 100% when successfully finished
+      await _chunkedClient.uploadChunkedFile(
+        target: target,
+        remoteSessionId: remoteSessionId,
+        fileId: file.file.id,
+        token: token,
+        filePath: file.path,
+        fileBytes: file.bytes,
+        fileSize: file.file.size,
+        chunkSize: _sessionChunkSizes[sessionId] ?? kDefaultWebUploadChunkSize,
+        expectedSha256: file.file.hash,
+        cancelToken: cancelToken,
+        onProgress: (progress) {
+          if (state[sessionId]?.status == SessionStatus.paused) {
+            return;
+          }
+          ref
+              .notifier(progressProvider)
+              .setProgress(
+                sessionId: sessionId,
+                fileId: file.file.id,
+                progress: progress,
+                fileSize: file.file.size,
+              );
+        },
+      );
       ref
           .notifier(progressProvider)
           .setProgress(
@@ -732,35 +1174,44 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
             fileSize: file.file.size,
           );
     } catch (e, st) {
-      fileError = e.humanErrorMessage;
-      // Roll back partial progress bytes so session total never stays inflated on failure
-      ref
-          .notifier(progressProvider)
-          .setProgress(
-            sessionId: sessionId,
-            fileId: file.file.id,
-            progress: 0,
-            fileSize: file.file.size,
-          );
-      _logger.warning('Error while sending file ${file.file.fileName}', e, st);
+      if (state[sessionId]?.status == SessionStatus.paused ||
+          e is AppTransferCanceledException ||
+          e is RhttpCancelException) {
+        if (state[sessionId]?.status == SessionStatus.paused) {
+          pausedMidFlight = true;
+        } else {
+          fileError = e.humanErrorMessage;
+        }
+      } else {
+        fileError = e.humanErrorMessage;
+        _logger.warning('Error while sending chunked file ${file.file.fileName}', e, st);
+      }
     } finally {
-      _sendingTasks[sessionId]?.removeWhere(
-        (task) => task.isolateIndex == effectiveIsolateIndex && task.taskId == taskResult.taskId,
+      _activeChunkCancelTokens[sessionId]?.remove(cancelToken);
+    }
+
+    if (pausedMidFlight || state[sessionId]?.status == SessionStatus.paused) {
+      _recordFileOutcome(
+        sessionId: sessionId,
+        fileId: file.file.id,
+        status: FileStatus.queue,
+        errorMessage: null,
+        isRetry: true,
       );
+      return false;
     }
 
     if (fileError == null) {
-      final isTextMessage = file.file.fileType == FileType.text && file.file.preview != null;
       await ref
           .redux(receiveHistoryProvider)
           .dispatchAsync(
             AddHistoryEntryAction(
               entryId: file.file.id,
-              fileName: isTextMessage ? file.file.preview! : file.file.fileName,
+              fileName: file.file.fileName,
               fileType: file.file.fileType,
               path: file.path,
               savedToGallery: false,
-              isMessage: isTextMessage,
+              isMessage: false,
               fileSize: file.file.size,
               senderAlias: target.alias,
               senderFingerprint: target.fingerprint,
@@ -783,14 +1234,82 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
 
     if (isRetry) {
       _flushPendingFileUpdates(sessionId);
-      final state = this.state[sessionId];
-      if (state != null && state.files.values.map((e) => e.status).isFinishedOrError) {
+      final currentState = state[sessionId];
+      if (currentState != null && currentState.files.values.map((e) => e.status).isFinishedOrError) {
         _finish(sessionId: sessionId);
         return false;
       }
     }
 
     return true;
+  }
+
+  /// Pauses an active send session locally without canceling the receiver session.
+  Future<void> pauseSession(String sessionId) async {
+    _flushPendingFileUpdates(sessionId);
+    final sessionState = state[sessionId];
+    if (sessionState == null || sessionState.status != SessionStatus.sending) {
+      return;
+    }
+
+    state = state.updateSession(
+      sessionId: sessionId,
+      state: (s) => s?.copyWith(
+        status: SessionStatus.paused,
+        files: s.files.map((key, value) {
+          if (value.status == FileStatus.sending) {
+            return MapEntry(key, value.copyWith(status: FileStatus.queue, errorMessage: null));
+          }
+          return MapEntry(key, value);
+        }),
+      ),
+    );
+
+    // Notify the receiver BEFORE aborting active HTTP streams so quickSave receivers
+    // enter SessionStatus.paused cleanly instead of treating socket EOF as a failed transfer.
+    if (sessionState.supportsChunkedResume && sessionState.remoteSessionId != null) {
+      await _chunkedClient.pauseSession(
+        target: sessionState.target,
+        remoteSessionId: sessionState.remoteSessionId!,
+      );
+    }
+
+    _cancelRunningRequests(sessionId);
+  }
+
+  /// Resumes a paused send session, probing `/upload-status` for chunked files.
+  Future<void> resumeSession(String sessionId) async {
+    final sessionState = state[sessionId];
+    if (sessionState == null || sessionState.status != SessionStatus.paused) {
+      return;
+    }
+
+    final remainingFiles = sessionState.files.values
+        .where((f) => f.token != null && (f.status == FileStatus.queue || f.status == FileStatus.failed))
+        .toList();
+
+    state = state.updateSession(
+      sessionId: sessionId,
+      state: (s) => s?.copyWith(
+        status: SessionStatus.sending,
+        errorMessage: null,
+        failedCount: 0,
+        files: s.files.map((key, value) {
+          if (value.status == FileStatus.failed && value.token != null) {
+            return MapEntry(key, value.copyWith(status: FileStatus.queue, errorMessage: null));
+          }
+          return MapEntry(key, value);
+        }),
+      ),
+    );
+
+    if (remainingFiles.isEmpty) {
+      _finish(sessionId: sessionId);
+      return;
+    }
+
+    await _runDualLaneQueue(ref, sessionId, remainingFiles);
+    _finish(sessionId: sessionId);
   }
 
   /// Retries all failed files in a session.
@@ -892,6 +1411,12 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
   }
 
   void _cancelRunningRequests(String sessionId) {
+    final chunkTokens = _activeChunkCancelTokens.remove(sessionId);
+    if (chunkTokens != null) {
+      for (final token in chunkTokens) {
+        unawaited(token.cancel());
+      }
+    }
     final activeTasks = _sendingTasks.remove(sessionId);
     final fallbackTasks = state[sessionId]?.sendingTasks;
     final tasks = activeTasks ?? fallbackTasks ?? const <SendingTask>[];
@@ -912,6 +1437,8 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     _flushTimers.remove(sessionId)?.cancel();
     _pendingFileUpdates.remove(sessionId);
     _sendingTasks.remove(sessionId);
+    _activeChunkCancelTokens.remove(sessionId);
+    _sessionChunkSizes.remove(sessionId);
     final sessionState = state[sessionId];
     if (sessionState == null) {
       return;
@@ -930,6 +1457,13 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     _flushTimers.clear();
     _pendingFileUpdates.clear();
     _sendingTasks.clear();
+    for (final tokens in _activeChunkCancelTokens.values) {
+      for (final token in tokens) {
+        unawaited(token.cancel());
+      }
+    }
+    _activeChunkCancelTokens.clear();
+    _sessionChunkSizes.clear();
     state = {};
     ref.notifier(progressProvider).removeAllSessions();
   }

@@ -18,6 +18,7 @@ import 'package:localsend_app/util/favorites.dart';
 import 'package:localsend_app/util/file_size_helper.dart';
 import 'package:localsend_app/util/file_speed_helper.dart';
 import 'package:localsend_app/util/transfer_overlay.dart';
+import 'package:localsend_app/util/ui/animations_status.dart';
 import 'package:localsend_app/widget/custom_progress_bar.dart';
 import 'package:localsend_app/widget/dialogs/cancel_session_dialog.dart';
 import 'package:localsend_app/widget/transfer_mini_panel.dart';
@@ -130,6 +131,7 @@ class _ActiveTransferMiniBarState extends State<ActiveTransferMiniBar> {
                   final directionLabel = isRecv ? t.progressPage.titleReceiving : t.progressPage.titleSending;
                   final statusText = switch (item.status) {
                     SessionStatus.sending => t.webReceivePage.statusSending,
+                    SessionStatus.paused => t.progressPage.paused,
                     SessionStatus.finished => t.general.finished,
                     SessionStatus.finishedWithErrors => t.progressPage.total.title.finishedError,
                     _ => item.status.name,
@@ -171,6 +173,7 @@ class _ActiveTransferMiniBarState extends State<ActiveTransferMiniBar> {
   @override
   Widget build(BuildContext context) {
     final ref = context.ref;
+    final animationsEnabled = tryWatchAnimationEnabled(context, fallback: false);
     final receiveSession = ref.watch(serverProvider.select((s) => s?.session));
     final sendSessions = ref.watch(sendProvider);
     final targets = listTransferOverlayTargets(
@@ -178,111 +181,147 @@ class _ActiveTransferMiniBarState extends State<ActiveTransferMiniBar> {
       receiveStatus: receiveSession?.status,
       sendSessions: sendSessions.values.map((s) => (sessionId: s.sessionId, status: s.status)).toList(),
     );
+
+    final Widget panel;
     if (targets.isEmpty) {
       _resetSessionCaches();
-      return const SizedBox.shrink();
-    }
-
-    final TransferOverlayTarget target;
-    if (_selectedSessionId != null) {
-      final matched = targets.where((t) => t.sessionId == _selectedSessionId).firstOrNull;
-      if (matched != null) {
-        target = matched;
+      panel = const SizedBox.shrink(key: ValueKey('mini-bar-empty'));
+    } else {
+      final TransferOverlayTarget target;
+      if (_selectedSessionId != null) {
+        final matched = targets.where((t) => t.sessionId == _selectedSessionId).firstOrNull;
+        if (matched != null) {
+          target = matched;
+        } else {
+          _selectedSessionId = null;
+          target = targets.first;
+        }
       } else {
-        _selectedSessionId = null;
         target = targets.first;
       }
-    } else {
-      target = targets.first;
-    }
 
-    final isReceive = target.kind == TransferOverlayKind.receive;
-    final sendSession = isReceive ? null : sendSessions[target.sessionId];
-    final Device? peerDevice = isReceive ? receiveSession?.sender : sendSession?.target;
-    final peerName = _resolvePeerName(
-      ref,
-      target: target,
-      receiveSession: receiveSession,
-      sendSessions: sendSessions,
-    );
+      final isReceive = target.kind == TransferOverlayKind.receive;
+      final sendSession = isReceive ? null : sendSessions[target.sessionId];
+      final Device? peerDevice = isReceive ? receiveSession?.sender : sendSession?.target;
+      final peerName = _resolvePeerName(
+        ref,
+        target: target,
+        receiveSession: receiveSession,
+        sendSessions: sendSessions,
+      );
 
-    final rawFileCount = isReceive ? (receiveSession?.files.length ?? 0) : (sendSession?.files.length ?? 0);
-    final sendTotalBytes = sendSession?.totalBytes ?? 0;
-    if (_cachedSessionId != target.sessionId || _cachedStatus != target.status || _cachedFileCount != rawFileCount) {
-      _cachedSessionId = target.sessionId;
-      _cachedStatus = target.status;
-      _cachedFileCount = rawFileCount;
-      _cachedFiles = isReceive
-          ? receiveSession?.files.values.where((f) => f.status != FileStatus.skipped).map((f) => f.file).toList() ?? const []
-          : sendSession?.files.values.where((f) => f.status != FileStatus.skipped).map((f) => f.file).toList() ?? const [];
-      _cachedTotalBytes = sendTotalBytes > 0 ? sendTotalBytes : _cachedFiles.fold<int>(0, (prev, curr) => prev + curr.size);
-    }
+      final rawFileCount = isReceive ? (receiveSession?.files.length ?? 0) : (sendSession?.files.length ?? 0);
+      final sendTotalBytes = sendSession?.totalBytes ?? 0;
+      if (_cachedSessionId != target.sessionId || _cachedStatus != target.status || _cachedFileCount != rawFileCount) {
+        _cachedSessionId = target.sessionId;
+        _cachedStatus = target.status;
+        _cachedFileCount = rawFileCount;
+        _cachedFiles = isReceive
+            ? receiveSession?.files.values.where((f) => f.status != FileStatus.skipped).map((f) => f.file).toList() ?? const []
+            : sendSession?.files.values.where((f) => f.status != FileStatus.skipped).map((f) => f.file).toList() ?? const [];
+        _cachedTotalBytes = sendTotalBytes > 0 ? sendTotalBytes : _cachedFiles.fold<int>(0, (prev, curr) => prev + curr.size);
+      }
 
-    final files = _cachedFiles;
-    final totalBytes = _cachedTotalBytes;
-    final sending = target.status == SessionStatus.sending;
-    final title = isReceive ? t.progressPage.titleReceiving : t.progressPage.titleSending;
+      final files = _cachedFiles;
+      final totalBytes = _cachedTotalBytes;
+      final sending = target.status == SessionStatus.sending;
+      final paused = target.status == SessionStatus.paused;
+      final active = sending || paused;
+      final title = isReceive ? t.progressPage.titleReceiving : t.progressPage.titleSending;
 
-    return TransferMiniPanel(
-      title: title,
-      peerDevice: peerDevice,
-      peerName: peerName,
-      extraSessionCount: targets.length >= 2 ? targets.length - 1 : 0,
-      onShowSessions: targets.length >= 2
-          ? () => _showSessionsSheet(
-              context,
-              targets: targets,
-              currentTarget: target,
-              receiveSession: receiveSession,
-              sendSessions: sendSessions,
-            )
-          : null,
-      progressContent: Consumer(
-        builder: (context, ref) {
-          final progressNotifier = ref.watch(progressProvider);
-          final currBytes = progressNotifier.getTotalTransferredBytes(
-            sessionId: target.sessionId,
-            files: files,
-          );
-          final progress = target.status == SessionStatus.finished && currBytes == 0
-              ? 1.0
-              : (totalBytes == 0 ? 0.0 : (currBytes / totalBytes).clamp(0.0, 1.0));
-          _updateSpeedSample(
-            sessionId: target.sessionId,
-            status: target.status,
-            currBytes: currBytes,
-          );
-          final statusLabel = formatTransferMiniStatus(
-            status: target.status,
-            currBytes: currBytes,
-            totalBytes: totalBytes,
-            bytesPerSecond: _bytesPerSecond,
-          );
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                statusLabel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: PulseTypography.tabular(
-                  (Theme.of(context).textTheme.bodySmall ?? const TextStyle()).copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w500,
+      panel = TransferMiniPanel(
+        key: const ValueKey('mini-bar-panel'),
+        title: title,
+        peerDevice: peerDevice,
+        peerName: peerName,
+        extraSessionCount: targets.length >= 2 ? targets.length - 1 : 0,
+        onShowSessions: targets.length >= 2
+            ? () => _showSessionsSheet(
+                context,
+                targets: targets,
+                currentTarget: target,
+                receiveSession: receiveSession,
+                sendSessions: sendSessions,
+              )
+            : null,
+        progressContent: Consumer(
+          builder: (context, ref) {
+            final progressNotifier = ref.watch(progressProvider);
+            final currBytes = progressNotifier.getTotalTransferredBytes(
+              sessionId: target.sessionId,
+              files: files,
+            );
+            final progress = target.status == SessionStatus.finished && currBytes == 0
+                ? 1.0
+                : (totalBytes == 0 ? 0.0 : (currBytes / totalBytes).clamp(0.0, 1.0));
+            _updateSpeedSample(
+              sessionId: target.sessionId,
+              status: target.status,
+              currBytes: currBytes,
+            );
+            final statusLabel = formatTransferMiniStatus(
+              status: target.status,
+              currBytes: currBytes,
+              totalBytes: totalBytes,
+              bytesPerSecond: _bytesPerSecond,
+            );
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  statusLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: PulseTypography.tabular(
+                    (Theme.of(context).textTheme.bodySmall ?? const TextStyle()).copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 6),
-              CustomProgressBar(progress: progress, borderRadius: 999, minHeight: 7),
-            ],
-          );
-        },
-      ),
-      sending: sending,
-      padBottomSafeArea: widget.padBottomSafeArea,
-      onRestore: () => _restore(context, target),
-      onCancelOrDone: () => _cancelOrDone(context, target, sending: sending),
+                const SizedBox(height: 6),
+                CustomProgressBar(
+                  progress: progress,
+                  borderRadius: 999,
+                  minHeight: 7,
+                  useBrandGradient: true,
+                  showShimmer: sending,
+                ),
+              ],
+            );
+          },
+        ),
+        sending: sending,
+        paused: paused,
+        padBottomSafeArea: widget.padBottomSafeArea,
+        onRestore: () => _restore(context, target),
+        onCancelOrDone: () => _cancelOrDone(context, target, sending: active),
+      );
+    }
+
+    if (!animationsEnabled) {
+      return panel;
+    }
+
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 240),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, animation) {
+        final slide = Tween<Offset>(
+          begin: const Offset(0, 0.25),
+          end: Offset.zero,
+        ).animate(animation);
+        return FadeTransition(
+          opacity: animation,
+          child: SlideTransition(
+            position: slide,
+            child: child,
+          ),
+        );
+      },
+      child: panel,
     );
   }
 }
@@ -302,6 +341,12 @@ String formatTransferMiniStatus({
         return '$base · ${bytesPerSecond.asReadableFileSize}/s';
       }
       return base;
+    case SessionStatus.paused:
+      if (totalBytes <= 0) {
+        return t.progressPage.paused;
+      }
+      final percent = ((currBytes * 100) ~/ totalBytes).clamp(0, 100);
+      return '${t.progressPage.paused} · $percent% · ${currBytes.asReadableFileSize} / ${totalBytes.asReadableFileSize}';
     case SessionStatus.finished:
       return t.general.finished;
     case SessionStatus.finishedWithErrors:

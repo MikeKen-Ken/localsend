@@ -5,6 +5,7 @@ import 'package:common/model/file_type.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/model/cross_file.dart';
 import 'package:localsend_app/provider/selection/selected_sending_files_provider.dart';
+import 'package:localsend_app/util/send_ignore.dart';
 import 'package:path/path.dart' as p;
 import 'package:refena_flutter/refena_flutter.dart';
 
@@ -94,6 +95,59 @@ void main() {
             ),
           );
       expect(container.read(selectedSendingFilesProvider), hasLength(3));
+    });
+
+    test('SendIgnore filters default/custom patterns and .sendignore rules while AddDirectoryAction captures empty directories', () async {
+      final tempDir = await Directory.systemTemp.createTemp('ignore_empty_dir_test_');
+      addTearDown(() async {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      // Default ignored artifacts
+      await Directory(p.join(tempDir.path, 'node_modules', 'pkg')).create(recursive: true);
+      await File(p.join(tempDir.path, 'node_modules', 'pkg', 'index.js')).writeAsString('ignored');
+      await File(p.join(tempDir.path, '.DS_Store')).writeAsString('junk');
+      await File(p.join(tempDir.path, 'Thumbs.db')).writeAsString('junk');
+
+      // Custom .sendignore rule
+      await File(p.join(tempDir.path, '.sendignore')).writeAsString('# comment\n*.tmp\n/build/\n');
+      await File(p.join(tempDir.path, 'scratch.tmp')).writeAsString('ignored');
+      await Directory(p.join(tempDir.path, 'build')).create(recursive: true);
+      await File(p.join(tempDir.path, 'build', 'app.exe')).writeAsString('ignored');
+
+      // Valid file + genuinely empty directory + directory whose only file was ignored
+      await File(p.join(tempDir.path, 'keep.txt')).writeAsString('hello');
+      await Directory(p.join(tempDir.path, 'empty_leaf')).create(recursive: true);
+      await Directory(p.join(tempDir.path, 'only_ignored')).create(recursive: true);
+      await File(p.join(tempDir.path, 'only_ignored', '.DS_Store')).writeAsString('junk');
+
+      final container = RefenaContainer();
+      await container.redux(selectedSendingFilesProvider).dispatchAsync(AddDirectoryAction(tempDir.path));
+
+      final dirName = p.basename(tempDir.path);
+      final files = container.read(selectedSendingFilesProvider);
+      expect(files.map((e) => e.name).toList(), ['$dirName/keep.txt']);
+
+      final emptyDirs = container.read(selectedEmptyDirectoriesProvider);
+      expect(emptyDirs, containsAll(['$dirName/empty_leaf', '$dirName/only_ignored']));
+      expect(emptyDirs.any((d) => d.contains('node_modules') || d.contains('build')), isFalse);
+
+      container.redux(selectedSendingFilesProvider).dispatch(ClearSelectionAction());
+      expect(container.read(selectedSendingFilesProvider), isEmpty);
+      expect(container.read(selectedEmptyDirectoriesProvider), isEmpty);
+
+      // Direct SendIgnore unit checks
+      final ignore = SendIgnore(initialPatterns: kDefaultIgnorePatterns);
+      expect(ignore.isIgnoreFile('.sendignore'), isTrue);
+      expect(ignore.isIgnored('sub/.DS_Store'), isTrue);
+      expect(ignore.isIgnored('frontend/node_modules/a.js'), isTrue);
+      expect(ignore.isIgnored('src/main.dart'), isFalse);
+      ignore.loadIgnoreContent(parentPath: 'docs', ignoreContents: ['!keep.log', '*.log']);
+      ignore.loadIgnoreContent(parentPath: 'docs', ignoreContents: ['*.log', '!important.log']);
+      expect(ignore.isIgnored('docs/debug.log'), isTrue);
+      expect(ignore.isIgnored('docs/important.log'), isFalse);
     });
   });
 }

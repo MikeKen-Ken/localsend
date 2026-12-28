@@ -6,8 +6,9 @@ import 'package:localsend_app/widget/active_transfer_mini_bar.dart';
 
 void main() {
   group('keepTransferAliveOnBack', () {
-    test('keeps sending and error sessions so back can return to the previous page', () {
+    test('keeps sending, paused, and error sessions so back can return to the previous page', () {
       expect(keepTransferAliveOnBack(SessionStatus.sending), isTrue);
+      expect(keepTransferAliveOnBack(SessionStatus.paused), isTrue);
       expect(keepTransferAliveOnBack(SessionStatus.finishedWithErrors), isTrue);
     });
 
@@ -79,19 +80,21 @@ void main() {
   });
 
   group('listTransferOverlayTargets', () {
-    test('returns >= 2 visible sessions sorted by priority (sending > finishedWithErrors > finished, receive first on tie)', () {
+    test('returns >= 2 visible sessions sorted by priority (sending > paused > finishedWithErrors > finished, receive first on tie)', () {
       final targets = listTransferOverlayTargets(
         receiveSessionId: 'recv-done',
         receiveStatus: SessionStatus.finished,
         sendSessions: [
           (sessionId: 'send-done', status: SessionStatus.finished),
           (sessionId: 'send-err', status: SessionStatus.finishedWithErrors),
+          (sessionId: 'send-paused', status: SessionStatus.paused),
           (sessionId: 'send-active', status: SessionStatus.sending),
         ],
       );
 
       expect(targets.map((t) => t.sessionId).toList(), [
         'send-active',
+        'send-paused',
         'send-err',
         'recv-done',
         'send-done',
@@ -123,7 +126,23 @@ void main() {
       expect(label, '50% · 1.0 MB / 2.0 MB · 4.0 MB/s');
     });
 
-    test('formats finished and error states', () {
+    test('formats paused, finished, and error states', () {
+      expect(
+        formatTransferMiniStatus(
+          status: SessionStatus.paused,
+          currBytes: 512 * 1024,
+          totalBytes: 1024 * 1024,
+        ),
+        'Paused · 50% · 512.0 KB / 1.0 MB',
+      );
+      expect(
+        formatTransferMiniStatus(
+          status: SessionStatus.paused,
+          currBytes: 0,
+          totalBytes: 0,
+        ),
+        'Paused',
+      );
       expect(
         formatTransferMiniStatus(
           status: SessionStatus.finished,

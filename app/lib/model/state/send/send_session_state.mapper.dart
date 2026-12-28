@@ -91,6 +91,18 @@ class SendSessionStateMapper extends ClassMapperBase<SendSessionState> {
     opt: true,
     def: 0,
   );
+  static bool _$supportsChunkedResume(SendSessionState v) =>
+      v.supportsChunkedResume;
+  static const Field<SendSessionState, bool> _f$supportsChunkedResume = Field(
+    'supportsChunkedResume',
+    _$supportsChunkedResume,
+    opt: true,
+    def: false,
+  );
+  static List<String> _$emptyDirectories(SendSessionState v) =>
+      v.emptyDirectories;
+  static const Field<SendSessionState, List<String>> _f$emptyDirectories =
+      Field('emptyDirectories', _$emptyDirectories, opt: true, def: const []);
 
   @override
   final MappableFields<SendSessionState> fields = const {
@@ -107,6 +119,8 @@ class SendSessionStateMapper extends ClassMapperBase<SendSessionState> {
     #totalBytes: _f$totalBytes,
     #finishedCount: _f$finishedCount,
     #failedCount: _f$failedCount,
+    #supportsChunkedResume: _f$supportsChunkedResume,
+    #emptyDirectories: _f$emptyDirectories,
   };
 
   static SendSessionState _instantiate(DecodingData data) {
@@ -124,6 +138,8 @@ class SendSessionStateMapper extends ClassMapperBase<SendSessionState> {
       totalBytes: data.dec(_f$totalBytes),
       finishedCount: data.dec(_f$finishedCount),
       failedCount: data.dec(_f$failedCount),
+      supportsChunkedResume: data.dec(_f$supportsChunkedResume),
+      emptyDirectories: data.dec(_f$emptyDirectories),
     );
   }
 
@@ -199,6 +215,8 @@ abstract class SendSessionStateCopyWith<$R, $In extends SendSessionState, $Out>
   get files;
   ListCopyWith<$R, SendingTask, ObjectCopyWith<$R, SendingTask, SendingTask>>?
   get sendingTasks;
+  ListCopyWith<$R, String, ObjectCopyWith<$R, String, String>>
+  get emptyDirectories;
   $R call({
     String? sessionId,
     String? remoteSessionId,
@@ -213,6 +231,8 @@ abstract class SendSessionStateCopyWith<$R, $In extends SendSessionState, $Out>
     int? totalBytes,
     int? finishedCount,
     int? failedCount,
+    bool? supportsChunkedResume,
+    List<String>? emptyDirectories,
   });
   SendSessionStateCopyWith<$R2, $In, $Out2> $chain<$R2, $Out2>(
     Then<$Out2, $R2> t,
@@ -252,6 +272,13 @@ class _SendSessionStateCopyWithImpl<$R, $Out>
         )
       : null;
   @override
+  ListCopyWith<$R, String, ObjectCopyWith<$R, String, String>>
+  get emptyDirectories => ListCopyWith(
+    $value.emptyDirectories,
+    (v, t) => ObjectCopyWith(v, $identity, t),
+    (v) => call(emptyDirectories: v),
+  );
+  @override
   $R call({
     String? sessionId,
     Object? remoteSessionId = $none,
@@ -266,6 +293,8 @@ class _SendSessionStateCopyWithImpl<$R, $Out>
     int? totalBytes,
     int? finishedCount,
     int? failedCount,
+    bool? supportsChunkedResume,
+    List<String>? emptyDirectories,
   }) => $apply(
     FieldCopyWithData({
       if (sessionId != null) #sessionId: sessionId,
@@ -281,6 +310,9 @@ class _SendSessionStateCopyWithImpl<$R, $Out>
       if (totalBytes != null) #totalBytes: totalBytes,
       if (finishedCount != null) #finishedCount: finishedCount,
       if (failedCount != null) #failedCount: failedCount,
+      if (supportsChunkedResume != null)
+        #supportsChunkedResume: supportsChunkedResume,
+      if (emptyDirectories != null) #emptyDirectories: emptyDirectories,
     }),
   );
   @override
@@ -298,6 +330,11 @@ class _SendSessionStateCopyWithImpl<$R, $Out>
     totalBytes: data.get(#totalBytes, or: $value.totalBytes),
     finishedCount: data.get(#finishedCount, or: $value.finishedCount),
     failedCount: data.get(#failedCount, or: $value.failedCount),
+    supportsChunkedResume: data.get(
+      #supportsChunkedResume,
+      or: $value.supportsChunkedResume,
+    ),
+    emptyDirectories: data.get(#emptyDirectories, or: $value.emptyDirectories),
   );
 
   @override

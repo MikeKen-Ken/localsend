@@ -11,7 +11,6 @@ import 'package:localsend_app/provider/receive_history_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/util/file_size_helper.dart';
 import 'package:localsend_app/util/native/directories.dart';
-import 'package:localsend_app/util/native/file_saver.dart';
 import 'package:localsend_app/util/native/open_file.dart';
 import 'package:localsend_app/util/native/open_folder.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
@@ -26,7 +25,7 @@ import 'package:path/path.dart' as p;
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-enum _PageState { loading, ready, downloading, finished, error }
+enum _PageState { loading, ready, downloading, paused, finished, error }
 
 class WebShareDownloadPage extends StatefulWidget {
   final WebShareUrl url;
@@ -57,6 +56,9 @@ class _WebShareDownloadPageState extends State<WebShareDownloadPage> with Refena
   final Set<String> _downloaded = {};
   String? _destinationDirectory;
   final Map<String, String> _savedFilePaths = {};
+  final Set<String> _createdDirectories = {};
+  bool _isPaused = false;
+  bool _isCanceled = false;
 
   @override
   void initState() {
@@ -115,28 +117,39 @@ class _WebShareDownloadPageState extends State<WebShareDownloadPage> with Refena
     });
   }
 
-  Future<void> _downloadAll() async {
+  Future<void> _downloadAll({bool resume = false}) async {
     final response = _response;
     if (response == null) {
       return;
     }
 
+    final settings = ref.read(settingsProvider);
+    final androidSdkInt = ref.read(deviceInfoProvider).androidSdkInt;
+
     setState(() {
       _state = _PageState.downloading;
-      _progress.clear();
-      _downloaded.clear();
-      _savedFilePaths.clear();
-      _destinationDirectory = null;
+      _isPaused = false;
+      _isCanceled = false;
+      if (!resume) {
+        _progress.clear();
+        _downloaded.clear();
+        _savedFilePaths.clear();
+        _createdDirectories.clear();
+        _destinationDirectory = null;
+      }
     });
 
-    final destination = ref.read(settingsProvider).destination ??
+    final destination = _destinationDirectory ??
+        settings.destination ??
         await (widget.destinationResolver ?? getDefaultDestinationDirectory)();
     _destinationDirectory = destination;
-    final createdDirectories = <String>{};
 
     for (final entry in response.files.entries) {
-      if (!mounted) {
+      if (!mounted || _isPaused || _isCanceled) {
         return;
+      }
+      if (_downloaded.contains(entry.key)) {
+        continue;
       }
 
       await _downloadFile(
@@ -144,14 +157,23 @@ class _WebShareDownloadPageState extends State<WebShareDownloadPage> with Refena
         fileId: entry.key,
         sessionId: response.sessionId,
         destination: destination,
-        createdDirectories: createdDirectories,
+        createdDirectories: _createdDirectories,
         senderAlias: response.info.alias,
+        androidSdkInt: androidSdkInt,
+        conflictStrategy: settings.conflictStrategy,
       );
     }
 
-    if (mounted) {
+    if (mounted && !_isPaused && !_isCanceled) {
       setState(() => _state = _PageState.finished);
     }
+  }
+
+  void _pauseDownload() {
+    setState(() {
+      _isPaused = true;
+      _state = _PageState.paused;
+    });
   }
 
   Future<void> _downloadFile({
@@ -161,35 +183,43 @@ class _WebShareDownloadPageState extends State<WebShareDownloadPage> with Refena
     required String destination,
     required Set<String> createdDirectories,
     required String senderAlias,
+    required int? androidSdkInt,
+    required dynamic conflictStrategy,
   }) async {
     try {
-      final stream = _client.downloadStream(
-        widget.url,
+      final result = await _client.downloadFileResumable(
+        url: widget.url,
         sessionId: sessionId,
         fileId: fileId,
-      );
-
-      final (_, filePath) = await saveFile(
         destinationDirectory: destination,
         fileName: file.fileName,
-        saveToGallery: false,
         isImage: file.fileType == FileType.image,
-        stream: stream,
         expectedSize: file.size >= 0 ? file.size : null,
         expectedSha256: file.hash,
+        createdDirectories: createdDirectories,
+        androidSdkInt: androidSdkInt,
+        lastModified: file.metadata?.lastModified,
+        lastAccessed: file.metadata?.lastAccessed,
+        conflictStrategy: conflictStrategy,
+        isPaused: () => _isPaused,
+        isCanceled: () => _isCanceled,
         onProgress: (savedBytes) {
           if (file.size != 0 && mounted) {
             setState(() {
-              _progress[fileId] = savedBytes / file.size;
+              _progress[fileId] = (savedBytes / file.size).clamp(0.0, 1.0);
             });
           }
         },
-        lastModified: file.metadata?.lastModified,
-        lastAccessed: file.metadata?.lastAccessed,
-        androidSdkInt: ref.read(deviceInfoProvider).androidSdkInt,
-        createdDirectories: createdDirectories,
       );
 
+      if (result.paused || _isPaused) {
+        if (mounted) {
+          setState(() => _state = _PageState.paused);
+        }
+        return;
+      }
+
+      final filePath = result.finalPath;
       if (filePath != null) {
         _savedFilePaths[fileId] = filePath;
         await ref.redux(receiveHistoryProvider).dispatchAsync(
@@ -217,7 +247,7 @@ class _WebShareDownloadPageState extends State<WebShareDownloadPage> with Refena
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && !_isPaused) {
         context.showSnackBar('${file.fileName}: $e');
       }
     }
@@ -318,7 +348,7 @@ class _WebShareDownloadPageState extends State<WebShareDownloadPage> with Refena
                         file.size.asReadableFileSize,
                         style: PulseTypography.tabular(Theme.of(context).textTheme.bodySmall ?? const TextStyle()),
                       ),
-                      if (_state == _PageState.downloading && !done) ...[
+                      if ((_state == _PageState.downloading || _state == _PageState.paused) && !done) ...[
                         const SizedBox(height: 8),
                         CustomProgressBar(progress: progress > 0 ? progress : null),
                       ],
@@ -350,9 +380,23 @@ class _WebShareDownloadPageState extends State<WebShareDownloadPage> with Refena
             const SizedBox(height: 10),
             if (_state == _PageState.ready)
               FilledButton.icon(
-                onPressed: _downloadAll,
+                onPressed: () => _downloadAll(),
                 icon: const Icon(Icons.download_rounded),
                 label: Text(t.dialogs.qr.downloadAll),
+              ),
+            if (_state == _PageState.downloading)
+              OutlinedButton.icon(
+                key: const ValueKey('web-share-pause-btn'),
+                onPressed: _pauseDownload,
+                icon: const Icon(Icons.pause_rounded),
+                label: Text(t.general.pause),
+              ),
+            if (_state == _PageState.paused)
+              FilledButton.icon(
+                key: const ValueKey('web-share-resume-btn'),
+                onPressed: () => _downloadAll(resume: true),
+                icon: const Icon(Icons.play_arrow_rounded),
+                label: Text(t.general.resume),
               ),
             if (_state == _PageState.finished) ...[
               Text(

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/cross_file.dart';
+import 'package:localsend_app/provider/network/app_chunked_transfer_client.dart';
 import 'package:localsend_app/provider/network/server/controller/web_receive_controller.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/util/file_size_helper.dart';
@@ -18,7 +19,7 @@ import 'package:localsend_app/widget/responsive_list_view.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-enum _UploadPageState { loading, ready, uploading, error }
+enum _UploadPageState { loading, ready, uploading, paused, error }
 
 class WebReceiveUploadPage extends StatefulWidget {
   final String scheme;
@@ -54,7 +55,10 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
   final Map<String, double> _progress = {};
   final Set<String> _uploadedIds = {};
   bool _canceled = false;
+  bool _paused = false;
   String? _activeSessionId;
+  List<({String id, CrossFile file})>? _activeFileEntries;
+  Map<String, String>? _activeFileTokens;
   VoidCallback? _abortPrepare;
 
   @override
@@ -167,19 +171,24 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
     setState(() {
       _pageState = _UploadPageState.uploading;
       _canceled = false;
+      _paused = false;
       _activeSessionId = null;
+      _activeFileEntries = null;
+      _activeFileTokens = null;
       _progress.clear();
       _uploadedIds.clear();
     });
+
+    final senderAlias = _senderNameController.text.trim().isEmpty
+        ? ref.read(settingsProvider).alias
+        : _senderNameController.text.trim();
 
     final prep = await _client.prepareUpload(
       scheme: widget.scheme,
       host: widget.host,
       port: widget.port,
       token: widget.token,
-      senderName: _senderNameController.text.trim().isEmpty
-          ? ref.read(settingsProvider).alias
-          : _senderNameController.text.trim(),
+      senderName: senderAlias,
       files: fileEntries,
       pin: pin,
       onAbortReady: (abort) => _abortPrepare = abort,
@@ -212,38 +221,101 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
     }
 
     _activeSessionId = prep.sessionId;
+    _activeFileEntries = fileEntries;
+    _activeFileTokens = prep.fileTokens;
+    await _uploadRemainingFiles();
+  }
+
+  Future<void> _resumeUpload() async {
+    if (_activeSessionId == null || _activeFileEntries == null || _activeFileTokens == null) {
+      await _sendFiles();
+      return;
+    }
+    setState(() {
+      _pageState = _UploadPageState.uploading;
+      _paused = false;
+      _canceled = false;
+    });
+    await _uploadRemainingFiles();
+  }
+
+  void _pauseUpload() {
+    setState(() {
+      _paused = true;
+      _pageState = _UploadPageState.paused;
+    });
+  }
+
+  Future<void> _uploadRemainingFiles() async {
+    final sessionId = _activeSessionId;
+    final fileEntries = _activeFileEntries;
+    final fileTokens = _activeFileTokens;
+    if (sessionId == null || fileEntries == null || fileTokens == null) {
+      return;
+    }
+
     var allSucceeded = true;
 
     for (final entry in fileEntries) {
-      if (!mounted || _canceled) {
+      if (!mounted || _canceled || _paused) {
         allSucceeded = false;
         break;
       }
-      final fileToken = prep.fileTokens[entry.id];
+      if (_uploadedIds.contains(entry.id)) {
+        continue;
+      }
+      final fileToken = fileTokens[entry.id];
       if (fileToken == null) {
         allSucceeded = false;
         continue;
       }
 
       try {
-        await _client.uploadFile(
-          scheme: widget.scheme,
-          host: widget.host,
-          port: widget.port,
-          token: widget.token,
-          sessionId: prep.sessionId!,
-          fileId: entry.id,
-          fileToken: fileToken,
-          file: entry.file,
-          isCanceled: () => _canceled,
-          onProgress: (sentBytes) {
-            if (mounted && entry.file.size > 0) {
-              setState(() {
-                _progress[entry.id] = (sentBytes / entry.file.size).clamp(0.0, 1.0);
-              });
-            }
-          },
-        );
+        final useChunked = entry.file.size > kAppChunkedResumeThresholdBytes;
+        if (useChunked) {
+          final finished = await _client.uploadFileChunked(
+            scheme: widget.scheme,
+            host: widget.host,
+            port: widget.port,
+            token: widget.token,
+            sessionId: sessionId,
+            fileId: entry.id,
+            fileToken: fileToken,
+            file: entry.file,
+            isPaused: () => _paused,
+            isCanceled: () => _canceled,
+            onProgress: (sentBytes) {
+              if (mounted && entry.file.size > 0) {
+                setState(() {
+                  _progress[entry.id] = (sentBytes / entry.file.size).clamp(0.0, 1.0);
+                });
+              }
+            },
+          );
+          if (!finished) {
+            allSucceeded = false;
+            break;
+          }
+        } else {
+          await _client.uploadFile(
+            scheme: widget.scheme,
+            host: widget.host,
+            port: widget.port,
+            token: widget.token,
+            sessionId: sessionId,
+            fileId: entry.id,
+            fileToken: fileToken,
+            file: entry.file,
+            isCanceled: () => _canceled || _paused,
+            onProgress: (sentBytes) {
+              if (mounted && entry.file.size > 0) {
+                setState(() {
+                  _progress[entry.id] = (sentBytes / entry.file.size).clamp(0.0, 1.0);
+                });
+              }
+            },
+          );
+        }
         if (mounted) {
           setState(() {
             _progress[entry.id] = 1.0;
@@ -252,7 +324,7 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
         }
       } catch (e) {
         allSucceeded = false;
-        if (mounted && !_canceled) {
+        if (mounted && !_canceled && !_paused) {
           context.showSnackBar('${entry.file.name}: $e');
         }
       }
@@ -262,8 +334,15 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
       return;
     }
 
+    if (_paused) {
+      setState(() => _pageState = _UploadPageState.paused);
+      return;
+    }
+
     setState(() {
       _activeSessionId = null;
+      _activeFileEntries = null;
+      _activeFileTokens = null;
       _pageState = _UploadPageState.ready;
       if (allSucceeded) {
         _files.clear();
@@ -350,7 +429,10 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
     if (mounted) {
       setState(() {
         _pageState = _UploadPageState.ready;
+        _paused = false;
         _activeSessionId = null;
+        _activeFileEntries = null;
+        _activeFileTokens = null;
       });
     }
   }
@@ -386,6 +468,8 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final isUploading = _pageState == _UploadPageState.uploading;
+    final isPaused = _pageState == _UploadPageState.paused;
+    final isActiveTransfer = isUploading || isPaused;
 
     return Scaffold(
       appBar: basicLocalSendAppbar(t.webReceivePage.webUpload.title),
@@ -461,7 +545,7 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
                           ),
                         ),
                         OutlinedButton.icon(
-                          onPressed: isUploading ? null : _pickFiles,
+                          onPressed: isActiveTransfer ? null : _pickFiles,
                           icon: const Icon(Icons.add, size: 18),
                           label: Text(t.webReceivePage.webUpload.selectFiles),
                         ),
@@ -481,7 +565,7 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
                                 _files[i].size.asReadableFileSize,
                                 style: PulseTypography.tabular(const TextStyle()),
                               ),
-                              if (isUploading) ...[
+                              if (isActiveTransfer) ...[
                                 const SizedBox(height: 4),
                                 CustomProgressBar(
                                   progress: _uploadedIds.contains('f_$i') ? 1.0 : _progress['f_$i'],
@@ -489,7 +573,7 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
                               ],
                             ],
                           ),
-                          trailing: isUploading
+                          trailing: isActiveTransfer
                               ? (_uploadedIds.contains('f_$i')
                                   ? Icon(Icons.check_circle, color: colorScheme.primary)
                                   : null)
@@ -504,10 +588,46 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
                     ],
                     const SizedBox(height: 10),
                     if (isUploading)
-                      OutlinedButton.icon(
-                        onPressed: _cancelUpload,
-                        icon: const Icon(Icons.cancel_outlined),
-                        label: Text(t.webReceivePage.webUpload.cancel),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              key: const ValueKey('web-receive-pause-btn'),
+                              onPressed: _pauseUpload,
+                              icon: const Icon(Icons.pause_rounded),
+                              label: Text(t.general.pause),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _cancelUpload,
+                              icon: const Icon(Icons.cancel_outlined),
+                              label: Text(t.webReceivePage.webUpload.cancel),
+                            ),
+                          ),
+                        ],
+                      )
+                    else if (isPaused)
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton.icon(
+                              key: const ValueKey('web-receive-resume-btn'),
+                              onPressed: _resumeUpload,
+                              icon: const Icon(Icons.play_arrow_rounded),
+                              label: Text(t.general.resume),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _cancelUpload,
+                              icon: const Icon(Icons.cancel_outlined),
+                              label: Text(t.webReceivePage.webUpload.cancel),
+                            ),
+                          ),
+                        ],
                       )
                     else
                       FilledButton.icon(
@@ -533,7 +653,7 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
                     const SizedBox(height: 8),
                     TextField(
                       controller: _messageController,
-                      enabled: !isUploading,
+                      enabled: !isActiveTransfer,
                       maxLines: 3,
                       decoration: InputDecoration(
                         hintText: t.webReceivePage.webUpload.messagePlaceholder,
@@ -544,7 +664,7 @@ class _WebReceiveUploadPageState extends State<WebReceiveUploadPage> with Refena
                     Align(
                       alignment: Alignment.centerRight,
                       child: OutlinedButton(
-                        onPressed: isUploading ? null : () => _sendMessage(),
+                        onPressed: isActiveTransfer ? null : () => _sendMessage(),
                         child: Text(t.webReceivePage.webUpload.sendMessage),
                       ),
                     ),

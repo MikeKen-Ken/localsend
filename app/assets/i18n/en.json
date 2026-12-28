@@ -26,11 +26,13 @@
     "on": "On",
     "online": "Online",
     "open": "Open",
+    "pause": "Pause",
     "queue": "Queue",
     "quickSave": "Quick Save",
     "quickSaveFromFavorites": "Quick Save for \"Favorites\"",
     "renamed": "Renamed",
     "reset": "Undo changes",
+    "resume": "Resume",
     "retry": "Retry",
     "restart": "Restart",
     "settings": "Settings",
@@ -137,11 +139,20 @@
       "downloads": "(Downloads)",
       "saveToGallery": "Save media to gallery",
       "saveToHistory": "Save to history",
-      "resetDestination": "Reset to default"
+      "resetDestination": "Reset to default",
+      "conflictStrategy": "File conflict handling",
+      "conflictOptions": {
+        "rename": "Auto rename",
+        "overwrite": "Overwrite existing",
+        "skipIfSha256Match": "Skip if SHA-256 matches (Instant)"
+      }
     },
     "send": {
       "title": "Send",
-      "shareViaLinkAutoAccept": "Automatically accept requests in \"Share via link\" mode"
+      "shareViaLinkAutoAccept": "Automatically accept requests in \"Share via link\" mode",
+      "ignoreRulesTitle": "Folder ignore rules",
+      "ignoreRulesHint": "Comma-separated patterns (e.g. .DS_Store, Thumbs.db, node_modules)",
+      "ignoreRulesReset": "Reset defaults"
     },
     "network": {
       "title": "Network",
@@ -303,6 +314,9 @@
     "titleSending": "Sending files",
     "titleReceiving": "Receiving files",
     "savedToGallery": "Saved in Photos",
+    "paused": "Paused",
+    "instantSkipped": "Instant match (SHA-256)",
+    "emptyDirectoriesCount": "+{n} empty folders",
     "total": {
       "title": {
         "sending": "Total progress ({time})",
@@ -391,6 +405,17 @@
     "pastedToClipboard": "Pushed clipboard text to phone",
     "retryFailed": "Retry failed",
     "reconnect": "Reconnect",
+    "expiryLabel": "Session expiry",
+    "expiry30m": "30 min",
+    "expiry2h": "2 hours",
+    "expiryManual": "Until closed",
+    "permissionLabel": "Client permissions",
+    "permBidirectional": "Bidirectional",
+    "permReadOnly": "Download only",
+    "permUploadOnly": "Upload only",
+    "connectedClientsTitle": "Connected devices ({n})",
+    "kickClient": "Disconnect",
+    "kickedToast": "Device disconnected",
     "webUi": {
       "brand": "PulseDrop Workspace",
       "connecting": "Connecting…",
@@ -442,7 +467,18 @@
       "tabUpload": "Send",
       "tabShared": "Files",
       "tabClipboard": "Clipboard",
-      "pasteHint": "Paste screenshot or files (Ctrl+V)"
+      "pasteHint": "Paste screenshot or files (Ctrl+V)",
+      "pickFolder": "Folder",
+      "pause": "Pause",
+      "resume": "Resume",
+      "paused": "Paused",
+      "preview": "Preview",
+      "downloadFolderZip": "Download folder (ZIP)",
+      "previewUnsupported": "Preview unavailable in browser; please download.",
+      "previewTooLarge": "File too large for inline text preview.",
+      "kicked": "Disconnected by host.",
+      "permReadOnlyHint": "Read-only mode: uploads and clipboard push are disabled.",
+      "permUploadOnlyHint": "Upload-only mode: shared downloads are hidden."
     }
   },
   "webReceivePage": {
@@ -853,7 +889,13 @@
     "@info": "Apple Guidelines are very strict about the \"close\" wording.",
     "open": "@:general.open",
     "close": "Quit PulseDrop",
-    "closeWindows": "Exit"
+    "closeWindows": "Exit",
+    "quickSaveLabel": "Quick Save: {mode}",
+    "webWorkspaceOpen": "Open Web Workspace",
+    "webWorkspaceStart": "Start Web Workspace",
+    "sendClipboardTo": "Send clipboard to",
+    "noFavorites": "No favorite devices",
+    "openReceiveFolder": "Open receive folder"
   },
   "web": {
     "waiting": "@:sendPage.waiting",
